@@ -1,23 +1,12 @@
 import { z } from "zod";
+import {
+	BatchTokenNormalizer,
+	batchTokenSchema,
+	normalizeBatchToken,
+} from "../services/BatchTokenNormalizer";
 import type { MealSlot, MessVendor } from "./MessMealEntity";
 
-export function normalizeBatchToken(token: string): string {
-	const cleaned = token.trim().replace(/\b(?:batch|group)\s+/gi, "");
-	if (cleaned === "ALL_BATCHES" || cleaned === "ALL_OTHER_BATCHES") return cleaned;
-	return cleaned
-		.replace(/^2023(\b| )/, "2027$1")
-		.replace(/^2024(\b| )/, "2028$1")
-		.replace(/^2025(\b| )/, "2029$1")
-		.replace(/^2026(\b| )/, "2030$1");
-}
-
-const batchTokenSchema = z.preprocess(
-	(val) => (typeof val === "string" ? normalizeBatchToken(val) : val),
-	z
-		.string()
-		.trim()
-		.regex(/^(202[7-9]|2030)( [A-E])?$|^ALL_BATCHES$|^ALL_OTHER_BATCHES$/, "Invalid batch token"),
-);
+export { BatchTokenNormalizer, batchTokenSchema, normalizeBatchToken };
 
 export const LocationSplitPayloadSchema = z
 	.object({
