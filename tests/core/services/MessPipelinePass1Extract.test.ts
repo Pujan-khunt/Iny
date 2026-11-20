@@ -96,10 +96,15 @@ describe("MessPipelinePass1Extract", () => {
 			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "weekly_menu");
 			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
 				"Prompt for mess_ingestion:weekly_menu",
-				expect.stringContaining("Media Filename: Weekly Menu.pdf"),
+				expect.stringContaining("Sent At: 2026-11-20T10:00:00.000Z"),
 				expect.objectContaining({
 					images: ctx.rasterizedPages,
 				}),
+			);
+			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
+				"Prompt for mess_ingestion:weekly_menu",
+				expect.stringContaining("Media Filename: Weekly Menu.pdf"),
+				expect.anything(),
 			);
 
 			expect(ctx.extractedMenu).toBeDefined();
@@ -156,6 +161,33 @@ describe("MessPipelinePass1Extract", () => {
 			expect(ctx.extractedMenu?.slots[0].mealDate).toBe("2026-11-16");
 			expect(ctx.extractedMenu?.slots[1].mealDate).toBe("2026-11-17");
 			expect(ctx.extractedMenu?.vendor).toBe("cheftalk_jain");
+		});
+
+		it("does not alter legitimate dates on the 29th day of a month (e.g. 2026-10-29)", async () => {
+			const menuWith29th = {
+				vendor: "cheftalk_regular",
+				weekStartDate: "2026-10-26",
+				weekEndDate: "2026-11-01",
+				slots: [
+					{
+						mealDate: "2026-10-29",
+						mealSlot: "dinner",
+						items: ["Dal Makhani", "Naan"],
+					},
+				],
+			};
+
+			const llm = createMockLlm({ data: menuWith29th });
+			const promptRegistry = createMockPromptRegistry();
+			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
+
+			const job = createJob({ sentAt: new Date("2026-10-26T08:00:00Z") });
+			const ctx = new PipelineContext(job);
+			ctx.classification = "menu";
+
+			await pass1.execute(ctx);
+
+			expect(ctx.extractedMenu?.slots[0].mealDate).toBe("2026-10-29");
 		});
 
 		it("applies non-veg dish heuristic forcing vendor to cheftalk_regular", async () => {

@@ -9,7 +9,10 @@ import { calculateStepCostUsd, StepTokens } from "./ExecutionAccumulator";
 const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
 
 function normalizeDateTypo(dateStr: string, sentYear: number): string {
-	return dateStr.replace(/^2029([-/])/, `${sentYear}$1`).replace(/([/-])29$/, `$1${sentYear}`);
+	if (!dateStr) return dateStr;
+	return dateStr
+		.replace(/^2029([-/])/, `${sentYear}$1`)
+		.replace(/^(\d{1,2}[/-]\d{1,2}[/-])29$/, `$1${sentYear}`);
 }
 
 function formatPromptInput(ctx: PipelineContext): string {
@@ -29,20 +32,16 @@ function extractTokens(r: StructuredLLMResponse<unknown>): StepTokens {
 	};
 }
 
-function normalizeMenu(data: Pass1MenuExtractionOutput, y: number): Pass1MenuExtractionOutput {
+function normalizeMenu(data: Pass1MenuExtractionOutput, y: number) {
 	if (data.weekStartDate) data.weekStartDate = normalizeDateTypo(data.weekStartDate, y);
 	if (data.weekEndDate) data.weekEndDate = normalizeDateTypo(data.weekEndDate, y);
 	for (const s of data.slots ?? []) s.mealDate = normalizeDateTypo(s.mealDate, y);
-	if ((data.slots ?? []).some((s) => s.items?.some((i) => NON_VEG_REGEX.test(i)))) {
-		data.vendor = "cheftalk_regular";
-	}
+	const hasNonVeg = (data.slots ?? []).some((s) => s.items?.some((i) => NON_VEG_REGEX.test(i)));
+	if (hasNonVeg) data.vendor = "cheftalk_regular";
 	return data;
 }
 
-function normalizeAnnouncements(
-	items: Pass1AnnouncementItem[],
-	y: number,
-): Pass1AnnouncementItem[] {
+function normalizeAnnouncements(items: Pass1AnnouncementItem[], y: number) {
 	for (const ann of items) {
 		ann.mealDate = normalizeDateTypo(ann.mealDate, y);
 		const s = ann.details as LocationSplitPayload & MealSwapPayload;
