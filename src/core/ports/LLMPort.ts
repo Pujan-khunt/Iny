@@ -68,6 +68,7 @@ export interface StructuredLLMResponse<T = unknown> {
 	data?: T;
 	usage: LLMTokenUsage;
 	finishReason?: string;
+	model?: string;
 }
 
 export interface GenerateStructuredResponseOptions {
