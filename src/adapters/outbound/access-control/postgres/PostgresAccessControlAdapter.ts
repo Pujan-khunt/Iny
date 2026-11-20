@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { users } from "./schema";
@@ -6,6 +6,7 @@ import {
 	AccessControlPort,
 	AccessControlAdminPort,
 	UserRecord,
+	UserStatus,
 	SeedUserEntry,
 } from "../../../../core/ports/AccessControlPort";
 import { Vendor } from "../../../../core/entities/MessMeal";
@@ -46,7 +47,21 @@ export class PostgresAccessControlAdapter implements AccessControlPort, AccessCo
 		if (!query) return null;
 
 		const rows = await this.db.select().from(users).where(query).limit(1);
-		return rows[0] ?? null;
+		const row = rows[0];
+		if (!row) return null;
+
+		const isSeededPlaceholder = row.lidJid.startsWith("seed_");
+		return {
+			phoneNumber: row.phoneNumber ?? "",
+			pnJid: row.pnJid ?? "",
+			lidJid: isSeededPlaceholder ? null : row.lidJid,
+			name: row.name,
+			role: "admin",
+			status: row.status as unknown as UserStatus,
+			defaultVendor: row.vendor,
+			createdAt: row.createdAt,
+			updatedAt: row.createdAt,
+		};
 	}
 
 	async setDefaultVendor(address: string, vendor: Vendor): Promise<void> {
@@ -54,7 +69,7 @@ export class PostgresAccessControlAdapter implements AccessControlPort, AccessCo
 		if (!query) {
 			throw new Error(`Invalid address for setDefaultVendor: ${address}`);
 		}
-		await this.db.update(users).set({ defaultVendor: vendor, updatedAt: new Date() }).where(query);
+		await this.db.update(users).set({ vendor }).where(query);
 	}
 
 	async seedUsers(entries: SeedUserEntry[]): Promise<void> {
@@ -72,13 +87,13 @@ export class PostgresAccessControlAdapter implements AccessControlPort, AccessCo
 			await this.db
 				.insert(users)
 				.values({
+					lidJid: `seed_${phoneNumber}@lid`,
 					phoneNumber,
 					pnJid,
-					lidJid: null,
 					name: entry.name || null,
-					role: "admin",
+					batch: "2028",
+					vendor: "cheftalk_regular",
 					status: "active",
-					defaultVendor: "cheftalk_regular",
 				})
 				.onConflictDoNothing({ target: users.phoneNumber });
 		}
@@ -97,7 +112,12 @@ export class PostgresAccessControlAdapter implements AccessControlPort, AccessCo
 		const normalized = WhatsAppJid.normalize(address);
 		if (!normalized) return null;
 		if (WhatsAppJid.isLidUser(normalized)) return eq(users.lidJid, normalized);
-		if (WhatsAppJid.isPnUser(normalized)) return eq(users.pnJid, normalized);
+		if (WhatsAppJid.isPnUser(normalized)) {
+			const phone = WhatsAppJid.toPhoneNumber(address);
+			return phone
+				? or(eq(users.pnJid, normalized), eq(users.phoneNumber, phone))
+				: eq(users.pnJid, normalized);
+		}
 		return null;
 	}
 
@@ -120,9 +140,6 @@ export class PostgresAccessControlAdapter implements AccessControlPort, AccessCo
 	}
 
 	private async cacheLidJid(phoneNumber: string, lidJid: string): Promise<void> {
-		await this.db
-			.update(users)
-			.set({ lidJid, updatedAt: new Date() })
-			.where(eq(users.phoneNumber, phoneNumber));
+		await this.db.update(users).set({ lidJid }).where(eq(users.phoneNumber, phoneNumber));
 	}
 }

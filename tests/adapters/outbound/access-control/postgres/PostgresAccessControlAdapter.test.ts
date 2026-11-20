@@ -13,18 +13,20 @@ describe("PostgresAccessControlAdapter", () => {
 	beforeEach(async () => {
 		memDb = newDb();
 		memDb.public.none(`
-      CREATE TABLE users (
-        phone_number TEXT PRIMARY KEY,
-        pn_jid TEXT NOT NULL UNIQUE,
-        lid_jid TEXT UNIQUE,
-        name TEXT,
-        role TEXT NOT NULL DEFAULT 'user',
-        status TEXT NOT NULL DEFAULT 'pending',
-        default_vendor TEXT NOT NULL DEFAULT 'cheftalk_regular',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `);
+			CREATE TYPE user_status AS ENUM ('active', 'blocked');
+			CREATE TYPE mess_vendor AS ENUM ('cheftalk_regular', 'cheftalk_jain', 'tcb');
+			CREATE TABLE users (
+				id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+				lid_jid TEXT NOT NULL UNIQUE,
+				pn_jid TEXT UNIQUE,
+				phone_number TEXT UNIQUE,
+				name TEXT,
+				batch VARCHAR(16) NOT NULL DEFAULT '2028',
+				vendor mess_vendor NOT NULL DEFAULT 'cheftalk_regular',
+				status user_status NOT NULL DEFAULT 'active',
+				created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+			);
+		`);
 
 		const { Pool } = memDb.adapters.createPg();
 		const pool = new Pool();
@@ -82,13 +84,13 @@ describe("PostgresAccessControlAdapter", () => {
 		const user = await adapter.getUser("919876543210");
 		expect(user?.lidJid).toBe("123456789012345@lid");
 
-		// Simulate database revocation
-		memDb.public.none("UPDATE users SET status = 'revoked' WHERE phone_number = '919876543210'");
+		// Simulate database revocation/blocking
+		memDb.public.none("UPDATE users SET status = 'blocked' WHERE phone_number = '919876543210'");
 
-		// Re-seed: must NOT un-revoke the user
+		// Re-seed: must NOT un-block the user
 		await adapter.seedUsers([{ phoneNumber: "919876543210", name: "Pujan" }]);
-		const revokedUser = await adapter.getUser("919876543210");
-		expect(revokedUser?.status).toBe("revoked");
+		const blockedUser = await adapter.getUser("919876543210");
+		expect(blockedUser?.status).toBe("blocked");
 		expect(await adapter.countActiveUsers()).toBe(1);
 	});
 
@@ -102,34 +104,16 @@ describe("PostgresAccessControlAdapter", () => {
 		expect(await adapter.authenticate("19999999999@s.whatsapp.net")).toBeNull();
 	});
 
-	it("should reject non-active users (revoked, suspended, pending) during authenticate and log warning", async () => {
+	it("should reject non-active users (blocked) during authenticate and log warning", async () => {
 		await adapter.seedUsers([{ phoneNumber: "919876543210" }]);
 
-		// Status: revoked
-		memDb.public.none("UPDATE users SET status = 'revoked' WHERE phone_number = '919876543210'");
+		// Status: blocked
+		memDb.public.none("UPDATE users SET status = 'blocked' WHERE phone_number = '919876543210'");
 		expect(await adapter.authenticate("919876543210@s.whatsapp.net")).toBeNull();
 		expect(mockLogger.warn).toHaveBeenCalledWith(
 			"Blocked interaction from inactive user",
 			undefined,
-			expect.objectContaining({ phoneNumber: "919876543210", status: "revoked" }),
-		);
-
-		// Status: suspended
-		memDb.public.none("UPDATE users SET status = 'suspended' WHERE phone_number = '919876543210'");
-		expect(await adapter.authenticate("919876543210@s.whatsapp.net")).toBeNull();
-		expect(mockLogger.warn).toHaveBeenCalledWith(
-			"Blocked interaction from inactive user",
-			undefined,
-			expect.objectContaining({ phoneNumber: "919876543210", status: "suspended" }),
-		);
-
-		// Status: pending
-		memDb.public.none("UPDATE users SET status = 'pending' WHERE phone_number = '919876543210'");
-		expect(await adapter.authenticate("919876543210@s.whatsapp.net")).toBeNull();
-		expect(mockLogger.warn).toHaveBeenCalledWith(
-			"Blocked interaction from inactive user",
-			undefined,
-			expect.objectContaining({ phoneNumber: "919876543210", status: "pending" }),
+			expect.objectContaining({ phoneNumber: "919876543210", status: "blocked" }),
 		);
 	});
 
