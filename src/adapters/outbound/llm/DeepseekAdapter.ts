@@ -1,5 +1,11 @@
 import OpenAI from "openai";
-import { LLMPort, LLMResponse, GenerateResponseOptions } from "../../../core/ports/LLMPort";
+import {
+	LLMPort,
+	LLMResponse,
+	GenerateResponseOptions,
+	StructuredLLMResponse,
+	GenerateStructuredResponseOptions,
+} from "../../../core/ports/LLMPort";
 import { Message } from "../../../core/entities/Message";
 import { ToolDefinition } from "../../../core/ports/ToolRegistryPort";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
@@ -7,6 +13,7 @@ import { mapDomainMessagesToOpenAI } from "./DeepseekRequestMapper";
 import { mapToolDefinitionsToOpenAI } from "./DeepseekToolMapper";
 import { parseOpenAIResponse } from "./DeepseekResponseParser";
 import { translateAndThrowDeepseekError } from "./DeepseekErrorTranslator";
+import { buildStructuredMessages, parseStructuredChoice } from "./DeepseekStructuredHelper";
 
 /**
  * Configuration options for the DeepSeek LLM adapter.
@@ -38,15 +45,6 @@ export class DeepseekAdapter implements LLMPort {
 		});
 	}
 
-	/**
-	 * Generates a completion decision from the DeepSeek model.
-	 *
-	 * @param systemPrompt System instructions for the model.
-	 * @param messages Chronological sequence of dialogue messages.
-	 * @param tools Available tool definitions for function calling.
-	 * @param options Optional generation controls such as forced synthesis.
-	 * @returns Parsed model decision: either tool calls or text response.
-	 */
 	async generateResponse(
 		systemPrompt: string,
 		messages: Message[],
@@ -70,6 +68,29 @@ export class DeepseekAdapter implements LLMPort {
 				n: 1,
 			});
 			return parseOpenAIResponse(response, this.logger);
+		} catch (error) {
+			translateAndThrowDeepseekError(error);
+		}
+	}
+
+	async generateStructuredResponse<T = unknown>(
+		systemPrompt: string,
+		prompt: string,
+		options?: GenerateStructuredResponseOptions,
+	): Promise<StructuredLLMResponse<T>> {
+		const messages = buildStructuredMessages(systemPrompt, prompt, options?.images);
+		try {
+			const res = await this.client.chat.completions.create(
+				{
+					model: this.model,
+					messages,
+					response_format: { type: "json_object" },
+					temperature: options?.temperature ?? 0,
+					max_tokens: options?.maxTokens,
+				},
+				{ signal: options?.signal },
+			);
+			return parseStructuredChoice<T>(res);
 		} catch (error) {
 			translateAndThrowDeepseekError(error);
 		}

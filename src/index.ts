@@ -1,50 +1,38 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import OpenAI from "openai";
-import { FoodIngestionWorker } from "./adapters/inbound/workers/FoodIngestionWorker";
-import { DeepseekFoodAssessmentAdapter } from "./adapters/outbound/mess/extraction/DeepseekFoodAssessmentAdapter";
-import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
-import { ProcessNextFoodAnnouncement as ProcessFood } from "./core/use-cases/ProcessNextFoodAnnouncement";
-import { MealSwapResolver } from "./core/services/MealSwapResolver";
-import { createMessPersistence } from "./adapters/outbound/mess/postgres/createMessPersistence";
-import { ApplicationLifecycle } from "./runtime/ApplicationLifecycle";
-import { createRuntimeOperations } from "./runtime/RuntimeOperations";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { HandleIncomingUserMessage } from "./core/use-cases/HandleIncomingUserMessage";
-import { StageIncomingFoodAnnouncement } from "./core/use-cases/StageIncomingFoodAnnouncement";
+import { loadConfig } from "./config";
+import { applicationSchema } from "./adapters/outbound/databaseSchemas";
+import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter";
+import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemoryToolRegistry";
+import { DeepseekAdapter } from "./adapters/outbound/llm/DeepseekAdapter";
+import { PostgresDialogueTurnRepository } from "./adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
+import * as ac from "./adapters/outbound/access-control/postgres";
+import * as wa from "./adapters/outbound/whatsapp";
+import * as mess from "./adapters/outbound/mess/postgres";
+import { PostgresPromptRegistryAdapter } from "./adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
+import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
+import { defaultMessCardPresenter } from "./adapters/outbound/mess/formatting/MessCardRenderer";
+import * as passes from "./core/services/pipelinePasses";
 import { AgentLoop } from "./core/services/AgentLoop";
 import { SYSTEM_PROMPT } from "./core/prompts/SystemPrompt";
-import { loadConfig } from "./config";
-import { DeepseekAdapter } from "./adapters/outbound/llm/DeepseekAdapter";
-import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemoryToolRegistry";
-import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter";
-import { applicationSchema } from "./adapters/outbound/databaseSchemas";
-import { PostgresDialogueTurnRepository } from "./adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
-import { PostgresMessRepository } from "./adapters/outbound/mess/postgres/PostgresMessRepository";
-import { defaultMessCardPresenter } from "./adapters/outbound/mess/formatting/MessCardRenderer";
-import { DisplayMessCardTool } from "./tools/DisplayMessCardTool";
-import { QueryMessDetailsTool } from "./tools/QueryMessDetailsTool";
-import { SetDefaultMessTool } from "./tools/SetDefaultMessTool";
-import { runDatabaseMigrations } from "./adapters/outbound/dialogue-turn-repository/postgres/migrator";
-import { PostgresAccessControlAdapter } from "./adapters/outbound/access-control/postgres/PostgresAccessControlAdapter";
-import { PostgresBaileysSessionManager } from "./adapters/outbound/whatsapp/PostgresBaileysSessionManager";
-import { BaileysPairingManager } from "./adapters/outbound/whatsapp/BaileysPairingManager";
-import { BaileysConnectionManager } from "./adapters/outbound/whatsapp/BaileysConnectionManager";
-import { BaileysMessageSenderAdapter } from "./adapters/outbound/whatsapp/BaileysMessageSenderAdapter";
-import { BaileysMessageFeedbackAdapter } from "./adapters/outbound/whatsapp/BaileysMessageFeedbackAdapter";
+import { IngestMessMessage } from "./core/use-cases/IngestMessMessage";
+import { HandleInboundMessNotice } from "./core/use-cases/HandleInboundMessNotice";
+import { HandleIncomingUserMessage } from "./core/use-cases/HandleIncomingUserMessage";
+import { DialogueTurnContextRetrievalAdapter } from "./adapters/outbound/context-retrieval/DialogueTurnContextRetrievalAdapter";
+import * as tools from "./tools";
 import { DirectMessageInboundAdapter } from "./adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { FoodAnnouncementInboundAdapter } from "./adapters/inbound/whatsapp/FoodAnnouncementInboundAdapter";
-import { suppressLibsignalLogs } from "./adapters/outbound/whatsapp/suppressLibsignalLogs";
-import { WhatsAppMessageContentExtractor } from "./adapters/inbound/whatsapp/router/WhatsAppMessageContentExtractor";
-import { WhatsAppMessageNormalizer } from "./adapters/inbound/whatsapp/router/WhatsAppMessageNormalizer";
-import { WhatsAppMessageRouter } from "./adapters/inbound/whatsapp/router/WhatsAppMessageRouter";
-import { CatchAllLoggingHandler } from "./adapters/inbound/whatsapp/router/CatchAllLoggingHandler";
-import { DialogueTurnContextRetrievalAdapter } from "./adapters/outbound/context-retrieval/DialogueTurnContextRetrievalAdapter";
+import { StageIncomingFoodAnnouncement } from "./core/use-cases/StageIncomingFoodAnnouncement";
+import * as rMod from "./adapters/inbound/whatsapp/router";
+import { FoodIngestionWorker } from "./adapters/inbound/workers/FoodIngestionWorker";
+import { startApplication } from "./runtime/bootstrap";
+
 const config = loadConfig();
-suppressLibsignalLogs();
+wa.suppressLibsignalLogs();
 const logger = PinoLoggerAdapter.createFromConfig(config),
-	logMod = (module: string) => logger.child({ module }),
+	logMod = (m: string) => logger.child({ module: m }),
 	registry = new InMemoryToolRegistry(logger);
 const sqlClient = postgres(config.DATABASE_URL, {
 		max: config.DB_MAX_CONNECTIONS,
@@ -54,41 +42,65 @@ const sqlClient = postgres(config.DATABASE_URL, {
 	}),
 	db = drizzle(sqlClient, { schema: applicationSchema });
 const turns = new PostgresDialogueTurnRepository(db, logger),
-	messRepository = new PostgresMessRepository(db, logMod("mess-repository")),
-	{ food, staging } = createMessPersistence(db, logger);
-const assessment = new DeepseekFoodAssessmentAdapter(
-	new OpenAI({ apiKey: config.DEEPSEEK_API_KEY, baseURL: config.DEEPSEEK_BASE_URL, maxRetries: 0 }),
-	new PdfRasterizer(promisify(execFile)),
-	config.DEEPSEEK_MODEL,
-	logMod("food-assessment"),
-	config.FOOD_ASSESSMENT_TIMEOUT_MS,
-	300,
-);
-const processFood = new ProcessFood(
-		food,
-		assessment,
-		new MealSwapResolver(staging),
-		logMod("food-ingestion"),
-	),
-	worker = new FoodIngestionWorker(
-		processFood,
-		logMod("food-worker"),
-		config.FOOD_WORKER_DEADLINE_MS,
-	);
-const access = new PostgresAccessControlAdapter(db, logMod("access-control"));
-registry.register(new DisplayMessCardTool(messRepository, defaultMessCardPresenter, access));
-registry.register(new QueryMessDetailsTool(messRepository, access));
-registry.register(new SetDefaultMessTool(access));
+	messRepository = new mess.PostgresMessRepository(db, logMod("mess-repository")),
+	{ food } = mess.createMessPersistence(db, logger);
 const deepseekAdapter = new DeepseekAdapter(config.DEEPSEEK_API_KEY, {
 	baseURL: config.DEEPSEEK_BASE_URL,
 	model: config.DEEPSEEK_MODEL,
 	logger,
 });
-const sessions = new PostgresBaileysSessionManager(db, logger, "default"),
-	pairing = new BaileysPairingManager(logger),
-	connection = new BaileysConnectionManager(logger, pairing, sessions),
-	sender = new BaileysMessageSenderAdapter(connection, logger),
-	feedback = new BaileysMessageFeedbackAdapter(connection, logger);
+const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
+	messMealAdapter = new mess.PostgresMessMealAdapter(db),
+	messAnnouncementAdapter = new mess.PostgresMessAnnouncementAdapter(db),
+	messAuditAdapter = new mess.PostgresMessAuditAdapter(db),
+	messCommitterAdapter = new mess.PostgresMessAdmissionCommitterAdapter(db),
+	promptRegistryAdapter = new PostgresPromptRegistryAdapter(db),
+	userIdentityAdapter = new ac.PostgresUserIdentityAdapter(db);
+const pList = [
+	new passes.ModalityPreparer(new PdfRasterizer(promisify(execFile))),
+	new passes.MessPipelinePass0Classify(deepseekAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass1Extract(deepseekAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass2Verify(deepseekAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass3Repair(deepseekAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass4Gate(),
+] as const;
+const activeJobs = new Map<string, { abortController: AbortController; stage?: string }>();
+const ingestMessMessage = new IngestMessMessage(
+	...pList,
+	messCommitterAdapter,
+	logMod("food-ingestion"),
+);
+const handleInboundNotice = new HandleInboundMessNotice(
+	messInboxAdapter,
+	messMealAdapter,
+	messAnnouncementAdapter,
+	messAuditAdapter,
+	activeJobs,
+	logMod("inbound-notice"),
+);
+void handleInboundNotice;
+const worker = new FoodIngestionWorker(
+	messInboxAdapter,
+	ingestMessMessage,
+	logMod("food-worker"),
+	activeJobs,
+	1000,
+	"worker-1",
+	config.FOOD_WORKER_DEADLINE_MS,
+);
+const access = new ac.PostgresAccessControlAdapter(db, logMod("access-control"));
+[
+	new tools.DisplayMessCardTool(messRepository, defaultMessCardPresenter, access),
+	new tools.QueryMessDetailsTool(messRepository, access),
+	new tools.SetDefaultMessTool(access),
+	new tools.GetUserPreferencesTool(userIdentityAdapter),
+	new tools.SetUserPreferencesTool(userIdentityAdapter),
+].forEach((t) => registry.register(t));
+const sessions = new wa.PostgresBaileysSessionManager(db, logger, "default"),
+	pairing = new wa.BaileysPairingManager(logger),
+	connection = new wa.BaileysConnectionManager(logger, pairing, sessions),
+	sender = new wa.BaileysMessageSenderAdapter(connection, logger),
+	feedback = new wa.BaileysMessageFeedbackAdapter(connection, logger);
 const loop = new AgentLoop(deepseekAdapter, registry, {
 	maxToolIterations: config.MAX_TOOL_ITERATIONS,
 	systemPrompt: SYSTEM_PROMPT,
@@ -106,45 +118,32 @@ const handleUser = new HandleIncomingUserMessage(
 	registry,
 	logger,
 );
-const foodLog = logMod("food-announcements"),
-	stageFoodAnnouncement = new StageIncomingFoodAnnouncement(food, foodLog),
-	dmAdapter = new DirectMessageInboundAdapter(handleUser, access, logMod("direct-message")),
-	foodAnnouncementAdapter = new FoodAnnouncementInboundAdapter({
-		targetGroupJid: config.FOOD_ANNOUNCEMENTS_GROUP_JID,
-		useCase: stageFoodAnnouncement,
-		logger: foodLog,
-	}),
-	content = new WhatsAppMessageContentExtractor(logMod("content-extractor")),
-	normalizer = new WhatsAppMessageNormalizer(logMod("normalizer"), content);
-const router = new WhatsAppMessageRouter(normalizer, logMod("router"))
-	.register(foodAnnouncementAdapter)
-	.register(dmAdapter)
-	.register(new CatchAllLoggingHandler(logMod("catch-all-handler")));
-const operations = createRuntimeOperations({
-	migrate: () => runDatabaseMigrations(db, logger),
-	initFood: () => food.initialize(config.FOOD_ANNOUNCEMENTS_GROUP_JID),
-	subscribe: (h) => connection.subscribe("messages.upsert", h),
-	handleUpsert: (u) => router.handleUpsert(u as Parameters<typeof router.handleUpsert>[0]),
-	initSession: () => sessions.initSession(),
-	startConnection: (session) =>
-		connection.start({
-			session: session as Parameters<typeof connection.start>[0]["session"],
-			botPhoneNumber: config.BOT_PHONE_NUMBER,
-		}),
-	startWorker: () => worker.start(),
-	stopWorker: () => worker.stop(),
+const foodAnnouncementAdapter = new FoodAnnouncementInboundAdapter({
+	targetGroupJid: config.FOOD_ANNOUNCEMENTS_GROUP_JID,
+	useCase: new StageIncomingFoodAnnouncement(food, logMod("food-announcements")),
+	logger: logMod("food-announcements"),
 });
-const lifecycle = new ApplicationLifecycle(
+const router = new rMod.WhatsAppMessageRouter(
+	new rMod.WhatsAppMessageNormalizer(
+		logMod("normalizer"),
+		new rMod.WhatsAppMessageContentExtractor(logMod("content-extractor")),
+	),
+	logMod("router"),
+)
+	.register(foodAnnouncementAdapter)
+	.register(new DirectMessageInboundAdapter(handleUser, access, logMod("direct-message")))
+	.register(new rMod.CatchAllLoggingHandler(logMod("catch-all-handler")));
+
+startApplication({
+	config,
 	logger,
-	() => connection.disconnect(),
-	(timeout) => sqlClient.end({ timeout }),
-	process.exit,
+	db,
+	sqlClient,
 	access,
-	config.ALLOWED_USERS.map((p, i) => ({
-		phoneNumber: p,
-		name: config.ALLOWED_USER_NAMES[i] || null,
-	})),
-	operations,
-);
-lifecycle.attachSignalHandlers();
-lifecycle.start().catch((error) => lifecycle.startupFailure(error));
+	connection,
+	sessions,
+	router,
+	worker,
+	promptRegistry: promptRegistryAdapter,
+	food,
+});
