@@ -11,9 +11,16 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PgDb = NodePgDatabase<any> | PostgresJsDatabase<any>;
 
+/**
+ * PostgreSQL adapter implementing UserIdentityPort for LID-first JIT enrollment and preferences.
+ */
 export class PostgresUserIdentityAdapter implements UserIdentityPort {
 	constructor(private readonly db: PgDb) {}
 
+	/**
+	 * Atomically enrolls or enriches a user by linked identity (LID).
+	 * Preserves blocked status and non-destructively updates phone number and profile name.
+	 */
 	async resolveAndEnrollUser(params: ResolveAndEnrollParams): Promise<{
 		id: number;
 		status: "active" | "blocked";
@@ -40,9 +47,15 @@ export class PostgresUserIdentityAdapter implements UserIdentityPort {
 			.returning();
 
 		const row = rows[0];
+		if (!row) {
+			throw new Error("Failed to enroll user: no row returned from database");
+		}
 		return { id: Number(row.id), status: row.status };
 	}
 
+	/**
+	 * Retrieves student batch, vendor, and name preferences by user id. Throws if user not found.
+	 */
 	async getUserPreferences(userId: number): Promise<UserPreferences> {
 		const rows = await this.db
 			.select({
@@ -61,6 +74,9 @@ export class PostgresUserIdentityAdapter implements UserIdentityPort {
 		return user;
 	}
 
+	/**
+	 * Updates provided student preferences by user id. Throws if user not found.
+	 */
 	async setUserPreferences(
 		userId: number,
 		updates: Partial<UserPreferences>,

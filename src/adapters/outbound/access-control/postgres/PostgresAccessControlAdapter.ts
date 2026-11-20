@@ -1,60 +1,48 @@
 import { eq, or, sql } from "drizzle-orm";
-import { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { users } from "./schema";
-import {
+import type {
 	AccessControlPort,
 	AccessControlAdminPort,
 	UserRecord,
 	UserStatus,
 	SeedUserEntry,
 } from "../../../../core/ports/AccessControlPort";
-import { Vendor } from "../../../../core/entities/MessMeal";
+import type { Vendor } from "../../../../core/entities/MessMeal";
 import { WhatsAppJid } from "../../../common/whatsapp/WhatsAppJid";
-import { LoggerPort } from "../../../../core/ports/LoggerPort";
+import type { LoggerPort } from "../../../../core/ports/LoggerPort";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PgDb = NodePgDatabase<any> | PostgresJsDatabase<any>;
 
 export class PostgresAccessControlAdapter implements AccessControlPort, AccessControlAdminPort {
 	constructor(
-		private db: PgDb,
-		private logger: LoggerPort,
+		private readonly db: PgDb,
+		private readonly log: LoggerPort,
 	) {}
 
 	async authenticate(address: string, companionLidJid?: string | null): Promise<UserRecord | null> {
 		const user = await this.getUser(address);
 		if (!user) return null;
-
 		if (user.status !== "active") {
-			this.logger.warn("Blocked interaction from inactive user", undefined, {
-				phoneNumber: user.phoneNumber,
-				status: user.status,
-				address,
-			});
+			const meta = { phoneNumber: user.phoneNumber, status: user.status, address };
+			this.log.warn("Blocked interaction from inactive user", undefined, meta);
 			return null;
 		}
-
-		if (!user.lidJid && companionLidJid) {
-			await this.tryCacheLid(user, companionLidJid);
-		}
-
+		if (!user.lidJid && companionLidJid) await this.tryCacheLid(user, companionLidJid);
 		return user;
 	}
 
 	async getUser(address: string): Promise<UserRecord | null> {
 		const query = this.buildAddressQuery(address);
 		if (!query) return null;
-
-		const rows = await this.db.select().from(users).where(query).limit(1);
-		const row = rows[0];
+		const [row] = await this.db.select().from(users).where(query).limit(1);
 		if (!row) return null;
-
-		const isSeededPlaceholder = row.lidJid.startsWith("seed_");
 		return {
 			phoneNumber: row.phoneNumber ?? "",
 			pnJid: row.pnJid ?? "",
-			lidJid: isSeededPlaceholder ? null : row.lidJid,
+			lidJid: row.lidJid.startsWith("seed_") ? null : row.lidJid,
 			name: row.name,
 			role: "admin",
 			status: row.status as unknown as UserStatus,
@@ -66,76 +54,57 @@ export class PostgresAccessControlAdapter implements AccessControlPort, AccessCo
 
 	async setDefaultVendor(address: string, vendor: Vendor): Promise<void> {
 		const query = this.buildAddressQuery(address);
-		if (!query) {
-			throw new Error(`Invalid address for setDefaultVendor: ${address}`);
-		}
+		if (!query) throw new Error(`Invalid address for setDefaultVendor: ${address}`);
 		await this.db.update(users).set({ vendor }).where(query);
 	}
 
 	async seedUsers(entries: SeedUserEntry[]): Promise<void> {
 		for (const entry of entries) {
 			const pnJid = WhatsAppJid.normalize(entry.phoneNumber);
-			const phoneNumber = WhatsAppJid.toPhoneNumber(entry.phoneNumber);
-
-			if (!pnJid || !phoneNumber) {
-				this.logger.warn("Skipping invalid access control entry during seeding", undefined, {
+			const phone = WhatsAppJid.toPhoneNumber(entry.phoneNumber);
+			if (!pnJid || !phone) {
+				this.log.warn("Skipping invalid access control entry during seeding", undefined, {
 					entry,
 				});
 				continue;
 			}
-
-			await this.db
-				.insert(users)
-				.values({
-					lidJid: `seed_${phoneNumber}@lid`,
-					phoneNumber,
-					pnJid,
-					name: entry.name || null,
-					batch: "2028",
-					vendor: "cheftalk_regular",
-					status: "active",
-				})
-				.onConflictDoNothing({ target: users.phoneNumber });
+			const values = {
+				lidJid: `seed_${phone}@lid`,
+				phoneNumber: phone,
+				pnJid,
+				name: entry.name || null,
+			};
+			await this.db.insert(users).values(values).onConflictDoNothing({ target: users.phoneNumber });
 		}
 	}
 
 	async countActiveUsers(): Promise<number> {
-		const result = await this.db
+		const [res] = await this.db
 			.select({ count: sql<number>`count(*)::int` })
 			.from(users)
 			.where(eq(users.status, "active"));
-
-		return result[0]?.count ?? 0;
+		return res?.count ?? 0;
 	}
 
 	private buildAddressQuery(address: string) {
-		const normalized = WhatsAppJid.normalize(address);
-		if (!normalized) return null;
-		if (WhatsAppJid.isLidUser(normalized)) return eq(users.lidJid, normalized);
-		if (WhatsAppJid.isPnUser(normalized)) {
-			const phone = WhatsAppJid.toPhoneNumber(address);
-			return phone
-				? or(eq(users.pnJid, normalized), eq(users.phoneNumber, phone))
-				: eq(users.pnJid, normalized);
-		}
-		return null;
+		const norm = WhatsAppJid.normalize(address);
+		if (!norm) return null;
+		if (WhatsAppJid.isLidUser(norm)) return eq(users.lidJid, norm);
+		if (!WhatsAppJid.isPnUser(norm)) return null;
+		const phone = WhatsAppJid.toPhoneNumber(address);
+		return phone ? or(eq(users.pnJid, norm), eq(users.phoneNumber, phone)) : eq(users.pnJid, norm);
 	}
 
 	private async tryCacheLid(user: UserRecord, companionLidJid: string): Promise<void> {
-		const normalizedLidJid = WhatsAppJid.normalize(companionLidJid);
-		if (!normalizedLidJid || !WhatsAppJid.isLidUser(normalizedLidJid)) return;
+		const norm = WhatsAppJid.normalize(companionLidJid);
+		if (!norm || !WhatsAppJid.isLidUser(norm)) return;
+		const meta = { phoneNumber: user.phoneNumber, lidJid: norm };
 		try {
-			await this.cacheLidJid(user.phoneNumber, normalizedLidJid);
-			this.logger.info("Cached linked identity (LID) for user", {
-				phoneNumber: user.phoneNumber,
-				lidJid: normalizedLidJid,
-			});
-			user.lidJid = normalizedLidJid;
+			await this.cacheLidJid(user.phoneNumber, norm);
+			this.log.info("Cached linked identity (LID) for user", meta);
+			user.lidJid = norm;
 		} catch (err) {
-			this.logger.warn("Failed to cache user LID", err, {
-				phoneNumber: user.phoneNumber,
-				lidJid: normalizedLidJid,
-			});
+			this.log.warn("Failed to cache user LID", err, meta);
 		}
 	}
 
