@@ -13,11 +13,11 @@ export interface EnqueueMessJobParams {
 
 export interface MessInboxPort {
 	claimNextJob(workerId: string): Promise<MessInboxJob | null>;
-	markProcessing(jobId: number): Promise<boolean>;
-	markCompleted(jobId: number): Promise<void>;
-	markFailed(jobId: number, errorMessage: string): Promise<void>;
-	requeueJob(jobId: number, attemptCount: number): Promise<void>;
-	enqueueJob(job: EnqueueMessJobParams): Promise<number>;
+	markProcessing(jobId: string | number): Promise<boolean>;
+	markCompleted(jobId: string | number): Promise<void>;
+	markFailed(jobId: string | number, errorMessage: string): Promise<void>;
+	requeueJob(jobId: string | number, attemptCount: number): Promise<void>;
+	enqueueJob(job: EnqueueMessJobParams): Promise<string>;
 	softDeleteByMessageId(messageId: string): Promise<void>;
 	getJobByMessageId(messageId: string): Promise<MessInboxJob | null>;
 }

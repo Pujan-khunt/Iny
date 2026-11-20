@@ -40,7 +40,10 @@ import type {
 	LLMPort,
 	GenerateStructuredResponseOptions,
 	StructuredLLMResponse,
+	GenerateResponseOptions,
+	LLMResponse,
 } from "../../../src/core/ports/LLMPort";
+import type { ToolDefinition } from "../../../src/core/ports/ToolRegistryPort";
 import { Message } from "../../../src/core/entities/Message";
 
 describe("Core Outbound Ports Contract", () => {
@@ -57,7 +60,7 @@ describe("Core Outbound Ports Contract", () => {
 
 	it("MessInboxPort contract can be satisfied by a conforming mock", async () => {
 		const dummyJob = new MessInboxJob({
-			id: 1,
+			id: "msg_001",
 			messageId: "msg_001",
 			senderJid: "admin@s.whatsapp.net",
 			messageType: "text",
@@ -73,14 +76,14 @@ describe("Core Outbound Ports Contract", () => {
 			async claimNextJob(_workerId: string): Promise<MessInboxJob | null> {
 				return dummyJob;
 			}
-			async markProcessing(_jobId: number): Promise<boolean> {
+			async markProcessing(_jobId: string | number): Promise<boolean> {
 				return true;
 			}
-			async markCompleted(_jobId: number): Promise<void> {}
-			async markFailed(_jobId: number, _errorMessage: string): Promise<void> {}
-			async requeueJob(_jobId: number, _attemptCount: number): Promise<void> {}
-			async enqueueJob(_job: EnqueueMessJobParams): Promise<number> {
-				return 42;
+			async markCompleted(_jobId: string | number): Promise<void> {}
+			async markFailed(_jobId: string | number, _errorMessage: string): Promise<void> {}
+			async requeueJob(_jobId: string | number, _attemptCount: number): Promise<void> {}
+			async enqueueJob(_job: EnqueueMessJobParams): Promise<string> {
+				return "msg_new";
 			}
 			async softDeleteByMessageId(_messageId: string): Promise<void> {}
 			async getJobByMessageId(_messageId: string): Promise<MessInboxJob | null> {
@@ -91,7 +94,7 @@ describe("Core Outbound Ports Contract", () => {
 		const inbox: MessInboxPort = new MockMessInbox();
 		const claimed = await inbox.claimNextJob("worker_1");
 		expect(claimed).toBe(dummyJob);
-		expect(await inbox.markProcessing(1)).toBe(true);
+		expect(await inbox.markProcessing("msg_001")).toBe(true);
 		expect(
 			await inbox.enqueueJob({
 				messageId: "msg_new",
@@ -99,7 +102,7 @@ describe("Core Outbound Ports Contract", () => {
 				messageType: "text",
 				sentAt: new Date(),
 			}),
-		).toBe(42);
+		).toBe("msg_new");
 		expect(await inbox.getJobByMessageId("msg_001")).toBe(dummyJob);
 	});
 
@@ -162,7 +165,7 @@ describe("Core Outbound Ports Contract", () => {
 
 	it("MessAdmissionCommitterPort contract can be satisfied by a conforming mock", async () => {
 		const dummyJob = new MessInboxJob({
-			id: 1,
+			id: "msg_ctx",
 			messageId: "msg_ctx",
 			senderJid: "admin@s.whatsapp.net",
 			messageType: "text",
@@ -203,6 +206,7 @@ describe("Core Outbound Ports Contract", () => {
 	it("MessAuditRepositoryPort contract can be satisfied by a conforming mock", async () => {
 		const auditRecord: MessAuditRecord = {
 			id: 99,
+			inboxId: "msg_audit",
 			messageId: "msg_audit",
 			outcome: "accepted",
 			classification: "menu",
@@ -251,6 +255,7 @@ describe("Core Outbound Ports Contract", () => {
 
 		const repo: MessAuditRepositoryPort = new MockAuditRepo();
 		const created = await repo.createAudit({
+			inboxId: "msg_audit",
 			messageId: "msg_audit",
 			outcome: "accepted",
 			classification: "menu",
@@ -358,9 +363,9 @@ describe("Core Outbound Ports Contract", () => {
 			async generateResponse(
 				_systemPrompt: string,
 				_messages: Message[],
-				_tools: any[],
-				_options?: any,
-			): Promise<any> {
+				_tools: ToolDefinition[],
+				_options?: GenerateResponseOptions,
+			): Promise<LLMResponse> {
 				return { type: "text", content: "hello" };
 			}
 			async generateStructuredResponse<T = unknown>(

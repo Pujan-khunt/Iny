@@ -2,7 +2,7 @@ export type MessInboxStatus = "queued" | "processing" | "completed" | "failed" |
 export type MessInboxMessageType = "text" | "media";
 
 export interface MessInboxJobProps {
-	id: number;
+	id: string | number;
 	messageId: string;
 	senderJid: string;
 	messageType: MessInboxMessageType;
@@ -17,7 +17,7 @@ export interface MessInboxJobProps {
 }
 
 export class MessInboxJob {
-	public readonly id: number;
+	public readonly id: string | number;
 	public readonly messageId: string;
 	public readonly senderJid: string;
 	public readonly messageType: MessInboxMessageType;

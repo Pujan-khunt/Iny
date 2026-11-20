@@ -1,5 +1,6 @@
 export interface CreateAuditRecordParams {
-	messageId: string;
+	inboxId: string;
+	messageId?: string;
 	outcome: "accepted" | "rejected" | "failed";
 	classification: "menu" | "announcement" | "unsupported" | null;
 	terminalPhase: "classify" | "extract" | "verify" | "repair" | "gate";
@@ -30,6 +31,7 @@ export interface CreateAuditStepParams {
 
 export interface MessAuditRecord extends CreateAuditRecordParams {
 	id: number;
+	inboxId: string;
 	processedAt: Date;
 }
 
