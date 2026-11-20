@@ -1,269 +1,224 @@
-import OpenAI from "openai";
-import { DeepseekFoodAssessmentAdapter } from "../../../../src/adapters/outbound/mess/extraction/DeepseekFoodAssessmentAdapter";
-import { PdfRasterizer } from "../../../../src/adapters/outbound/mess/extraction/PdfRasterizer";
-import { MealSwapResolver } from "../../../../src/core/services/MealSwapResolver";
-import type { FoodIngestionRepositoryPort } from "../../../../src/core/ports/FoodIngestionRepositoryPort";
-import type { MessStagingRepositoryPort } from "../../../../src/core/ports/MessStagingRepositoryPort";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FoodIngestionWorker } from "../../../../src/adapters/inbound/workers/FoodIngestionWorker";
-import { ProcessNextFoodAnnouncement } from "../../../../src/core/use-cases/ProcessNextFoodAnnouncement";
+import { MessInboxJob } from "../../../../src/core/entities/MessInboxJob";
+import type { MessInboxPort } from "../../../../src/core/ports/MessInboxPort";
+import type { IngestMessMessage } from "../../../../src/core/use-cases/IngestMessMessage";
 import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 
-function setup(execute = vi.fn().mockResolvedValue(null)) {
-	vi.useFakeTimers();
-	const logger = {
-		error: vi.fn(),
-		info: vi.fn(),
-		warn: vi.fn(),
-		debug: vi.fn(),
-		fatal: vi.fn(),
-	} as unknown as LoggerPort;
-	const worker = new FoodIngestionWorker(
-		{ execute } as unknown as ProcessNextFoodAnnouncement,
-		logger,
-	);
-	return { worker, execute, logger };
-}
-
-afterEach(() => vi.useRealTimers());
-
 describe("FoodIngestionWorker", () => {
-	it("polls idle work once each second and ignores duplicate starts", async () => {
-		const { worker, execute } = setup();
-		worker.start();
-		worker.start();
-		await vi.advanceTimersByTimeAsync(999);
-		expect(execute).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(1);
-		expect(execute).toHaveBeenCalledTimes(1);
-		expect(execute.mock.calls[0][0]).toBeInstanceOf(AbortSignal);
-		await vi.advanceTimersByTimeAsync(2_000);
-		expect(execute).toHaveBeenCalledTimes(3);
-		await worker.stop();
-		expect(vi.getTimerCount()).toBe(0);
-	});
+	let inbox: MessInboxPort;
+	let ingestMessMessage: IngestMessMessage;
+	let logger: LoggerPort;
+	let activeJobs: Map<string, { abortController: AbortController; stage?: string }>;
+	let sampleJob: MessInboxJob;
 
-	it("isolates an execution failure and polls the next item", async () => {
-		const error = new Error("claim unavailable");
-		const execute = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(null);
-		const c = setup(execute);
-		c.worker.start();
-		await vi.advanceTimersByTimeAsync(2_000);
-		expect(c.logger.error).toHaveBeenCalledWith("Food ingestion worker execution failed", error);
-		expect(execute).toHaveBeenCalledTimes(2);
-		await c.worker.stop();
-	});
-
-	it("waits for the active operation without overlapping and prevents claims after stop", async () => {
-		let finish!: () => void;
-		let active = 0;
-		let maxConcurrentExecutions = 0;
-		const execute = vi.fn(async () => {
-			active++;
-			maxConcurrentExecutions = Math.max(maxConcurrentExecutions, active);
-			await new Promise<void>((resolve) => {
-				finish = resolve;
-			});
-			active--;
-			return null;
-		});
-		const { worker } = setup(execute);
-		worker.start();
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(execute).toHaveBeenCalledTimes(1);
-		let stopped = false;
-		const stopping = worker.stop().then(() => {
-			stopped = true;
-		});
-		await Promise.resolve();
-		expect(stopped).toBe(false);
-		finish();
-		await stopping;
-		const callsAtStop = execute.mock.calls.length;
-		worker.start();
-		await vi.advanceTimersByTimeAsync(5_000);
-		expect(execute).toHaveBeenCalledTimes(callsAtStop);
-		expect(maxConcurrentExecutions).toBe(1);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("aborts after the deadline and waits for cancellation cleanup before the next claim", async () => {
-		let signal!: AbortSignal;
-		let cleanup!: () => void;
-		const execute = vi.fn(async (received: AbortSignal) => {
-			signal = received;
-			await new Promise<void>((resolve) => {
-				cleanup = resolve;
-			});
-			return null;
-		});
-		const { worker } = setup(execute);
-		worker.start();
-		await vi.advanceTimersByTimeAsync(1_000);
-		await vi.advanceTimersByTimeAsync(419_999);
-		expect(signal.aborted).toBe(false);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(signal.aborted).toBe(true);
-		await vi.advanceTimersByTimeAsync(5_000);
-		expect(execute).toHaveBeenCalledTimes(1);
-		const stopping = worker.stop();
-		cleanup();
-		await stopping;
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("keeps the operation deadline while shutdown awaits cooperative cancellation", async () => {
-		let aborted = false;
-		const execute = vi.fn(async (signal: AbortSignal) => {
-			await new Promise<void>((resolve) =>
-				signal.addEventListener(
-					"abort",
-					() => {
-						aborted = true;
-						resolve();
-					},
-					{ once: true },
-				),
-			);
-			return null;
-		});
-		const { worker } = setup(execute);
-		worker.start();
-		await vi.advanceTimersByTimeAsync(1_000);
-		const stopping = worker.stop();
-		await vi.advanceTimersByTimeAsync(420_000);
-		await stopping;
-		expect(aborted).toBe(true);
-		expect(execute).toHaveBeenCalledTimes(1);
-		expect(vi.getTimerCount()).toBe(0);
-	});
-
-	it("aborts execution using a custom deadline", async () => {
+	beforeEach(() => {
 		vi.useFakeTimers();
-		let aborted = false;
-		let cleanup!: () => void;
-		const execute = vi.fn(async (signal: AbortSignal) => {
-			signal.addEventListener("abort", () => {
-				aborted = true;
-			});
-			await new Promise<void>((resolve) => {
-				cleanup = resolve;
-			});
-			return null;
+
+		sampleJob = new MessInboxJob({
+			id: "job-1",
+			messageId: "msg-123",
+			senderJid: "sender@s.whatsapp.net",
+			messageType: "text",
+			textBody: "Today lunch menu",
+			mediaBuffer: null,
+			mediaMimeType: null,
+			sentAt: new Date("2026-11-20T12:00:00Z"),
+			attemptCount: 1,
+			status: "processing",
 		});
-		const logger = {
+
+		inbox = {
+			claimNextJob: vi.fn().mockResolvedValue(null),
+			markProcessing: vi.fn(),
+			markCompleted: vi.fn(),
+			markFailed: vi.fn(),
+			requeueJob: vi.fn(),
+			enqueueJob: vi.fn(),
+			softDeleteByMessageId: vi.fn(),
+			getJobByMessageId: vi.fn(),
+		} as unknown as MessInboxPort;
+
+		ingestMessMessage = {
+			execute: vi.fn().mockResolvedValue(undefined),
+		} as unknown as IngestMessMessage;
+
+		logger = {
 			error: vi.fn(),
 			info: vi.fn(),
 			warn: vi.fn(),
 			debug: vi.fn(),
 			fatal: vi.fn(),
 		} as unknown as LoggerPort;
-		const worker = new FoodIngestionWorker(
-			{ execute } as unknown as ProcessNextFoodAnnouncement,
-			logger,
-			50_000,
-		);
-		worker.start();
-		await vi.advanceTimersByTimeAsync(1_000);
-		expect(aborted).toBe(false);
-		await vi.advanceTimersByTimeAsync(50_000);
-		expect(aborted).toBe(true);
-		const stopping = worker.stop();
-		cleanup();
-		await stopping;
+
+		activeJobs = new Map();
 	});
 
-	it("stops an idle worker before its first claim and cannot restart it", async () => {
-		const { worker, execute } = setup();
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("polls inbox periodically, claims job with workerId, and ignores duplicate starts", async () => {
+		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+		const worker = new FoodIngestionWorker(
+			inbox,
+			ingestMessMessage,
+			logger,
+			activeJobs,
+			1_000,
+			"worker-1",
+		);
+
 		worker.start();
+		worker.start();
+
+		await vi.advanceTimersByTimeAsync(999);
+		expect(inbox.claimNextJob).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(inbox.claimNextJob).toHaveBeenCalledTimes(1);
+		expect(inbox.claimNextJob).toHaveBeenCalledWith("worker-1");
+		expect(ingestMessMessage.execute).toHaveBeenCalledTimes(1);
+		expect(ingestMessMessage.execute).toHaveBeenCalledWith(sampleJob, expect.any(AbortSignal));
+
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(inbox.claimNextJob).toHaveBeenCalledTimes(3);
+
 		await worker.stop();
-		worker.start();
-		await vi.advanceTimersByTimeAsync(5_000);
-		expect(execute).not.toHaveBeenCalled();
 		expect(vi.getTimerCount()).toBe(0);
 	});
-});
 
-it("propagates the worker deadline through processing and strict assessment to Poppler before shutdown returns", async () => {
-	vi.useFakeTimers();
-	let entered!: () => void;
-	const inspecting = new Promise<void>((resolve) => {
-		entered = resolve;
-	});
-	let commandSignal!: AbortSignal;
-	const runner = vi.fn(async (_file, _args, options) => {
-		commandSignal = options.signal;
-		entered();
-		await new Promise<void>((_resolve, reject) =>
-			commandSignal.addEventListener("abort", () => reject(commandSignal.reason), { once: true }),
+	it("registers active job during execution and deletes entry on completion", async () => {
+		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+		let finishExecution!: () => void;
+		vi.mocked(ingestMessMessage.execute).mockImplementation(
+			() =>
+				new Promise<void>((resolve) => {
+					finishExecution = resolve;
+				}),
 		);
-		return { stdout: "", stderr: "" };
+
+		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, activeJobs, 1_000);
+		worker.start();
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(activeJobs.has("msg-123")).toBe(true);
+		expect(activeJobs.get("msg-123")?.abortController).toBeInstanceOf(AbortController);
+
+		finishExecution();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(activeJobs.has("msg-123")).toBe(false);
+		await worker.stop();
 	});
-	const fail = vi
-		.fn()
-		.mockResolvedValue({ outcome: "failed", reason: "cancelled", detail: "Assessment cancelled." });
-	const claimNext = vi.fn().mockResolvedValue({
-		lease: {
-			messageId: "pdf",
-			token: "lease",
-			expiresAt: new Date(Date.now() + 300_000),
-			attempt: 1,
-		},
-		source: {
-			messageId: "pdf",
-			groupJid: "food@g.us",
-			senderAddress: "123@lid",
-			senderAddressType: "lid",
-			deliveryMode: "notify",
-			originalCreatedAt: new Date(),
-			capturedAt: new Date(),
-			messageType: "document",
-			textBody: null,
-			mediaMimeType: "application/pdf",
-			mediaBytes: new TextEncoder().encode("%PDF-1.4 offline fixture"),
-		},
+
+	it("yields cleanly without logging error when AbortSignal is aborted mid-flight", async () => {
+		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+		vi.mocked(ingestMessMessage.execute).mockImplementation(async (_job, _signal) => {
+			const active = activeJobs.get("msg-123");
+			active?.abortController.abort();
+			const abortError = new Error("Aborted");
+			abortError.name = "AbortError";
+			throw abortError;
+		});
+
+		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, activeJobs, 1_000);
+		worker.start();
+
+		await vi.advanceTimersByTimeAsync(1_000);
+
+		expect(logger.error).not.toHaveBeenCalled();
+		expect(activeJobs.has("msg-123")).toBe(false);
+
+		await worker.stop();
 	});
-	const create = vi.fn();
-	const sdk = { chat: { completions: { create } } } as unknown as OpenAI;
-	const logger = {
-		info: vi.fn(),
-		warn: vi.fn(),
-		error: vi.fn(),
-		debug: vi.fn(),
-		fatal: vi.fn(),
-	} as unknown as LoggerPort;
-	const assessment = new DeepseekFoodAssessmentAdapter(
-		sdk,
-		new PdfRasterizer(runner),
-		"test-model",
-		logger,
-	);
-	const repository = { claimNext, fail } as unknown as FoodIngestionRepositoryPort;
-	const process = new ProcessNextFoodAnnouncement(
-		repository,
-		assessment,
-		new MealSwapResolver({} as MessStagingRepositoryPort),
-		logger,
-	);
-	const worker = new FoodIngestionWorker(process, logger);
-	worker.start();
-	await vi.advanceTimersByTimeAsync(1_000);
-	await inspecting;
-	const stopping = worker.stop();
-	expect(commandSignal.aborted).toBe(false);
-	await vi.advanceTimersByTimeAsync(420_000);
-	await stopping;
-	expect(commandSignal.aborted).toBe(true);
-	expect(runner).toHaveBeenCalledExactlyOnceWith(
-		"pdfinfo",
-		expect.any(Array),
-		expect.objectContaining({ signal: commandSignal, timeout: 30_000 }),
-	);
-	expect(fail).toHaveBeenCalledWith(
-		expect.objectContaining({ messageId: "pdf" }),
-		expect.objectContaining({ code: "cancelled", retriable: false }),
-	);
-	expect(create).not.toHaveBeenCalled();
-	expect(claimNext).toHaveBeenCalledTimes(1);
-	expect(vi.getTimerCount()).toBe(0);
+
+	it("yields cleanly when execution deadline triggers controller abort", async () => {
+		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+		vi.mocked(ingestMessMessage.execute).mockImplementation(async (_job, signal) => {
+			await new Promise<void>((resolve) => {
+				signal?.addEventListener("abort", () => resolve(), { once: true });
+			});
+			const abortError = new Error("Deadline reached");
+			abortError.name = "AbortError";
+			throw abortError;
+		});
+
+		const worker = new FoodIngestionWorker(
+			inbox,
+			ingestMessMessage,
+			logger,
+			activeJobs,
+			1_000,
+			"worker-1",
+			5_000,
+		);
+		worker.start();
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(activeJobs.has("msg-123")).toBe(true);
+
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(logger.error).not.toHaveBeenCalled();
+		expect(activeJobs.has("msg-123")).toBe(false);
+
+		await worker.stop();
+	});
+
+	it("isolates unexpected execution failures, logs error, and schedules next poll", async () => {
+		const unexpectedError = new Error("Transient database failure");
+		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+		vi.mocked(ingestMessMessage.execute)
+			.mockRejectedValueOnce(unexpectedError)
+			.mockResolvedValue(undefined);
+
+		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, activeJobs, 1_000);
+		worker.start();
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(logger.error).toHaveBeenCalledWith(
+			"Food ingestion worker execution failed",
+			unexpectedError,
+		);
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(ingestMessMessage.execute).toHaveBeenCalledTimes(2);
+
+		await worker.stop();
+	});
+
+	it("graceful shutdown: cancels scheduled timer, waits for in-flight active promise, and prevents new claims", async () => {
+		let finishExecution!: () => void;
+		let executedCount = 0;
+		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+		vi.mocked(ingestMessMessage.execute).mockImplementation(async () => {
+			executedCount++;
+			await new Promise<void>((resolve) => {
+				finishExecution = resolve;
+			});
+		});
+
+		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, activeJobs, 1_000);
+		worker.start();
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(executedCount).toBe(1);
+
+		let stopped = false;
+		const stopPromise = worker.stop().then(() => {
+			stopped = true;
+		});
+
+		await vi.advanceTimersByTimeAsync(0);
+		expect(stopped).toBe(false);
+
+		finishExecution();
+		await stopPromise;
+		expect(stopped).toBe(true);
+
+		worker.start();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(executedCount).toBe(1);
+		expect(vi.getTimerCount()).toBe(0);
+	});
 });
