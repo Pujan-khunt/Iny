@@ -1,263 +1,275 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { getTableColumns } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
+	messInbox,
+	messAudits,
+	promptVersions,
+	messAuditSteps,
 	messMeals,
-	messMealLocationDetails,
-	messMealTimingExtensions,
-	messMealChanges,
-	whatsappGroupFoodAnnouncementsMessages,
+	messAnnouncements,
+	messInboxStatusEnum,
+	messInboxMessageTypeEnum,
+	messIngestionOutcomeEnum,
+	messIngestionPhaseEnum,
+	messClassificationEnum,
+	messSlotEnum,
 	mealSlotEnum,
+	messVendorEnum,
 	vendorEnum,
-	mealChangeTypeEnum,
-	foodAnnouncementStatusEnum,
-	foodAnnouncementMessageTypeEnum,
-	senderAddressTypeEnum,
+	messMealStatusEnum,
+	messAnnouncementTypeEnum,
 } from "../../../../../src/adapters/outbound/mess/postgres/schema";
-import { parseConfig } from "../../../../../src/config";
+import {
+	messInbox as dbMessInbox,
+	messAudits as dbMessAudits,
+	promptVersions as dbPromptVersions,
+	messAuditSteps as dbMessAuditSteps,
+	messMeals as dbMessMeals,
+	messAnnouncements as dbMessAnnouncements,
+	applicationSchema,
+} from "../../../../../src/adapters/outbound/databaseSchemas";
 
-describe("Mess Schema & Config", () => {
-	describe("Basic Definitions and Auditability", () => {
-		it("defines all 5 tables with expected columns and sourceMessageId", () => {
+describe("Food Ingestion Drizzle Schema", () => {
+	describe("Schema Exports and Enums", () => {
+		it("defines all 6 tables and exposes them in databaseSchemas and applicationSchema", () => {
+			expect(messInbox).toBeDefined();
+			expect(messAudits).toBeDefined();
+			expect(promptVersions).toBeDefined();
+			expect(messAuditSteps).toBeDefined();
 			expect(messMeals).toBeDefined();
-			expect(messMealLocationDetails).toBeDefined();
-			expect(messMealTimingExtensions).toBeDefined();
-			expect(messMealChanges).toBeDefined();
-			expect(whatsappGroupFoodAnnouncementsMessages).toBeDefined();
+			expect(messAnnouncements).toBeDefined();
 
-			expect(messMeals.sourceMessageId).toBeDefined();
-			expect(messMealLocationDetails.sourceMessageId).toBeDefined();
-			expect(messMealTimingExtensions.sourceMessageId).toBeDefined();
-			expect(messMealChanges.sourceMessageId).toBeDefined();
+			expect(dbMessInbox).toBe(messInbox);
+			expect(dbMessAudits).toBe(messAudits);
+			expect(dbPromptVersions).toBe(promptVersions);
+			expect(dbMessAuditSteps).toBe(messAuditSteps);
+			expect(dbMessMeals).toBe(messMeals);
+			expect(dbMessAnnouncements).toBe(messAnnouncements);
+
+			expect(applicationSchema.messInbox).toBeDefined();
+			expect(applicationSchema.messAudits).toBeDefined();
+			expect(applicationSchema.promptVersions).toBeDefined();
+			expect(applicationSchema.messAuditSteps).toBeDefined();
+			expect(applicationSchema.messMeals).toBeDefined();
+			expect(applicationSchema.messAnnouncements).toBeDefined();
 		});
 
-		it("defines native PostgreSQL enums with expected enum values", () => {
+		it("defines native PostgreSQL enums with expected domain discriminators", () => {
+			expect(messInboxStatusEnum.enumValues).toEqual([
+				"queued",
+				"processing",
+				"completed",
+				"failed",
+				"deleted",
+			]);
+			expect(messInboxMessageTypeEnum.enumValues).toEqual(["text", "media"]);
+			expect(messIngestionOutcomeEnum.enumValues).toEqual(["accepted", "rejected", "failed"]);
+			expect(messIngestionPhaseEnum.enumValues).toEqual([
+				"classify",
+				"extract",
+				"verify",
+				"repair",
+				"gate",
+			]);
+			expect(messClassificationEnum.enumValues).toEqual(["menu", "announcement", "unsupported"]);
+			expect(messSlotEnum.enumValues).toEqual(["breakfast", "lunch", "dinner"]);
 			expect(mealSlotEnum.enumValues).toEqual(["breakfast", "lunch", "dinner"]);
+			expect(messVendorEnum.enumValues).toEqual(["cheftalk_regular", "cheftalk_jain", "tcb"]);
 			expect(vendorEnum.enumValues).toEqual(["cheftalk_regular", "cheftalk_jain", "tcb"]);
-			expect(mealChangeTypeEnum.enumValues).toEqual(["replacement", "addition", "cancellation"]);
-			expect(foodAnnouncementStatusEnum.enumValues).toEqual(["pending", "processed", "ignored"]);
-			expect(foodAnnouncementMessageTypeEnum.enumValues).toEqual(["image", "document", "text"]);
-			expect(senderAddressTypeEnum.enumValues).toEqual(["pn", "lid"]);
+			expect(messMealStatusEnum.enumValues).toEqual(["active", "superseded", "deleted"]);
+			expect(messAnnouncementTypeEnum.enumValues).toEqual([
+				"location_split",
+				"timing_adjustment",
+				"dish_update",
+				"meal_swap",
+			]);
 		});
+	});
 
-		it("rejects invalid FOOD_ANNOUNCEMENTS_GROUP_JID format in config", () => {
-			const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-			expect(() =>
-				parseConfig({
-					DEEPSEEK_API_KEY: "test-key",
-					BOT_PHONE_NUMBER: "15551234567",
-					DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/iny",
-					FOOD_ANNOUNCEMENTS_GROUP_JID: "invalid_jid@s.whatsapp.net",
-				}),
-			).toThrow();
-			errorSpy.mockRestore();
+	describe("mess_inbox Table Schema", () => {
+		it("should define table name, column attributes, and payload check", () => {
+			const config = getTableConfig(messInbox);
+			expect(config.name).toBe("mess_inbox");
+
+			const columns = getTableColumns(messInbox);
+			expect(columns.id.primary).toBe(true);
+			expect(columns.sender.notNull).toBe(true);
+			expect(columns.sentAt.notNull).toBe(true);
+			expect(columns.receivedAt.notNull).toBe(true);
+			expect(columns.processedAt.notNull).toBe(false);
+			expect(columns.editedAt.notNull).toBe(false);
+			expect(columns.deletedAt.notNull).toBe(false);
+			expect(columns.status.notNull).toBe(true);
+			expect(columns.status.default).toBe("queued");
+			expect(columns.attemptCount.notNull).toBe(true);
+			expect(columns.attemptCount.default).toBe(0);
+			expect(columns.messageType.notNull).toBe(true);
+			expect(columns.textBody.notNull).toBe(false);
+			expect(columns.mediaBuffer.notNull).toBe(false);
+			expect(columns.mediaMimeType.notNull).toBe(false);
+
+			const checkNames = config.checks.map((chk) => chk.name);
+			expect(checkNames).toContain("chk_mess_inbox_payload");
+
+			const indexNames = config.indexes.map((idx) => idx.config.name);
+			expect(indexNames).toContain("idx_mess_inbox_queue");
+		});
+	});
+
+	describe("mess_audits Table Schema", () => {
+		it("should define table name, columns, and exclude physical cost_inr column", () => {
+			const config = getTableConfig(messAudits);
+			expect(config.name).toBe("mess_audits");
+
+			const columns = getTableColumns(messAudits);
+			expect(columns.id.primary).toBe(true);
+			expect(columns.messageId.notNull).toBe(true);
+			expect(columns.outcome.notNull).toBe(true);
+			expect(columns.classification.notNull).toBe(false);
+			expect(columns.terminalPhase.notNull).toBe(true);
+			expect(columns.inputText.notNull).toBe(false);
+			expect(columns.startedAt.notNull).toBe(true);
+			expect(columns.processedAt.notNull).toBe(true);
+			expect(columns.totalDurationMs.notNull).toBe(true);
+			expect(columns.totalCostUsd.notNull).toBe(true);
+			expect(columns.errorMessage.notNull).toBe(false);
+
+			// Strict requirement: cost_usd only, no physical cost_inr column
+			expect((columns as Record<string, unknown>).costInr).toBeUndefined();
+			expect((columns as Record<string, unknown>).cost_inr).toBeUndefined();
+
+			const indexNames = config.indexes.map((idx) => idx.config.name);
+			expect(indexNames).toContain("idx_mess_audits_message_id");
+			expect(indexNames).toContain("idx_mess_audits_processed_at");
+		});
+	});
+
+	describe("prompt_versions Table Schema", () => {
+		it("should define table name, columns, unique constraints, and checks", () => {
+			const config = getTableConfig(promptVersions);
+			expect(config.name).toBe("prompt_versions");
+
+			const columns = getTableColumns(promptVersions);
+			expect(columns.id.primary).toBe(true);
+			expect(columns.subsystem.notNull).toBe(true);
+			expect(columns.name.notNull).toBe(true);
+			expect(columns.version.notNull).toBe(true);
+			expect(columns.sha256.notNull).toBe(true);
+			expect(columns.content.notNull).toBe(true);
+			expect(columns.changelog.notNull).toBe(true);
+			expect(columns.createdAt.notNull).toBe(true);
+
+			const checkNames = config.checks.map((chk) => chk.name);
+			expect(checkNames).toContain("chk_prompt_version_positive");
+			expect(checkNames).toContain("chk_prompt_changelog_not_empty");
+
+			const indexNames = config.indexes.map((idx) => idx.config.name);
+			expect(indexNames).toContain("idx_prompt_versions_lookup");
+
+			const uniqueConstraintNames = config.uniqueConstraints.map((uc) => uc.name);
+			expect(uniqueConstraintNames).toContain("uq_prompt_subsystem_name_version");
+			expect(uniqueConstraintNames).toContain("uq_prompt_subsystem_name_hash");
+		});
+	});
+
+	describe("mess_audit_steps Table Schema", () => {
+		it("should define table name, token accounting, generated columns, and foreign keys", () => {
+			const config = getTableConfig(messAuditSteps);
+			expect(config.name).toBe("mess_audit_steps");
+
+			const columns = getTableColumns(messAuditSteps);
+			expect(columns.id.primary).toBe(true);
+			expect(columns.auditId.notNull).toBe(true);
+			expect(columns.stepNumber.notNull).toBe(true);
+			expect(columns.stepName.notNull).toBe(true);
+			expect(columns.promptVersionId.notNull).toBe(true);
+			expect(columns.model.notNull).toBe(true);
+			expect(columns.startedAt.notNull).toBe(true);
+			expect(columns.finishedAt.notNull).toBe(true);
+			expect(columns.durationMs).toBeDefined();
+			expect(columns.cachedPromptTokens.notNull).toBe(true);
+			expect(columns.uncachedPromptTokens.notNull).toBe(true);
+			expect(columns.reasoningTokens.notNull).toBe(true);
+			expect(columns.outputTokens.notNull).toBe(true);
+			expect(columns.totalTokens).toBeDefined();
+			expect(columns.costUsd.notNull).toBe(true);
+			expect(columns.finishReason.notNull).toBe(true);
+			expect(columns.responseContent.notNull).toBe(true);
+			expect(columns.reasoningContent.notNull).toBe(false);
+
+			const uniqueConstraintNames = config.uniqueConstraints.map((uc) => uc.name);
+			expect(uniqueConstraintNames).toContain("uq_mess_audit_step");
+
+			const checkNames = config.checks.map((chk) => chk.name);
+			expect(checkNames).toContain("chk_step_dates");
+
+			const indexNames = config.indexes.map((idx) => idx.config.name);
+			expect(indexNames).toContain("idx_mess_audit_steps_audit_id");
+			expect(indexNames).toContain("idx_mess_audit_steps_prompt_version");
 		});
 	});
 
 	describe("mess_meals Table Schema", () => {
-		it("should define table name and expected column attributes with date and enums", () => {
+		it("should define table name, column attributes, partial unique index, and lifecycle check", () => {
 			const config = getTableConfig(messMeals);
 			expect(config.name).toBe("mess_meals");
 
 			const columns = getTableColumns(messMeals);
-			expect(columns.id).toBeDefined();
-			expect(columns.mealDate).toBeDefined();
-			expect(columns.mealSlot).toBeDefined();
-			expect(columns.vendor).toBeDefined();
-			expect(columns.items).toBeDefined();
-			expect(columns.sourceMessageId).toBeDefined();
-			expect(columns.ingestedAt).toBeDefined();
-
 			expect(columns.id.primary).toBe(true);
+			expect(columns.messageId.notNull).toBe(true);
 			expect(columns.mealDate.notNull).toBe(true);
 			expect(columns.mealDate.getSQLType()).toBe("date");
 			expect(columns.mealSlot.notNull).toBe(true);
-			expect(columns.mealSlot.columnType).toBe("PgEnumColumn");
 			expect(columns.vendor.notNull).toBe(true);
-			expect(columns.vendor.columnType).toBe("PgEnumColumn");
 			expect(columns.items.notNull).toBe(true);
-			expect(columns.sourceMessageId.notNull).toBe(false);
+			expect(columns.status.notNull).toBe(true);
+			expect(columns.status.default).toBe("active");
 			expect(columns.ingestedAt.notNull).toBe(true);
+			expect(columns.retiredAt.notNull).toBe(false);
+			expect(columns.supersededBy.notNull).toBe(false);
 
 			const checkNames = config.checks.map((chk) => chk.name);
 			expect(checkNames).toContain("chk_mess_meals_items_non_empty");
-		});
+			expect(checkNames).toContain("chk_mess_meals_lifecycle");
 
-		it("should define unique slot index and sourceMessageId index", () => {
-			const config = getTableConfig(messMeals);
 			const indexNames = config.indexes.map((idx) => idx.config.name);
-			expect(indexNames).toContain("idx_mess_meals_unique_slot");
-			expect(indexNames).toContain("idx_mess_meals_source_message_id");
+			expect(indexNames).toContain("uq_mess_meals_active_slot");
+			expect(indexNames).toContain("idx_mess_meals_message_id");
+			expect(indexNames).toContain("idx_mess_meals_superseded_by");
+			expect(indexNames).toContain("idx_mess_meals_active_lookup");
 
-			const uniqueSlotIdx = config.indexes.find(
-				(idx) => idx.config.name === "idx_mess_meals_unique_slot",
+			const activeSlotIdx = config.indexes.find(
+				(idx) => idx.config.name === "uq_mess_meals_active_slot",
 			);
-			expect(uniqueSlotIdx?.config.unique).toBe(true);
-
-			const sourceMsgIdx = config.indexes.find(
-				(idx) => idx.config.name === "idx_mess_meals_source_message_id",
-			);
-			expect(sourceMsgIdx?.config.unique).toBe(false);
+			expect(activeSlotIdx?.config.unique).toBe(true);
 		});
 	});
 
-	describe("mess_meal_location_details Table Schema", () => {
-		it("should define table name and expected column attributes with date and enums", () => {
-			const config = getTableConfig(messMealLocationDetails);
-			expect(config.name).toBe("mess_meal_location_details");
+	describe("mess_announcements Table Schema", () => {
+		it("should define table name, columns, indexes, and object check", () => {
+			const config = getTableConfig(messAnnouncements);
+			expect(config.name).toBe("mess_announcements");
 
-			const columns = getTableColumns(messMealLocationDetails);
-			expect(columns.id).toBeDefined();
-			expect(columns.mealDate).toBeDefined();
-			expect(columns.mealSlot).toBeDefined();
-			expect(columns.hostelBatches).toBeDefined();
-			expect(columns.collegeBatches).toBeDefined();
-			expect(columns.sourceMessageId).toBeDefined();
-			expect(columns.ingestedAt).toBeDefined();
-
+			const columns = getTableColumns(messAnnouncements);
 			expect(columns.id.primary).toBe(true);
+			expect(columns.messageId.notNull).toBe(true);
 			expect(columns.mealDate.notNull).toBe(true);
 			expect(columns.mealDate.getSQLType()).toBe("date");
 			expect(columns.mealSlot.notNull).toBe(true);
-			expect(columns.mealSlot.columnType).toBe("PgEnumColumn");
-			expect(columns.mealSlot.default).toBe("lunch");
-			expect(columns.hostelBatches.notNull).toBe(true);
-			expect(columns.collegeBatches.notNull).toBe(true);
-			expect(columns.sourceMessageId.notNull).toBe(false);
+			expect(columns.vendor.notNull).toBe(false);
+			expect(columns.announcementType.notNull).toBe(true);
+			expect(columns.details.notNull).toBe(true);
 			expect(columns.ingestedAt.notNull).toBe(true);
-		});
-
-		it("should define unique slot index and sourceMessageId index", () => {
-			const config = getTableConfig(messMealLocationDetails);
-			const indexNames = config.indexes.map((idx) => idx.config.name);
-			expect(indexNames).toContain("idx_mess_location_unique_slot");
-			expect(indexNames).toContain("idx_mess_location_source_message_id");
-
-			const uniqueSlotIdx = config.indexes.find(
-				(idx) => idx.config.name === "idx_mess_location_unique_slot",
-			);
-			expect(uniqueSlotIdx?.config.unique).toBe(true);
-		});
-	});
-
-	describe("mess_meal_timing_extensions Table Schema", () => {
-		it("should define table name and expected column attributes with date and enums", () => {
-			const config = getTableConfig(messMealTimingExtensions);
-			expect(config.name).toBe("mess_meal_timing_extensions");
-
-			const columns = getTableColumns(messMealTimingExtensions);
-			expect(columns.id).toBeDefined();
-			expect(columns.mealDate).toBeDefined();
-			expect(columns.mealSlot).toBeDefined();
-			expect(columns.targetVendor).toBeDefined();
-			expect(columns.extendedTimings).toBeDefined();
-			expect(columns.sourceMessageId).toBeDefined();
-			expect(columns.ingestedAt).toBeDefined();
-
-			expect(columns.id.primary).toBe(true);
-			expect(columns.mealDate.notNull).toBe(true);
-			expect(columns.mealDate.getSQLType()).toBe("date");
-			expect(columns.mealSlot.notNull).toBe(true);
-			expect(columns.mealSlot.columnType).toBe("PgEnumColumn");
-			expect(columns.targetVendor.notNull).toBe(false);
-			expect(columns.targetVendor.columnType).toBe("PgEnumColumn");
-			expect(columns.extendedTimings.notNull).toBe(true);
-			expect(columns.sourceMessageId.notNull).toBe(false);
-			expect(columns.ingestedAt.notNull).toBe(true);
-		});
-
-		it("should define date/slot index and sourceMessageId index", () => {
-			const config = getTableConfig(messMealTimingExtensions);
-			const indexNames = config.indexes.map((idx) => idx.config.name);
-			expect(indexNames).toContain("idx_mess_timings_date_slot");
-			expect(indexNames).toContain("idx_mess_timings_source_message_id");
-		});
-	});
-
-	describe("mess_meal_changes Table Schema", () => {
-		it("should define table name and expected column attributes with date, enums, and check constraints", () => {
-			const config = getTableConfig(messMealChanges);
-			expect(config.name).toBe("mess_meal_changes");
-
-			const columns = getTableColumns(messMealChanges);
-			expect(columns.id).toBeDefined();
-			expect(columns.mealDate).toBeDefined();
-			expect(columns.mealSlot).toBeDefined();
-			expect(columns.targetVendor).toBeDefined();
-			expect(columns.changeType).toBeDefined();
-			expect(columns.affectedItem).toBeDefined();
-			expect(columns.originalItem).toBeDefined();
-			expect(columns.sourceMessageId).toBeDefined();
-			expect(columns.ingestedAt).toBeDefined();
-
-			expect(columns.id.primary).toBe(true);
-			expect(columns.mealDate.notNull).toBe(true);
-			expect(columns.mealDate.getSQLType()).toBe("date");
-			expect(columns.mealSlot.notNull).toBe(true);
-			expect(columns.mealSlot.columnType).toBe("PgEnumColumn");
-			expect(columns.targetVendor.notNull).toBe(true);
-			expect(columns.targetVendor.columnType).toBe("PgEnumColumn");
-			expect(columns.changeType.notNull).toBe(true);
-			expect(columns.changeType.columnType).toBe("PgEnumColumn");
-			expect(columns.affectedItem.notNull).toBe(true);
-			expect(columns.originalItem.notNull).toBe(false);
-			expect(columns.sourceMessageId.notNull).toBe(false);
-			expect(columns.ingestedAt.notNull).toBe(true);
+			expect(columns.deletedAt.notNull).toBe(false);
 
 			const checkNames = config.checks.map((chk) => chk.name);
-			expect(checkNames).toContain("chk_mess_meal_changes_replacement");
-		});
+			expect(checkNames).toContain("chk_announcements_dates");
+			expect(checkNames).toContain("chk_announcements_details_object");
 
-		it("should define date/slot index and sourceMessageId index", () => {
-			const config = getTableConfig(messMealChanges);
 			const indexNames = config.indexes.map((idx) => idx.config.name);
-			expect(indexNames).toContain("idx_mess_changes_date_slot");
-			expect(indexNames).toContain("idx_mess_changes_source_message_id");
-		});
-	});
-
-	describe("whatsapp_group_food_announcements_messages Table Schema", () => {
-		it("should define table name and expected column attributes including bytea media_buffer and enums", () => {
-			const config = getTableConfig(whatsappGroupFoodAnnouncementsMessages);
-			expect(config.name).toBe("whatsapp_group_food_announcements_messages");
-
-			const columns = getTableColumns(whatsappGroupFoodAnnouncementsMessages);
-			expect(columns.id).toBeDefined();
-			expect(columns.senderAddress).toBeDefined();
-			expect(columns.senderAddressType).toBeDefined();
-			expect(columns.messageType).toBeDefined();
-			expect(columns.mediaMimeType).toBeDefined();
-			expect(columns.mediaBuffer).toBeDefined();
-			expect(columns.textBody).toBeDefined();
-			expect(columns.status).toBeDefined();
-			expect(columns.receivedAt).toBeDefined();
-			expect(columns.processedAt).toBeDefined();
-
-			expect(columns.id.primary).toBe(true);
-			expect(columns.senderAddress.notNull).toBe(true);
-			expect(columns.senderAddressType.notNull).toBe(true);
-			expect(columns.senderAddressType.columnType).toBe("PgEnumColumn");
-			expect(columns.messageType.notNull).toBe(true);
-			expect(columns.messageType.columnType).toBe("PgEnumColumn");
-			expect(columns.mediaMimeType.notNull).toBe(false);
-			expect(columns.mediaBuffer.notNull).toBe(false);
-			expect(columns.mediaBuffer.dataType).toBe("custom");
-			expect(columns.mediaBuffer.getSQLType()).toBe("bytea");
-			expect(columns.textBody.notNull).toBe(false);
-			expect(columns.status.notNull).toBe(true);
-			expect(columns.status.columnType).toBe("PgEnumColumn");
-			expect(columns.status.default).toBe("pending");
-			expect(columns.receivedAt.notNull).toBe(true);
-			expect(columns.processedAt.notNull).toBe(false);
-
-			const checkNames = config.checks.map((chk) => chk.name);
-			expect(checkNames).toContain("chk_wa_food_media_or_text");
-		});
-
-		it("should define status and receivedAt index", () => {
-			const config = getTableConfig(whatsappGroupFoodAnnouncementsMessages);
-			const indexNames = config.indexes.map((idx) => idx.config.name);
-			expect(indexNames).toContain("idx_wa_food_group_status_received");
+			expect(indexNames).toContain("idx_mess_announcements_active_lookup");
+			expect(indexNames).toContain("idx_mess_announcements_message_id");
 		});
 	});
 });

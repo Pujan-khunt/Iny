@@ -1,266 +1,220 @@
+import { sql } from "drizzle-orm";
 import {
-	pgEnum,
-	pgTable,
-	date,
-	text,
-	timestamp,
-	uuid,
-	index,
-	uniqueIndex,
-	customType,
+	bigint,
 	check,
+	customType,
+	date,
+	index,
 	integer,
 	jsonb,
+	numeric,
+	pgEnum,
+	pgTable,
+	text,
+	timestamp,
+	unique,
+	uniqueIndex,
+	varchar,
 } from "drizzle-orm/pg-core";
-import { sql } from "drizzle-orm";
-import { MealSlot, Vendor, MealChangeType } from "../../../../core/entities/MessMeal";
 
-// Native PostgreSQL Enums
-export const mealSlotEnum = pgEnum("meal_slot", ["breakfast", "lunch", "dinner"]);
-export const vendorEnum = pgEnum("vendor", ["cheftalk_regular", "cheftalk_jain", "tcb"]);
-export const mealChangeTypeEnum = pgEnum("meal_change_type", [
-	"replacement",
-	"addition",
-	"cancellation",
-]);
-export const foodAnnouncementStatusEnum = pgEnum("food_announcement_status", [
-	"pending",
-	"processed",
-	"ignored",
-]);
-export const foodAnnouncementMessageTypeEnum = pgEnum("food_announcement_message_type", [
-	"image",
-	"document",
-	"text",
-]);
-export const senderAddressTypeEnum = pgEnum("sender_address_type", ["pn", "lid"]);
+const inboxStatuses = ["queued", "processing", "completed", "failed", "deleted"] as const;
+const phaseList = ["classify", "extract", "verify", "repair", "gate"] as const;
+const vendors = ["cheftalk_regular", "cheftalk_jain", "tcb"] as const;
+const slots = ["breakfast", "lunch", "dinner"] as const;
+const mealStatuses = ["active", "superseded", "deleted"] as const;
+const outcomes = ["accepted", "rejected", "failed"] as const;
+const classList = ["menu", "announcement", "unsupported"] as const;
+const annTypes = ["location_split", "timing_adjustment", "dish_update", "meal_swap"] as const;
 
-export type DbMealSlot = (typeof mealSlotEnum.enumValues)[number];
-export type DbVendor = (typeof vendorEnum.enumValues)[number];
-export type DbMealChangeType = (typeof mealChangeTypeEnum.enumValues)[number];
-export type DbFoodAnnouncementStatus = (typeof foodAnnouncementStatusEnum.enumValues)[number];
-export type DbFoodAnnouncementMessageType =
-	(typeof foodAnnouncementMessageTypeEnum.enumValues)[number];
-export type DbSenderAddressType = (typeof senderAddressTypeEnum.enumValues)[number];
+export const messInboxStatusEnum = pgEnum("mess_inbox_status", inboxStatuses);
+export const messInboxMessageTypeEnum = pgEnum("mess_inbox_message_type", ["text", "media"]);
+export const messIngestionOutcomeEnum = pgEnum("mess_ingestion_outcome", outcomes);
+export const messIngestionPhaseEnum = pgEnum("mess_ingestion_phase", phaseList);
+export const messClassificationEnum = pgEnum("mess_classification", classList);
+export const messSlotEnum = pgEnum("mess_slot", slots);
+export const mealSlotEnum = messSlotEnum;
+export const messVendorEnum = pgEnum("mess_vendor", vendors);
+export const vendorEnum = messVendorEnum;
+export const messMealStatusEnum = pgEnum("mess_meal_status", mealStatuses);
+export const messAnnouncementTypeEnum = pgEnum("mess_announcement_type", annTypes);
 
-export const bytea = customType<{
-	data: Buffer;
-	driverData: Buffer;
-	notNull: false;
-	default: false;
-}>({
-	dataType() {
-		return "bytea";
+export const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+const fkInbox = () => messInbox.id;
+const numId = (name = "id") => bigint(name, { mode: "number" });
+const tzNow = (name: string) => timestamp(name, { withTimezone: true }).defaultNow().notNull();
+const tz = (name: string) => timestamp(name, { withTimezone: true });
+
+export const messInbox = pgTable(
+	"mess_inbox",
+	{
+		id: varchar("id", { length: 64 }).primaryKey(),
+		sender: varchar("sender", { length: 128 }).notNull(),
+		sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+		receivedAt: tzNow("received_at"),
+		processedAt: tz("processed_at"),
+		editedAt: tz("edited_at"),
+		deletedAt: tz("deleted_at"),
+		status: messInboxStatusEnum("status").notNull().default("queued"),
+		attemptCount: integer("attempt_count").notNull().default(0),
+		messageType: messInboxMessageTypeEnum("message_type").notNull(),
+		textBody: text("text_body"),
+		mediaBuffer: bytea("media_buffer"),
+		mediaMimeType: varchar("media_mime_type", { length: 128 }),
 	},
-});
+	(t) => [
+		index("idx_mess_inbox_queue")
+			.on(t.sentAt.asc())
+			.where(sql`${t.status} = 'queued'`),
+		check(
+			"chk_mess_inbox_payload",
+			sql`(${t.messageType} = 'text' AND ${t.mediaBuffer} IS NULL AND ${t.mediaMimeType} IS NULL) OR (${t.messageType} = 'media' AND ${t.mediaBuffer} IS NOT NULL AND ${t.mediaMimeType} IS NOT NULL)`,
+		),
+	],
+);
+
+export const messAudits = pgTable(
+	"mess_audits",
+	{
+		id: numId().primaryKey().generatedAlwaysAsIdentity(),
+		messageId: varchar("message_id", { length: 64 })
+			.notNull()
+			.references(fkInbox, { onDelete: "cascade" }),
+		outcome: messIngestionOutcomeEnum("outcome").notNull(),
+		classification: messClassificationEnum("classification"),
+		terminalPhase: messIngestionPhaseEnum("terminal_phase").notNull(),
+		inputText: text("input_text"),
+		startedAt: tz("started_at").notNull(),
+		processedAt: tzNow("processed_at"),
+		totalDurationMs: integer("total_duration_ms").notNull(),
+		totalCostUsd: numeric("total_cost_usd", { precision: 12, scale: 8 }).notNull(),
+		errorMessage: text("error_message"),
+	},
+	(t) => [
+		index("idx_mess_audits_message_id").on(t.messageId),
+		index("idx_mess_audits_processed_at").on(t.processedAt.desc()),
+	],
+);
+
+export const promptVersions = pgTable(
+	"prompt_versions",
+	{
+		id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+		subsystem: varchar("subsystem", { length: 64 }).notNull(),
+		name: varchar("name", { length: 64 }).notNull(),
+		version: integer("version").notNull(),
+		sha256: varchar("sha256", { length: 64 }).notNull(),
+		content: text("content").notNull(),
+		changelog: text("changelog").array().notNull(),
+		createdAt: tzNow("created_at"),
+	},
+	(t) => [
+		unique("uq_prompt_subsystem_name_version").on(t.subsystem, t.name, t.version),
+		unique("uq_prompt_subsystem_name_hash").on(t.subsystem, t.name, t.sha256),
+		check("chk_prompt_version_positive", sql`${t.version} >= 1`),
+		check("chk_prompt_changelog_not_empty", sql`array_length(${t.changelog}, 1) > 0`),
+		index("idx_prompt_versions_lookup").on(t.subsystem, t.name, t.version.desc()),
+	],
+);
+
+export const messAuditSteps = pgTable(
+	"mess_audit_steps",
+	{
+		id: numId().primaryKey().generatedAlwaysAsIdentity(),
+		auditId: numId("audit_id")
+			.notNull()
+			.references(() => messAudits.id, { onDelete: "cascade" }),
+		stepNumber: integer("step_number").notNull(),
+		stepName: messIngestionPhaseEnum("step_name").notNull(),
+		promptVersionId: integer("prompt_version_id")
+			.notNull()
+			.references(() => promptVersions.id),
+		model: varchar("model", { length: 64 }).notNull(),
+		startedAt: tz("started_at").notNull(),
+		finishedAt: tz("finished_at").notNull(),
+		durationMs: integer("duration_ms").generatedAlwaysAs(
+			sql`(EXTRACT(EPOCH FROM (finished_at - started_at)) * 1000)::integer`,
+		),
+		cachedPromptTokens: integer("cached_prompt_tokens").notNull().default(0),
+		uncachedPromptTokens: integer("uncached_prompt_tokens").notNull().default(0),
+		reasoningTokens: integer("reasoning_tokens").notNull().default(0),
+		outputTokens: integer("output_tokens").notNull().default(0),
+		totalTokens: integer("total_tokens").generatedAlwaysAs(
+			sql`cached_prompt_tokens + uncached_prompt_tokens + reasoning_tokens + output_tokens`,
+		),
+		costUsd: numeric("cost_usd", { precision: 12, scale: 8 }).notNull(),
+		finishReason: varchar("finish_reason", { length: 32 }).notNull(),
+		responseContent: text("response_content").notNull(),
+		reasoningContent: text("reasoning_content"),
+	},
+	(t) => [
+		unique("uq_mess_audit_step").on(t.auditId, t.stepNumber),
+		check("chk_step_dates", sql`${t.finishedAt} >= ${t.startedAt}`),
+		index("idx_mess_audit_steps_audit_id").on(t.auditId),
+		index("idx_mess_audit_steps_prompt_version").on(t.promptVersionId),
+	],
+);
 
 export const messMeals = pgTable(
 	"mess_meals",
 	{
-		id: uuid("id").primaryKey().defaultRandom(),
+		id: numId().primaryKey().generatedAlwaysAsIdentity(),
+		messageId: varchar("message_id", { length: 64 })
+			.notNull()
+			.references(fkInbox, { onDelete: "cascade" }),
 		mealDate: date("meal_date", { mode: "string" }).notNull(),
-		mealSlot: mealSlotEnum("meal_slot").notNull(),
-		vendor: vendorEnum("vendor").notNull(),
+		mealSlot: messSlotEnum("meal_slot").notNull(),
+		vendor: messVendorEnum("vendor").notNull(),
 		items: text("items").array().notNull(),
-		sourceMessageId: text("source_message_id"),
-		ingestedAt: timestamp("ingested_at", { withTimezone: true }).defaultNow().notNull(),
+		status: messMealStatusEnum("status").notNull().default("active"),
+		ingestedAt: tzNow("ingested_at"),
+		retiredAt: tz("retired_at"),
+		supersededBy: varchar("superseded_by", { length: 64 }).references(fkInbox, {
+			onDelete: "restrict",
+		}),
 	},
-	(table) => [
-		uniqueIndex("idx_mess_meals_unique_slot").on(table.mealDate, table.mealSlot, table.vendor),
-		index("idx_mess_meals_source_message_id").on(table.sourceMessageId),
-		check("chk_mess_meals_items_non_empty", sql`cardinality(${table.items}) > 0`),
+	(t) => [
+		uniqueIndex("uq_mess_meals_active_slot")
+			.on(t.mealDate, t.mealSlot, t.vendor)
+			.where(sql`${t.status} = 'active'`),
+		check("chk_mess_meals_items_non_empty", sql`cardinality(${t.items}) > 0`),
+		check(
+			"chk_mess_meals_lifecycle",
+			sql`(${t.status} = 'active' AND ${t.retiredAt} IS NULL AND ${t.supersededBy} IS NULL) OR (${t.status} = 'deleted' AND ${t.retiredAt} IS NOT NULL AND ${t.supersededBy} IS NULL) OR (${t.status} = 'superseded' AND ${t.retiredAt} IS NOT NULL AND ${t.supersededBy} IS NOT NULL)`,
+		),
+		index("idx_mess_meals_message_id").on(t.messageId),
+		index("idx_mess_meals_superseded_by")
+			.on(t.supersededBy)
+			.where(sql`${t.supersededBy} IS NOT NULL`),
+		index("idx_mess_meals_active_lookup")
+			.on(t.mealDate, t.vendor, t.mealSlot)
+			.where(sql`${t.status} = 'active'`),
 	],
 );
 
-export const messMealLocationDetails = pgTable(
-	"mess_meal_location_details",
+export const messAnnouncements = pgTable(
+	"mess_announcements",
 	{
-		id: uuid("id").primaryKey().defaultRandom(),
+		id: numId().primaryKey().generatedAlwaysAsIdentity(),
+		messageId: varchar("message_id", { length: 64 })
+			.notNull()
+			.references(fkInbox, { onDelete: "cascade" }),
 		mealDate: date("meal_date", { mode: "string" }).notNull(),
-		mealSlot: mealSlotEnum("meal_slot").notNull().default("lunch"),
-		hostelBatches: text("hostel_batches").array().notNull(),
-		collegeBatches: text("college_batches").array().notNull(),
-		sourceMessageId: text("source_message_id"),
-		ingestedAt: timestamp("ingested_at", { withTimezone: true }).defaultNow().notNull(),
+		mealSlot: messSlotEnum("meal_slot").notNull(),
+		vendor: messVendorEnum("vendor"),
+		announcementType: messAnnouncementTypeEnum("announcement_type").notNull(),
+		details: jsonb("details").notNull(),
+		ingestedAt: tzNow("ingested_at"),
+		deletedAt: tz("deleted_at"),
 	},
-	(table) => [
-		uniqueIndex("idx_mess_location_unique_slot").on(table.mealDate, table.mealSlot),
-		index("idx_mess_location_source_message_id").on(table.sourceMessageId),
-	],
-);
-
-export const messMealTimingExtensions = pgTable(
-	"mess_meal_timing_extensions",
-	{
-		id: uuid("id").primaryKey().defaultRandom(),
-		mealDate: date("meal_date", { mode: "string" }).notNull(),
-		mealSlot: mealSlotEnum("meal_slot").notNull(),
-		targetVendor: vendorEnum("target_vendor"), // null = all vendors
-		extendedTimings: text("extended_timings").notNull(),
-		sourceMessageId: text("source_message_id"),
-		ingestedAt: timestamp("ingested_at", { withTimezone: true }).defaultNow().notNull(),
-	},
-	(table) => [
-		index("idx_mess_timings_date_slot").on(table.mealDate, table.mealSlot),
-		index("idx_mess_timings_source_message_id").on(table.sourceMessageId),
-	],
-);
-
-export const messMealChanges = pgTable(
-	"mess_meal_changes",
-	{
-		id: uuid("id").primaryKey().defaultRandom(),
-		mealDate: date("meal_date", { mode: "string" }).notNull(),
-		mealSlot: mealSlotEnum("meal_slot").notNull(),
-		targetVendor: vendorEnum("target_vendor").notNull(),
-		changeType: mealChangeTypeEnum("change_type").notNull(),
-		affectedItem: text("affected_item").notNull(),
-		originalItem: text("original_item"),
-		sourceMessageId: text("source_message_id"),
-		ingestedAt: timestamp("ingested_at", { withTimezone: true }).defaultNow().notNull(),
-	},
-	(table) => [
-		index("idx_mess_changes_date_slot").on(table.mealDate, table.mealSlot, table.targetVendor),
-		index("idx_mess_changes_source_message_id").on(table.sourceMessageId),
+	(t) => [
+		index("idx_mess_announcements_active_lookup")
+			.on(t.mealDate, t.mealSlot, t.vendor)
+			.where(sql`${t.deletedAt} IS NULL`),
+		index("idx_mess_announcements_message_id").on(t.messageId),
 		check(
-			"chk_mess_meal_changes_replacement",
-			sql`${table.changeType} != 'replacement' OR ${table.originalItem} IS NOT NULL`,
+			"chk_announcements_dates",
+			sql`${t.deletedAt} IS NULL OR ${t.deletedAt} >= ${t.ingestedAt}`,
 		),
-	],
-);
-
-export const whatsappGroupFoodAnnouncementsMessages = pgTable(
-	"whatsapp_group_food_announcements_messages",
-	{
-		id: text("id").primaryKey(),
-		senderAddress: text("sender_address").notNull(),
-		senderAddressType: senderAddressTypeEnum("sender_address_type").notNull(),
-		messageType: foodAnnouncementMessageTypeEnum("message_type").notNull(),
-		mediaMimeType: text("media_mime_type"),
-		mediaBuffer: bytea("media_buffer"),
-		textBody: text("text_body"),
-		status: foodAnnouncementStatusEnum("status").notNull().default("pending"),
-		receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
-		processedAt: timestamp("processed_at", { withTimezone: true }),
-	},
-	(table) => [
-		index("idx_wa_food_group_status_received").on(table.status, table.receivedAt.desc()),
-		check(
-			"chk_wa_food_media_or_text",
-			sql`${table.mediaBuffer} IS NOT NULL OR ${table.textBody} IS NOT NULL`,
-		),
-	],
-);
-
-export type MessMealRow = typeof messMeals.$inferSelect;
-export type NewMessMealRow = typeof messMeals.$inferInsert;
-export type MessMealLocationDetailRow = typeof messMealLocationDetails.$inferSelect;
-export type NewMessMealLocationDetailRow = typeof messMealLocationDetails.$inferInsert;
-export type MessMealTimingExtensionRow = typeof messMealTimingExtensions.$inferSelect;
-export type NewMessMealTimingExtensionRow = typeof messMealTimingExtensions.$inferInsert;
-export type MessMealChangeRow = typeof messMealChanges.$inferSelect;
-export type NewMessMealChangeRow = typeof messMealChanges.$inferInsert;
-export type WhatsappGroupFoodAnnouncementsMessageRow =
-	typeof whatsappGroupFoodAnnouncementsMessages.$inferSelect;
-export type NewWhatsappGroupFoodAnnouncementsMessageRow =
-	typeof whatsappGroupFoodAnnouncementsMessages.$inferInsert;
-
-// Compile-time static assertions ensuring Drizzle schemas match core domain entity types
-export type _AssertMealSlot = MealSlot extends DbMealSlot ? true : never;
-export type _AssertVendor = Vendor extends DbVendor ? true : never;
-export type _AssertChangeType = MealChangeType extends DbMealChangeType ? true : never;
-
-/** Persistent per-group activation boundary, created only by runtime initialization. */
-export const foodIngestionSettings = pgTable(
-	"food_ingestion_settings",
-	{
-		groupJid: text("group_jid").primaryKey(),
-		activatedAt: timestamp("activated_at", { withTimezone: true, precision: 3 })
-			.defaultNow()
-			.notNull(),
-		rulesVersion: text("rules_version").notNull().default("1"),
-	},
-	(table) => [check("chk_food_settings_identity", sql`length(${table.groupJid}) > 0`)],
-);
-
-/** Durable source provenance, work fencing, assessment evidence, and terminal decisions. */
-export const foodAnnouncementIngestions = pgTable(
-	"food_announcement_ingestions",
-	{
-		messageId: text("message_id")
-			.primaryKey()
-			.references(() => whatsappGroupFoodAnnouncementsMessages.id),
-		groupJid: text("group_jid").notNull(),
-		deliveryMode: text("delivery_mode", { enum: ["notify", "append"] }).notNull(),
-		originalCreatedAt: timestamp("original_created_at", { withTimezone: true }),
-		capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
-		eligibilityReason: text("eligibility_reason").notNull(),
-		state: text("state", {
-			enum: ["queued", "processing", "accepted", "rejected", "failed", "ineligible"],
-		}).notNull(),
-		attemptCount: integer("attempt_count").notNull().default(0),
-		nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
-		leaseToken: uuid("lease_token"),
-		leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
-		decisionReason: text("decision_reason"),
-		decisionDetail: text("decision_detail"),
-		candidate: jsonb("candidate"),
-		evidence: jsonb("evidence"),
-		verification: jsonb("verification"),
-		corrections: jsonb("corrections"),
-		model: text("model"),
-		promptVersion: text("prompt_version"),
-		recognizedType: text("recognized_type"),
-		rawExtraction: text("raw_extraction"),
-		rawVerification: text("raw_verification"),
-		completedAt: timestamp("completed_at", { withTimezone: true }),
-	},
-	(table) => [
-		check(
-			"chk_food_ingestion_identity",
-			sql`length(${table.messageId}) > 0 AND length(${table.groupJid}) > 0`,
-		),
-		check("chk_food_ingestion_delivery", sql`${table.deliveryMode} IN ('notify', 'append')`),
-		check(
-			"chk_food_ingestion_state",
-			sql`${table.state} IN ('queued', 'processing', 'accepted', 'rejected', 'failed', 'ineligible')`,
-		),
-		check("chk_food_ingestion_attempts", sql`${table.attemptCount} >= 0`),
-		check(
-			"chk_food_ingestion_lease",
-			sql`(${table.state} = 'processing' AND ${table.leaseToken} IS NOT NULL AND ${table.leaseExpiresAt} IS NOT NULL) OR (${table.state} != 'processing' AND ${table.leaseToken} IS NULL AND ${table.leaseExpiresAt} IS NULL)`,
-		),
-		check(
-			"chk_food_ingestion_completion",
-			sql`(${table.state} IN ('accepted', 'rejected', 'failed', 'ineligible')) = (${table.completedAt} IS NOT NULL)`,
-		),
-		index("idx_food_ingestion_runnable")
-			.on(table.state, table.nextAttemptAt)
-			.where(sql`${table.state} IN ('queued', 'processing')`),
-	],
-);
-
-/** Immutable write evidence and snapshots; explicit reversal metadata never enrolls work. */
-export const messIngestionOperationAudits = pgTable(
-	"mess_ingestion_operation_audits",
-	{
-		operationId: uuid("operation_id").primaryKey().defaultRandom(),
-		sourceMessageId: text("source_message_id").notNull(),
-		originalCreatedAt: timestamp("original_created_at", { withTimezone: true }),
-		mode: text("mode", { enum: ["manual", "automatic"] }).notNull(),
-		affectedFactKeys: text("affected_fact_keys").array().notNull(),
-		extractionEvidence: jsonb("extraction_evidence"),
-		reviewEvidence: jsonb("review_evidence"),
-		corrections: jsonb("corrections"),
-		beforeImages: jsonb("before_images").notNull(),
-		afterImages: jsonb("after_images").notNull(),
-		createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-		reversedAt: timestamp("reversed_at", { withTimezone: true }),
-		reversalReason: text("reversal_reason"),
-	},
-	(table) => [
-		check("chk_mess_audit_mode", sql`${table.mode} IN ('manual', 'automatic')`),
-		index("idx_mess_audit_source").on(table.sourceMessageId),
-		index("idx_mess_audit_fact_keys").using("gin", table.affectedFactKeys),
+		check("chk_announcements_details_object", sql`jsonb_typeof(${t.details}) = 'object'`),
 	],
 );
