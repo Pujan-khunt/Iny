@@ -22,7 +22,8 @@
 		"db:check": "drizzle-kit check",
 		"ingest": "tsx --env-file=.env scripts/ingest-announcements.ts",
 		"mess:reset": "tsx --env-file=.env scripts/reset-mess.ts",
-		"db:reset-tables": "tsx --env-file=.env scripts/reset-tables.ts"
+		"db:reset-tables": "tsx --env-file=.env scripts/reset-tables.ts",
+		"test-client:login": "tsx --env-file=.env scripts/test-client-login.ts"
 	},
 	"keywords": [],
 	"author": "",
@@ -48,6 +49,7 @@
 	},
 	"dependencies": {
 		"@hapi/boom": "^10.0.1",
+		"@modelcontextprotocol/sdk": "^1.32.2",
 		"@whiskeysockets/baileys": "^7.0.0-rc14",
 		"drizzle-orm": "^0.45.3",
 		"openai": "^7.15.0",

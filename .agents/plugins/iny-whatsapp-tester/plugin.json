@@ -1,0 +1,5 @@
+{
+	"name": "iny-whatsapp-tester",
+	"version": "1.0.0",
+	"description": "WhatsApp test client MCP server for automated end-to-end verification of Iny features."
+}
