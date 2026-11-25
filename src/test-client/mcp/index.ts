@@ -18,7 +18,7 @@ async function main(): Promise<void> {
 
 	const socketMgr = new TestClientSocketManager(config, logger);
 	const buffer = new RecentMessagesBuffer();
-	const awaiter = new TestMessageAwaiter(config.botJid, buffer);
+	const awaiter = new TestMessageAwaiter(config.botJid, buffer, config.testGroupJid);
 	const sender = new TestMessageSender(socketMgr, config.botJid, config.testGroupJid);
 
 	socketMgr.onMessage((msg) => awaiter.handleIncomingMessage(msg));

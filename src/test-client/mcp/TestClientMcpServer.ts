@@ -1,146 +1,66 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio";
-import {
-	CallToolRequestSchema,
-	ListToolsRequestSchema,
-	Tool,
-} from "@modelcontextprotocol/sdk/types";
+import { registerTestClientTools } from "./tools";
+import { ToolExecutor } from "./ToolExecutor";
 import { TestClientSocketManager } from "../socket/TestClientSocketManager";
 import { TestMessageSender } from "../messaging/TestMessageSender";
 import { TestMessageAwaiter } from "../messaging/TestMessageAwaiter";
 import { RecentMessagesBuffer } from "../messaging/RecentMessagesBuffer";
 import { TestClientConfigValues } from "../config/TestClientConfig";
 
-const TEST_CLIENT_TOOLS: Tool[] = [
-	{
-		name: "chat_with_bot",
-		description: "Send direct message to the Iny bot and await its conversational response.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				message: { type: "string", description: "Message text" },
-				timeoutMs: { type: "number", description: "Timeout in ms" },
-			},
-			required: ["message"],
-		},
-	},
-	{
-		name: "post_announcement_to_group",
-		description:
-			"Broadcast an announcement or menu attachment (image/PDF) to the test Food Announcements group.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				text: { type: "string", description: "Announcement text or media caption" },
-				mediaPath: { type: "string", description: "Path to image or PDF file" },
-			},
-		},
-	},
-	{
-		name: "get_recent_messages",
-		description: "Retrieve recent incoming messages from bot or group.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				target: { type: "string", enum: ["bot", "group"] },
-				limit: { type: "number" },
-			},
-		},
-	},
-	{
-		name: "get_connection_status",
-		description: "Check WhatsApp test client connectivity and configuration.",
-		inputSchema: { type: "object", properties: {} },
-	},
-	{
-		name: "drain_inbox",
-		description: "Flush buffered incoming messages to establish a clean test slate.",
-		inputSchema: { type: "object", properties: {} },
-	},
-];
-
+/**
+ * MCP Server exposing domain-locked WhatsApp test client tools over JSON-RPC stdio transport.
+ */
 export class TestClientMcpServer {
-	private readonly server: Server;
+	private readonly server: McpServer;
+	private readonly executor: ToolExecutor;
 
+	/**
+	 * Creates a new TestClientMcpServer instance.
+	 *
+	 * @param socketManager Socket manager providing Baileys connectivity and state.
+	 * @param sender Outbound message sender targeting bot and group JIDs.
+	 * @param awaiter Conversational reply awaiter capturing bot responses.
+	 * @param buffer In-memory buffer storing recent incoming messages.
+	 * @param config Validated test client configuration.
+	 */
 	constructor(
-		private readonly socketManager: TestClientSocketManager,
-		private readonly sender: TestMessageSender,
-		private readonly awaiter: TestMessageAwaiter,
-		private readonly buffer: RecentMessagesBuffer,
-		private readonly config: TestClientConfigValues,
+		socketManager: TestClientSocketManager,
+		sender: TestMessageSender,
+		awaiter: TestMessageAwaiter,
+		buffer: RecentMessagesBuffer,
+		config: TestClientConfigValues,
 	) {
-		this.server = new Server(
-			{ name: "iny-whatsapp-tester", version: "1.0.0" },
-			{ capabilities: { tools: {} } },
-		);
-		this.setupHandlers();
+		this.server = new McpServer({ name: "iny-whatsapp-tester", version: "1.0.0" });
+		this.executor = new ToolExecutor(socketManager, sender, awaiter, buffer, config);
+		registerTestClientTools(this.server, this.executor);
 	}
 
-	public listTools(): Tool[] {
-		return TEST_CLIENT_TOOLS;
+	/**
+	 * Returns the list of registered MCP tool names.
+	 *
+	 * @returns Array of tool objects with name property.
+	 */
+	public listTools(): Array<{ name: string }> {
+		const toolsRecord = (this.server as unknown as { _registeredTools: Record<string, unknown> })
+			._registeredTools;
+		return Object.keys(toolsRecord || {}).map((name) => ({ name }));
 	}
 
-	private setupHandlers(): void {
-		this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-			tools: this.listTools(),
-		}));
-
-		this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
-			const { name, arguments: args } = request.params;
-			try {
-				const result = await this.executeTool(name, args || {});
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
-			} catch (err: unknown) {
-				const message = err instanceof Error ? err.message : String(err);
-				return {
-					isError: true,
-					content: [{ type: "text", text: JSON.stringify({ error: message }, null, 2) }],
-				};
-			}
-		});
-	}
-
+	/**
+	 * Dispatches tool execution by name with given input arguments.
+	 *
+	 * @param name Name of the MCP tool to execute.
+	 * @param args Tool input arguments.
+	 * @returns Resulting JSON-serializable output payload.
+	 */
 	public async executeTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-		if (name === "chat_with_bot") {
-			return this.executeChatWithBot(args);
-		}
-		if (name === "post_announcement_to_group") {
-			return this.executePostAnnouncement(args);
-		}
-		if (name === "get_recent_messages") {
-			return this.executeGetRecentMessages(args);
-		}
-		if (name === "get_connection_status") {
-			return this.socketManager.getStatus();
-		}
-		if (name === "drain_inbox") {
-			return { success: true, drainedCount: this.buffer.drain() };
-		}
-		throw new Error(`UNKNOWN_TOOL: ${name}`);
+		return this.executor.execute(name, args);
 	}
 
-	private async executeChatWithBot(args: Record<string, unknown>): Promise<unknown> {
-		const sent = await this.sender.sendDirectMessage(String(args.message || ""));
-		return this.awaiter.awaitReply({
-			sentMessageId: sent.sentMessageId,
-			sentTimestamp: new Date(sent.sentTimestamp),
-			timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
-		});
-	}
-
-	private async executePostAnnouncement(args: Record<string, unknown>): Promise<unknown> {
-		return this.sender.postGroupAnnouncement({
-			text: typeof args.text === "string" ? args.text : undefined,
-			mediaPath: typeof args.mediaPath === "string" ? args.mediaPath : undefined,
-		});
-	}
-
-	private executeGetRecentMessages(args: Record<string, unknown>): unknown {
-		const jid = args.target === "group" ? this.config.testGroupJid : this.config.botJid;
-		const limit = typeof args.limit === "number" ? args.limit : 5;
-		return this.buffer.getMessages(jid, limit);
-	}
-
+	/**
+	 * Connects the MCP server to stdio transport and starts processing incoming JSON-RPC requests.
+	 */
 	public async start(): Promise<void> {
 		const transport = new StdioServerTransport();
 		await this.server.connect(transport);

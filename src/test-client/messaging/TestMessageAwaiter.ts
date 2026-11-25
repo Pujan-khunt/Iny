@@ -1,114 +1,129 @@
 import type { proto } from "@whiskeysockets/baileys";
 import { RecentMessagesBuffer } from "./RecentMessagesBuffer";
-import { WhatsAppJid } from "../../adapters/common/whatsapp/WhatsAppJid";
+import { AwaitReplyOptions, EvidenceEnvelope, PendingAwaiter } from "./types";
+import { extractMessageText } from "./messageTextExtractor";
+import { matchBotSender } from "./jidMatcher";
+import { buildEvidenceEnvelope, createTimeoutError } from "./awaiterUtils";
 
-export interface AwaitReplyOptions {
-	sentMessageId: string;
-	sentTimestamp: Date;
-	timeoutMs?: number;
-}
+export type { AwaitReplyOptions, EvidenceEnvelope };
 
-export interface EvidenceEnvelope {
-	success: true;
-	replyText: string;
-	reaction?: string;
-	durationMs: number;
-	sentTimestamp: string;
-	receivedTimestamp: string;
-	sentMessageId: string;
-	replyMessageId: string;
-	rawMessage: unknown;
-}
-
-interface PendingAwaiter {
-	options: AwaitReplyOptions;
-	resolve: (value: EvidenceEnvelope) => void;
-	reject: (reason: Error) => void;
-	timer: NodeJS.Timeout;
-	reaction?: string;
-}
-
+/**
+ * Manages full-duplex conversational response awaiting, reaction capture, and message buffering.
+ */
 export class TestMessageAwaiter {
 	private pending: PendingAwaiter | null = null;
 	private botLid: string | null = null;
 
+	/**
+	 * Creates a new TestMessageAwaiter.
+	 *
+	 * @param botJid Canonical JID of the Iny bot to match.
+	 * @param buffer In-memory buffer storing recent messages.
+	 * @param testGroupJid Optional group JID to buffer broadcast announcements.
+	 */
 	constructor(
 		private readonly botJid: string,
 		private readonly buffer: RecentMessagesBuffer,
+		private readonly testGroupJid?: string,
 	) {}
 
-	public async awaitReply(options: AwaitReplyOptions): Promise<EvidenceEnvelope> {
+	/**
+	 * Arms the reply awaiter and optionally executes a dispatch action atomically.
+	 *
+	 * @param options Awaiting options including timeout and timestamps.
+	 * @param dispatch Optional async callback dispatching the message.
+	 * @returns Promise resolving to the EvidenceEnvelope or rejecting on timeout.
+	 */
+	public async awaitReply(
+		options: AwaitReplyOptions,
+		dispatch?: () => Promise<{ sentMessageId: string; sentTimestamp: string }>,
+	): Promise<EvidenceEnvelope> {
 		if (this.pending) {
 			clearTimeout(this.pending.timer);
 			this.pending.reject(new Error("SUPERSEDED: A new reply awaiter was initiated"));
 		}
 
 		const timeout = options.timeoutMs ?? 45000;
-		return new Promise((resolve, reject) => {
+		const startTime = Date.now();
+
+		const waitPromise = new Promise<EvidenceEnvelope>((resolve, reject) => {
 			const timer = setTimeout(() => {
+				const sentId = this.pending?.options.sentMessageId || options.sentMessageId;
 				this.pending = null;
-				reject(new Error(`TIMEOUT: Timed out waiting for Iny bot reply after ${timeout}ms`));
+				reject(createTimeoutError(timeout, startTime, sentId));
 			}, timeout);
 			this.pending = { options, resolve, reject, timer };
 		});
+
+		if (dispatch) {
+			try {
+				const sent = await dispatch();
+				if (this.pending) {
+					this.pending.options.sentMessageId = sent.sentMessageId;
+					this.pending.options.sentTimestamp = new Date(sent.sentTimestamp);
+				}
+			} catch (sendErr) {
+				if (this.pending) clearTimeout(this.pending.timer);
+				this.pending = null;
+				throw sendErr;
+			}
+		}
+
+		return waitPromise;
 	}
 
+	/**
+	 * Processes an incoming Baileys message stanza from the socket.
+	 *
+	 * @param msg Received WhatsApp message.
+	 */
 	public handleIncomingMessage(msg: proto.IWebMessageInfo): void {
+		if (msg.key?.fromMe) return;
+		const rJid = msg.key?.remoteJid;
+		if (this.testGroupJid && rJid === this.testGroupJid) {
+			const text = extractMessageText(msg);
+			if (text !== null) this.recordBufferedMessage(msg, text, this.testGroupJid);
+			return;
+		}
 		if (!this.isFromBot(msg)) return;
 		if (this.tryCaptureReaction(msg)) return;
-		const text = this.extractMessageText(msg);
+		const text = extractMessageText(msg);
 		if (!text) return;
-		this.recordBufferedMessage(msg, text);
+		this.recordBufferedMessage(msg, text, this.botJid);
 		this.tryResolvePending(msg, text);
 	}
 
 	private isFromBot(msg: proto.IWebMessageInfo): boolean {
-		if (msg.key?.fromMe) return false;
 		const rJid = msg.key?.remoteJid;
 		const alt = (msg.key as { remoteJidAlt?: string } | undefined)?.remoteJidAlt;
-		return this.matchesDirectOrAlt(rJid, alt) || this.matchesCachedLid(rJid);
-	}
-
-	private matchesDirectOrAlt(rJid?: string | null, alt?: string): boolean {
-		if (rJid && this.matchesBot(rJid)) return true;
-		if (alt && this.matchesBot(alt)) {
-			if (rJid && WhatsAppJid.isLidUser(rJid)) this.botLid = WhatsAppJid.normalize(rJid);
-			return true;
+		const { matched, detectedLid } = matchBotSender(rJid, alt, this.botJid, this.botLid);
+		if (detectedLid) {
+			this.botLid = detectedLid;
 		}
-		return false;
-	}
-
-	private matchesCachedLid(rJid?: string | null): boolean {
-		return Boolean(this.botLid && rJid && this.isSame(rJid, this.botLid));
-	}
-
-	private matchesBot(jid: string): boolean {
-		return jid === this.botJid || this.isSame(jid, this.botJid);
-	}
-
-	private isSame(a: string, b: string): boolean {
-		const na = WhatsAppJid.normalize(a);
-		const nb = WhatsAppJid.normalize(b);
-		return Boolean((na && nb && na === nb) || WhatsAppJid.areSameUser(a, b));
+		return matched;
 	}
 
 	private tryCaptureReaction(msg: proto.IWebMessageInfo): boolean {
 		const reaction = msg.message?.reactionMessage?.text;
-		if (reaction && this.pending) {
+		const targetId = msg.message?.reactionMessage?.key?.id;
+		if (
+			reaction &&
+			this.pending &&
+			(!this.pending.options.sentMessageId || targetId === this.pending.options.sentMessageId)
+		) {
 			this.pending.reaction = reaction;
 			return true;
 		}
 		return false;
 	}
 
-	private recordBufferedMessage(msg: proto.IWebMessageInfo, text: string): void {
-		const m = msg.message;
+	private recordBufferedMessage(msg: proto.IWebMessageInfo, text: string, remoteJid: string): void {
 		this.buffer.push({
 			messageId: msg.key?.id || "",
-			remoteJid: this.botJid,
+			remoteJid,
 			text,
 			timestamp: new Date().toISOString(),
-			hasMedia: Boolean(m?.imageMessage || m?.documentMessage),
+			hasMedia: Boolean(msg.message?.imageMessage || msg.message?.documentMessage),
 		});
 	}
 
@@ -119,31 +134,9 @@ export class TestMessageAwaiter {
 		if (msgSec > 0 && msgSec < sentSec) return;
 
 		clearTimeout(this.pending.timer);
-		const now = new Date();
-		const durationMs = now.getTime() - this.pending.options.sentTimestamp.getTime();
-		const envelope: EvidenceEnvelope = {
-			success: true,
-			replyText: text,
-			reaction: this.pending.reaction,
-			durationMs,
-			sentTimestamp: this.pending.options.sentTimestamp.toISOString(),
-			receivedTimestamp: now.toISOString(),
-			sentMessageId: this.pending.options.sentMessageId,
-			replyMessageId: msg.key?.id || "",
-			rawMessage: msg,
-		};
-
+		const envelope = buildEvidenceEnvelope(this.pending.options, text, msg, this.pending.reaction);
 		const res = this.pending.resolve;
 		this.pending = null;
 		res(envelope);
-	}
-
-	private extractMessageText(msg: proto.IWebMessageInfo): string | null {
-		const m = msg.message;
-		return m ? m.conversation || m.extendedTextMessage?.text || this.extractMediaCaption(m) : null;
-	}
-
-	private extractMediaCaption(m: proto.IMessage): string | null {
-		return m.imageMessage?.caption || m.documentMessage?.caption || null;
 	}
 }

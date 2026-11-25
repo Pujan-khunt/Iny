@@ -122,4 +122,20 @@ describe("WhatsAppJid", () => {
 			expect(WhatsAppJid.areSameUser("123@g.us", "123@g.us")).toBe(false);
 		});
 	});
+
+	describe("isSameJid", () => {
+		it("should match identical users across device suffixes", () => {
+			expect(
+				WhatsAppJid.isSameJid("919876543210:2@s.whatsapp.net", "919876543210@s.whatsapp.net"),
+			).toBe(true);
+		});
+
+		it("should match identical group JIDs", () => {
+			expect(WhatsAppJid.isSameJid("123456789-987654@g.us", "123456789-987654@g.us")).toBe(true);
+		});
+
+		it("should return false for distinct group JIDs", () => {
+			expect(WhatsAppJid.isSameJid("123@g.us", "456@g.us")).toBe(false);
+		});
+	});
 });

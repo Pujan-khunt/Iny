@@ -9,43 +9,60 @@ import makeWASocket, {
 import { Logger } from "pino";
 import { Boom } from "@hapi/boom";
 import { TestClientConfigValues } from "../config/TestClientConfig";
+import { ConnectionStatus } from "./types";
+import { extractPhoneNumber } from "./phoneUtils";
 
-export interface ConnectionStatus {
-	isConnected: boolean;
-	phoneNumber?: string;
-	targetBotJid: string;
-	targetGroupJid: string;
-	authDir: string;
-	logFile: string;
-	uptimeSeconds: number;
-}
-
+/**
+ * Manages the Baileys WebSocket lifecycle, authentication, and reconnection for testing.
+ */
 export class TestClientSocketManager {
 	private socket: WASocket | null = null;
 	private isConnected: boolean = false;
+	private reconnectAttempts: number = 0;
 	private readonly startTime: number = Date.now();
 	private readonly onMessageHandlers: Array<(msg: proto.IWebMessageInfo) => void> = [];
 
+	/**
+	 * Creates a new TestClientSocketManager.
+	 *
+	 * @param config Validated test client configuration.
+	 * @param logger Synchronous Pino logger instance for test client events.
+	 */
 	constructor(
 		private readonly config: TestClientConfigValues,
 		private readonly logger: Logger,
 	) {}
 
+	/**
+	 * Checks if valid credentials exist on the host filesystem.
+	 *
+	 * @returns True if creds.json exists in authDir.
+	 */
 	public hasCredentials(): boolean {
 		return fs.existsSync(path.join(this.config.authDir, "creds.json"));
 	}
 
+	/**
+	 * Registers an incoming message listener for socket updates.
+	 *
+	 * @param handler Callback invoked when a message is received.
+	 */
 	public onMessage(handler: (msg: proto.IWebMessageInfo) => void): void {
 		this.onMessageHandlers.push(handler);
 	}
 
+	/**
+	 * Establishes a connection to WhatsApp using stored auth credentials.
+	 *
+	 * @returns Active Baileys WASocket instance.
+	 */
 	public async connect(): Promise<WASocket> {
 		if (this.socket && this.isConnected) return this.socket;
 
 		const { state, saveCreds } = await useMultiFileAuthState(this.config.authDir);
 		this.socket = makeWASocket({
 			auth: state,
-			logger: this.logger as unknown as undefined,
+			logger: this.logger as unknown as Parameters<typeof makeWASocket>[0]["logger"],
 		});
 
 		this.registerSocketEvents(saveCreds);
@@ -60,6 +77,7 @@ export class TestClientSocketManager {
 			const { connection, lastDisconnect } = update;
 			if (connection === "open") {
 				this.isConnected = true;
+				this.reconnectAttempts = 0;
 				this.logger.info("Test WhatsApp client connected successfully");
 			} else if (connection === "close") {
 				this.isConnected = false;
@@ -69,9 +87,7 @@ export class TestClientSocketManager {
 
 		this.socket.ev.on("messages.upsert", (upsert) => {
 			for (const msg of upsert.messages) {
-				for (const handler of this.onMessageHandlers) {
-					handler(msg);
-				}
+				for (const handler of this.onMessageHandlers) handler(msg);
 			}
 		});
 	}
@@ -79,22 +95,51 @@ export class TestClientSocketManager {
 	private handleDisconnect(lastDisconnect: { error?: Error; date?: Date } | undefined): void {
 		const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
 		const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-		this.logger.warn({ statusCode, shouldReconnect }, "Test WhatsApp socket disconnected");
 		if (shouldReconnect) {
-			setTimeout(() => this.connect(), 2000);
+			const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 10000);
+			this.reconnectAttempts += 1;
+			this.logger.warn(
+				{ statusCode, delay, attempt: this.reconnectAttempts },
+				"Test WhatsApp socket disconnected, scheduling reconnect",
+			);
+			setTimeout(() => {
+				this.connect().catch((err: unknown) => {
+					this.logger.error(
+						{ err: err instanceof Error ? err.message : String(err) },
+						"Automatic reconnect failed",
+					);
+				});
+			}, delay);
+		} else {
+			this.logger.warn({ statusCode }, "Test WhatsApp logged out, manual re-login required");
 		}
 	}
 
+	/**
+	 * Retrieves the active Baileys socket.
+	 *
+	 * @returns Connected WASocket instance.
+	 * @throws Error if unauthenticated or socket not yet initialized.
+	 */
 	public getSocket(): WASocket {
-		if (!this.socket) {
-			throw new Error("SOCKET_NOT_INITIALIZED: Connect must be called first");
+		if (this.socket) return this.socket;
+		if (!this.hasCredentials()) {
+			throw new Error(
+				'UNAUTHENTICATED: No WhatsApp credentials found. Please run "npm run test-client:login" to pair the test client.',
+			);
 		}
-		return this.socket;
+		throw new Error("SOCKET_NOT_INITIALIZED: Connect must be called first");
 	}
 
+	/**
+	 * Retrieves connection and operational status metadata.
+	 *
+	 * @returns Full ConnectionStatus record.
+	 */
 	public getStatus(): ConnectionStatus {
 		return {
 			isConnected: this.isConnected,
+			phoneNumber: extractPhoneNumber(this.socket, this.config.authDir),
 			targetBotJid: this.config.botJid,
 			targetGroupJid: this.config.testGroupJid,
 			authDir: this.config.authDir,

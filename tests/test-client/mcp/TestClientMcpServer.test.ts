@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { TestClientMcpServer } from "../../../src/test-client/mcp/TestClientMcpServer";
-import { ConnectionStatus } from "../../../src/test-client/socket/TestClientSocketManager";
+import { ConnectionStatus } from "../../../src/test-client/socket/types";
+import { RecentMessagesEnvelope } from "../../../src/test-client/messaging/RecentMessagesBuffer";
 
 describe("TestClientMcpServer", () => {
 	const mockSocketMgr: any = {
@@ -18,7 +19,15 @@ describe("TestClientMcpServer", () => {
 	};
 	const mockBuffer: any = {
 		drain: vi.fn().mockReturnValue(3),
-		getMessages: vi.fn().mockReturnValue([{ text: "msg1" }]),
+		getMessages: vi.fn().mockReturnValue([
+			{
+				messageId: "m1",
+				remoteJid: "bot@s.whatsapp.net",
+				text: "msg1",
+				timestamp: "2026-11-21T10:00:00Z",
+				hasMedia: false,
+			},
+		]),
 	};
 	const mockConfig: any = { botJid: "bot@s.whatsapp.net", testGroupJid: "group@g.us" };
 
@@ -52,7 +61,7 @@ describe("TestClientMcpServer", () => {
 		expect(res.isConnected).toBe(true);
 	});
 
-	it("executes drain_inbox tool correctly", async () => {
+	it("executes drain_inbox tool correctly with timestamp", async () => {
 		const server = new TestClientMcpServer(
 			mockSocketMgr,
 			mockSender,
@@ -63,8 +72,29 @@ describe("TestClientMcpServer", () => {
 		const res = (await server.executeTool("drain_inbox", {})) as {
 			success: boolean;
 			drainedCount: number;
+			timestamp: string;
 		};
 		expect(res.success).toBe(true);
 		expect(res.drainedCount).toBe(3);
+		expect(typeof res.timestamp).toBe("string");
+	});
+
+	it("executes get_recent_messages tool returning spec envelope", async () => {
+		const server = new TestClientMcpServer(
+			mockSocketMgr,
+			mockSender,
+			mockAwaiter,
+			mockBuffer,
+			mockConfig,
+		);
+		const res = (await server.executeTool("get_recent_messages", {
+			target: "group",
+			limit: 10,
+		})) as RecentMessagesEnvelope;
+		expect(res.target).toBe("group");
+		expect(res.targetJid).toBe("group@g.us");
+		expect(res.count).toBe(1);
+		expect(res.messages[0].messageId).toBe("m1");
+		expect(res.messages[0].text).toBe("msg1");
 	});
 });

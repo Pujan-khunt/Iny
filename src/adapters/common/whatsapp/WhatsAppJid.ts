@@ -110,4 +110,20 @@ export class WhatsAppJid {
 		}
 		return Boolean(areJidsSameUser(jid1.trim().toLowerCase(), jid2.trim().toLowerCase()));
 	}
+
+	/**
+	 * Compares two WhatsApp JIDs (user or group), taking into account multi-device suffixes
+	 * and identity normalization.
+	 *
+	 * @param jid1 First JID.
+	 * @param jid2 Second JID.
+	 * @returns True if both JIDs refer to the same user or group.
+	 */
+	static isSameJid(jid1: string, jid2: string): boolean {
+		const n1 = this.normalize(jid1);
+		const n2 = this.normalize(jid2);
+		if (n1 && n2 && n1 === n2) return true;
+		if (this.areSameUser(jid1, jid2)) return true;
+		return jid1.trim().toLowerCase() === jid2.trim().toLowerCase();
+	}
 }

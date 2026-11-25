@@ -73,6 +73,17 @@ Iny serves as a highly modular, zero-trust WhatsApp bot engine powered by LLMs. 
   - `src/adapters/outbound/whatsapp/BaileysMessageFeedbackAdapter.ts`: Driven adapter implementing `MessageFeedbackPort` to emit non-blocking read receipts, typing presence, and emoji reactions with socket readiness checks.
   - `src/adapters/outbound/whatsapp/BaileysConnectionManager.ts`: Coordinates Baileys WebSocket lifecycle, connection updates, reconnection policies (515 restart, 408/428 transient disconnects), device logout (401), and incoming message distribution via concurrent, fault-isolated subscriber dispatch (`Promise.allSettled`). Accepts `BaileysSessionManagerPort`.
   - `src/adapters/outbound/whatsapp/PostgresBaileysSessionManager.ts`: Implements `BaileysSessionManagerPort` managing WhatsApp credentials and Signal Protocol keys in PostgreSQL (`whatsapp_auth` table) with in-memory caching (`makeCacheableSignalKeyStore`), `BufferJSON` buffer preservation, batch operations, and atomic purge upon logout.
+- **Autonomous Test Client & MCP Subsystem (`src/test-client/`)**: Dedicated, bot-locked test harness and Model Context Protocol (MCP) server enabling autonomous AI agents and regression harnesses to drive end-to-end conversational dialogues and food announcement ingestion without manual smartphones:
+  - `src/test-client/config/TestClientConfig.ts`: Zod-validated configuration (`INY_BOT_JID`, `INY_TEST_GROUP_JID`, `INY_TEST_AUTH_DIR`, `INY_TEST_LOG_FILE`).
+  - `src/test-client/logging/TestClientLogger.ts`: Synchronous multi-stream Pino logger writing exclusively to `~/.iny/logs/test-client-mcp.log` to preserve stdio JSON-RPC framing.
+  - `src/test-client/socket/TestClientSocketManager.ts`: Baileys socket lifecycle manager maintaining host filesystem session persistence (`~/.iny/test_whatsapp_auth/`), decoupled from Docker/PostgreSQL.
+  - `src/test-client/messaging/TestMessageSender.ts`: Domain-locked outbound message sender restricted strictly to `botJid` and `testGroupJid`.
+  - `src/test-client/messaging/TestMessageAwaiter.ts`: Full-duplex conversational reply awaiter capturing bot responses, reactions, and LID-to-phone mapping.
+  - `src/test-client/messaging/RecentMessagesBuffer.ts`: Bounded circular buffer tracking recent bot and group stanzas for assertion.
+  - `src/test-client/mcp/TestClientMcpServer.ts`: Stdio MCP server exposing 5 domain tools via modern `McpServer` (`chat_with_bot`, `post_announcement_to_group`, `get_recent_messages`, `get_connection_status`, `drain_inbox`).
+  - `src/test-client/mcp/tools.ts`: Declarative tool definitions with Zod schemas and dispatch handlers.
+  - `src/test-client/mcp/ToolExecutor.ts`: Tool execution coordinator managing async awaits, buffer queries, and status reporting.
+  - `scripts/test-client-login.ts`: Terminal pairing script for initial QR code or phone pairing code setup.
   - `src/adapters/outbound/whatsapp/postgres/schema.ts`: Drizzle ORM table schema defining `whatsapp_auth` with composite primary key `(session_id, key)`.
   - `src/adapters/outbound/mess/postgres/`: Modular postgres repository components:
     - `PostgresFoodAdmission.ts`: Message admission staging into `food_announcement_ingestions`.
@@ -474,6 +485,7 @@ sequenceDiagram
 - **Development Layer & Mechanical Quality Gates**: All production code adheres to the 10 rules of `.agents/constitution.md` (maximum 150 lines per file, maximum 40 lines per function, maximum nesting depth 3, zero speculative abstraction, uniform constructor dependency injection). Static checks are mechanically enforced across `src/`, `tests/`, and `scripts/` via ESLint 9 Flat Config (`eslint.config.mjs`), Prettier (`.prettierrc`, tabs, double quotes, semicolons), Knip (`knip.json`), and git pre-commit hooks (`scripts/pre-commit.sh`). Extensionless imports are strictly enforced with zero `.js` or `.ts` specifiers.
 - **Low-Level Design Gate**: Mandatory protocol step between specification approval and implementation plan drafting, enforced via `.agents/skills/design-gate/`. Produces a persisted design artifact in `docs/designs/` defining module boundaries, exported types, inward dependencies, and constitution compliance before code changes are planned.
 - **Transient Chat Feedback & Early Outgoing Drop**: Outbound WhatsApp stanzas (`fromMe: true`) are dropped early at `WhatsAppMessageRouter` with debug logging, preventing redundant processing across all handlers. Transient feedback (read receipts, typing presence, and emoji reactions) is isolated behind `MessageFeedbackPort` and `BaileysMessageFeedbackAdapter`. Socket feedback failures are non-fatal, logged at warn level, and never impede domain reasoning, response delivery, or turn persistence.
+- **Bot-Locked Test WhatsApp Client & MCP Stdio Isolation**: The autonomous test client (`src/test-client/`) operates strictly isolated from the production bot runtime. Its Baileys session persists on the host filesystem (`~/.iny/test_whatsapp_auth/`), avoiding PostgreSQL auth collisions. Logging writes exclusively to `~/.iny/logs/test-client-mcp.log` with `console.log` redirected to `process.stderr`, guaranteeing pristine JSON-RPC stdio framing for MCP clients. Outbound messages are strictly domain-locked to the configured bot and test announcement group, preventing accidental messages to arbitrary numbers.
 
 ## 6. "How Do I..." Recipe Guide
 
@@ -520,3 +532,11 @@ sequenceDiagram
 2. Inspect recent operational events: `npx tsx scripts/inspect-logs.ts -n 30 --since 15m`
 3. Filter by component or WhatsApp JID: `npx tsx scripts/inspect-logs.ts --grep <pattern> -n 25`
 4. Follow logs in real time: `npx tsx scripts/inspect-logs.ts --follow --level warn`
+
+### Recipe 7: Pair and Test with Autonomous WhatsApp Test Client
+
+1. Ensure `.env` includes `INY_BOT_JID` and `INY_TEST_GROUP_JID`.
+2. Pair the secondary test WhatsApp account via terminal: `npm run test-client:login`.
+3. Check connectivity status via MCP tool `get_connection_status` or inspect log file `~/.iny/logs/test-client-mcp.log`.
+4. Test conversational queries autonomously via `chat_with_bot`.
+5. Post menu announcements or images/PDFs into the test food group via `post_announcement_to_group`.

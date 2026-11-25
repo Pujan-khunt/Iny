@@ -1,6 +1,9 @@
 import os from "os";
 import path from "path";
 
+/**
+ * Immutable configuration values loaded for the test client subsystem.
+ */
 export interface TestClientConfigValues {
 	authDir: string;
 	logFile: string;
@@ -9,7 +12,16 @@ export interface TestClientConfigValues {
 	logLevel: string;
 }
 
+/**
+ * Loads and validates environment variables for the WhatsApp test client.
+ */
 export class TestClientConfig {
+	/**
+	 * Reads configuration from process.env with zero-trust validation.
+	 *
+	 * @returns Validated test client configuration.
+	 * @throws Error if INY_BOT_JID is missing or whitespace.
+	 */
 	public static load(): TestClientConfigValues {
 		const botJid = process.env.INY_BOT_JID;
 		if (!botJid || botJid.trim().length === 0) {

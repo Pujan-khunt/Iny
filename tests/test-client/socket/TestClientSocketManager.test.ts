@@ -24,17 +24,27 @@ describe("TestClientSocketManager", () => {
 		expect(status.targetBotJid).toBe("bot@s.whatsapp.net");
 	});
 
-	it("detects credentials when creds.json is present", () => {
-		fs.writeFileSync(path.join(tempAuthDir, "creds.json"), "{}");
+	it("throws actionable error if getSocket is called when unauthenticated", () => {
 		const manager = new TestClientSocketManager(mockConfig, mockLogger);
-		expect(manager.hasCredentials()).toBe(true);
-		fs.rmSync(tempAuthDir, { recursive: true, force: true });
+		expect(() => manager.getSocket()).toThrow(
+			'UNAUTHENTICATED: No WhatsApp credentials found. Please run "npm run test-client:login" to pair the test client.',
+		);
 	});
 
-	it("throws if getSocket is called before connect", () => {
+	it("detects credentials and populates phone number when creds.json is present", () => {
+		fs.writeFileSync(
+			path.join(tempAuthDir, "creds.json"),
+			JSON.stringify({ me: { id: "918511449630:5@s.whatsapp.net" } }),
+		);
 		const manager = new TestClientSocketManager(mockConfig, mockLogger);
+		expect(manager.hasCredentials()).toBe(true);
+		const status = manager.getStatus();
+		expect(status.phoneNumber).toBe("918511449630");
+
 		expect(() => manager.getSocket()).toThrow(
 			"SOCKET_NOT_INITIALIZED: Connect must be called first",
 		);
+
+		fs.rmSync(tempAuthDir, { recursive: true, force: true });
 	});
 });
