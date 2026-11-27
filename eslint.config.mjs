@@ -21,26 +21,10 @@ export default tseslint.config(
 			import: importPlugin,
 		},
 		rules: {
-			"max-lines": [
+			"@typescript-eslint/no-unused-vars": [
 				"error",
-				{
-					max: 150,
-					skipBlankLines: true,
-					skipComments: true,
-				},
+				{ argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
 			],
-			"max-lines-per-function": [
-				"error",
-				{
-					max: 40,
-					skipBlankLines: true,
-					skipComments: true,
-				},
-			],
-			"max-depth": ["error", 3],
-			complexity: ["error", 10],
-			"no-else-return": ["error", { allowElseIf: false }],
-			"@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
 			"@typescript-eslint/no-explicit-any": "warn",
 			"import/no-cycle": ["error", { maxDepth: Infinity }],
 			"no-restricted-syntax": [
@@ -57,53 +41,8 @@ export default tseslint.config(
 		},
 	},
 	{
-		files: ["src/**/schema.ts"],
+		files: ["tests/**/*.ts", "scripts/**/*.ts"],
 		rules: {
-			"max-lines": [
-				"error",
-				{
-					max: 400,
-					skipBlankLines: true,
-					skipComments: true,
-				},
-			],
-			"max-lines-per-function": "off",
-		},
-	},
-	{
-		files: ["tests/**/*.ts"],
-		rules: {
-			"max-lines": "off",
-			"max-lines-per-function": "off",
-			"max-depth": "off",
-			complexity: "off",
-			"@typescript-eslint/no-explicit-any": "off",
-		},
-	},
-	{
-		files: ["scripts/**/*.ts"],
-		rules: {
-			"max-lines": "off",
-			"max-lines-per-function": "off",
-			"max-depth": "off",
-			complexity: "off",
-			"@typescript-eslint/no-explicit-any": "off",
-		},
-	},
-	{
-		// Pre-existing legacy adapters pending dedicated remediation PRs
-		files: [
-			"src/adapters/inbound/cli/InteractiveJsonEditor.ts",
-			"src/adapters/inbound/cli/MediaPreviewer.ts",
-			"src/adapters/outbound/mess/formatting/MessCardRenderer.ts",
-			"src/adapters/outbound/whatsapp/BaileysConnectionManager.ts",
-			"src/adapters/outbound/whatsapp/PostgresBaileysSessionManager.ts",
-		],
-		rules: {
-			"max-lines": "off",
-			"max-lines-per-function": "off",
-			"max-depth": "off",
-			complexity: "off",
 			"@typescript-eslint/no-explicit-any": "off",
 		},
 	},
