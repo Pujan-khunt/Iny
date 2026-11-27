@@ -1,253 +1,313 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { ApplicationLifecycle } from "../../src/runtime/ApplicationLifecycle";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
+import {
+	ApplicationLifecycle,
+	type FatalProcessEvent,
+	type ProcessEmitter,
+	type ShutdownStep,
+	type StartupStep,
+} from "../../src/runtime/ApplicationLifecycle";
 
-function setup() {
-	const logger = { info: vi.fn(), error: vi.fn(), fatal: vi.fn() } as unknown as LoggerPort;
-	const disconnect = vi.fn();
-	const close = vi.fn().mockResolvedValue(undefined);
+/**
+ * Creates a manually controllable Promise so tests can pause an async step mid-execution
+ * and trigger concurrent events (such as a shutdown signal) before resolving it.
+ */
+function createDeferred() {
+	let resolve!: () => void;
+	const promise = new Promise<void>((res) => {
+		resolve = res;
+	});
+	return { promise, resolve };
+}
+
+interface TestLifecycleOverrides {
+	startupSteps?: StartupStep[];
+	shutdownSteps?: ShutdownStep[];
+	shutdownSignals?: readonly NodeJS.Signals[];
+	fatalEvents?: readonly FatalProcessEvent[];
+	processEmitter?: ProcessEmitter;
+}
+
+function createTestLifecycle(overrides: TestLifecycleOverrides = {}) {
+	const flush = vi.fn().mockResolvedValue(undefined);
+	const logger = {
+		debug: vi.fn(),
+		info: vi.fn(),
+		warn: vi.fn(),
+		error: vi.fn(),
+		fatal: vi.fn(),
+		child: vi.fn(),
+		flush,
+	} satisfies LoggerPort;
+
 	const exit = vi.fn();
-	const accessControl = {
-		seedUsers: vi.fn().mockResolvedValue(undefined),
-		countActiveUsers: vi.fn().mockResolvedValue(1),
-	};
-	const operations = {
-		migrate: vi.fn().mockResolvedValue(undefined),
-		initializeFood: vi.fn().mockResolvedValue(undefined),
-		subscribe: vi.fn(),
-		connect: vi.fn().mockResolvedValue(undefined),
-		startWorker: vi.fn(),
-		stopWorker: vi.fn().mockResolvedValue(undefined),
-	};
-	const seeds = [{ phoneNumber: "919876543210", name: "Operator" }];
-	return {
-		accessControl,
-		operations,
-		seeds,
+	const startupSteps = overrides.startupSteps ?? [{ name: "boot", run: vi.fn() }];
+	const shutdownSteps = overrides.shutdownSteps ?? [{ name: "cleanup", run: vi.fn() }];
+
+	const lifecycle = new ApplicationLifecycle({
 		logger,
-		disconnect,
-		close,
+		startupSteps,
+		shutdownSteps,
 		exit,
-		lifecycle: new ApplicationLifecycle(
-			logger,
-			disconnect,
-			close,
-			exit,
-			accessControl,
-			seeds,
-			operations,
-		),
-	};
+		shutdownSignals: overrides.shutdownSignals,
+		fatalEvents: overrides.fatalEvents,
+		processEmitter: overrides.processEmitter,
+	});
+
+	return { lifecycle, logger, flush, exit, startupSteps, shutdownSteps };
 }
 
 describe("ApplicationLifecycle", () => {
-	it("closes once and exits only after the database closes", async () => {
-		const context = setup();
-		let resolve!: () => void;
-		context.close.mockImplementation(
-			() =>
-				new Promise<void>((done) => {
-					resolve = done;
-				}),
-		);
-		const first = context.lifecycle.shutdown("SIGTERM");
-		await context.lifecycle.shutdown("SIGINT");
-		expect(context.disconnect).toHaveBeenCalledTimes(1);
-		expect(context.close).toHaveBeenCalledWith(5);
-		expect(context.exit).not.toHaveBeenCalled();
-		resolve();
-		await first;
-		expect(context.exit).toHaveBeenCalledExactlyOnceWith(0);
-	});
-	it("logs disconnect errors and still closes the database and exits", async () => {
-		const context = setup();
-		const error = new Error("disconnect failure");
-		context.disconnect.mockImplementation(() => {
-			throw error;
-		});
-		await context.lifecycle.shutdown("SIGTERM", 2);
-		expect(context.logger.error).toHaveBeenCalledWith("Error closing WhatsApp connection", error);
-		expect(context.close).toHaveBeenCalledWith(5);
-		expect(context.exit).toHaveBeenCalledWith(2);
-	});
-	it("logs database close rejection and retains the requested exit code", async () => {
-		const context = setup();
-		const error = new Error("database close failure");
-		context.close.mockRejectedValue(error);
-		await context.lifecycle.shutdown("failure", 1);
-		expect(context.logger.error).toHaveBeenCalledWith("Error closing database pool", error);
-		expect(context.exit).toHaveBeenCalledWith(1);
-	});
-	it("turns non-Error fatal values into an Error and shuts down with exit code one", async () => {
-		const context = setup();
-		await context.lifecycle.fatal("Unhandled rejection", "broken");
-		expect(context.logger.fatal).toHaveBeenCalledWith(
-			"Unhandled rejection",
-			expect.objectContaining({ message: "broken" }),
-		);
-		expect(context.disconnect).toHaveBeenCalledTimes(1);
-		expect(context.exit).toHaveBeenCalledWith(1);
-	});
-	it("reports startup failure and closes with the original short timeout before exiting", async () => {
-		const context = setup();
-		const error = new Error("startup failed");
-		await context.lifecycle.startupFailure(error);
-		expect(context.logger.fatal).toHaveBeenCalledWith("Fatal application startup failure", error);
-		expect(context.close).toHaveBeenCalledWith(2);
-		expect(context.exit).toHaveBeenCalledWith(1);
-		expect(context.disconnect).not.toHaveBeenCalled();
-	});
-});
+	describe("startup", () => {
+		it("runs startup steps in order, passes an active AbortSignal, and ignores duplicate start calls", async () => {
+			const executionOrder: string[] = [];
+			let receivedSignal: AbortSignal | undefined;
 
-describe("ApplicationLifecycle access initialization", () => {
-	it("seeds configured users and reports the persisted active count", async () => {
-		const c = setup();
-		expect(await c.lifecycle.initializeAccessControl()).toBe(true);
-		expect(c.accessControl.seedUsers).toHaveBeenCalledWith(c.seeds);
-		expect(c.logger.info).toHaveBeenCalledWith("Access control initialized", { activeUsers: 1 });
-		expect(c.exit).not.toHaveBeenCalled();
-	});
-	it("fails startup before subscription when no active users exist", async () => {
-		const c = setup();
-		c.accessControl.countActiveUsers.mockResolvedValue(0);
-		expect(await c.lifecycle.initializeAccessControl()).toBe(false);
-		expect(c.logger.fatal).toHaveBeenCalledWith(
-			"No active authorized users found. Iny cannot start.",
-		);
-		expect(c.close).toHaveBeenCalledWith(5);
-		expect(c.exit).toHaveBeenCalledWith(1);
-	});
-	it("propagates seed failure to the existing startup failure handler", async () => {
-		const c = setup();
-		const error = new Error("seeding failed");
-		c.accessControl.seedUsers.mockRejectedValue(error);
-		await expect(c.lifecycle.initializeAccessControl()).rejects.toBe(error);
-		expect(c.accessControl.countActiveUsers).not.toHaveBeenCalled();
-		expect(c.logger.info).not.toHaveBeenCalled();
-	});
-	it("skips empty seeds but still verifies persisted active users", async () => {
-		const c = setup();
-		c.seeds.splice(0);
-		expect(await c.lifecycle.initializeAccessControl()).toBe(true);
-		expect(c.accessControl.seedUsers).not.toHaveBeenCalled();
-		expect(c.accessControl.countActiveUsers).toHaveBeenCalledTimes(1);
-	});
-});
+			const { lifecycle, logger } = createTestLifecycle({
+				startupSteps: [
+					{
+						name: "step-1",
+						run: async (signal) => {
+							receivedSignal = signal;
+							expect(signal.aborted).toBe(false);
+							executionOrder.push("step-1");
+						},
+					},
+					{
+						name: "step-2",
+						run: () => {
+							executionOrder.push("step-2");
+						},
+					},
+				],
+			});
 
-describe("ApplicationLifecycle worker startup and shutdown", () => {
-	it("migrates and initializes access and activation before subscribing and starting recovery", async () => {
-		const c = setup();
-		const order: string[] = [];
-		c.operations.migrate.mockImplementation(async () => {
-			order.push("migrate");
+			await lifecycle.start();
+			await lifecycle.start();
+
+			expect(executionOrder).toEqual(["step-1", "step-2"]);
+			expect(receivedSignal).toBeInstanceOf(AbortSignal);
+			expect(logger.info).toHaveBeenCalledWith("Starting step: step-1");
+			expect(logger.info).toHaveBeenCalledWith("Starting step: step-2");
+			expect(logger.info).toHaveBeenCalledWith("Application started");
+			expect(logger.info).toHaveBeenCalledTimes(3);
 		});
-		c.accessControl.seedUsers.mockImplementation(async () => {
-			order.push("seed");
+
+		it("aborts the startup signal and skips remaining steps when shutdown occurs mid-boot", async () => {
+			const firstStep = createDeferred();
+			let signalDuringFirstStep!: AbortSignal;
+			const secondStepRun = vi.fn();
+
+			const { lifecycle, logger } = createTestLifecycle({
+				startupSteps: [
+					{
+						name: "slow-step",
+						run: (signal) => {
+							signalDuringFirstStep = signal;
+							return firstStep.promise;
+						},
+					},
+					{ name: "skipped-step", run: secondStepRun },
+				],
+			});
+
+			const starting = lifecycle.start();
+			expect(signalDuringFirstStep.aborted).toBe(false);
+
+			const shuttingDown = lifecycle.shutdown("SIGTERM");
+			expect(signalDuringFirstStep.aborted).toBe(true);
+
+			firstStep.resolve();
+			await Promise.all([starting, shuttingDown]);
+
+			expect(secondStepRun).not.toHaveBeenCalled();
+			expect(logger.info).not.toHaveBeenCalledWith("Application started");
 		});
-		c.accessControl.countActiveUsers.mockImplementation(async () => {
-			order.push("count");
-			return 1;
+
+		it("does not run startup steps if shutdown already ran first", async () => {
+			const stepRun = vi.fn();
+			const { lifecycle } = createTestLifecycle({
+				startupSteps: [{ name: "step-1", run: stepRun }],
+			});
+
+			await lifecycle.shutdown("SIGTERM");
+			await lifecycle.start();
+
+			expect(stepRun).not.toHaveBeenCalled();
 		});
-		c.operations.initializeFood.mockImplementation(async () => {
-			order.push("activate");
+
+		it("propagates startup step errors to the caller", async () => {
+			const bootError = new Error("migration failed");
+			const afterErrorRun = vi.fn();
+			const { lifecycle } = createTestLifecycle({
+				startupSteps: [
+					{
+						name: "failing-step",
+						run: async () => {
+							throw bootError;
+						},
+					},
+					{ name: "after-error", run: afterErrorRun },
+				],
+			});
+
+			await expect(lifecycle.start()).rejects.toBe(bootError);
+			expect(afterErrorRun).not.toHaveBeenCalled();
 		});
-		c.operations.subscribe.mockImplementation(() => {
-			order.push("subscribe");
-		});
-		c.operations.startWorker.mockImplementation(() => {
-			order.push("worker");
-		});
-		c.operations.connect.mockImplementation(async () => {
-			order.push("connect");
-		});
-		await c.lifecycle.start();
-		await c.lifecycle.start();
-		expect(order).toEqual([
-			"migrate",
-			"seed",
-			"count",
-			"activate",
-			"worker",
-			"subscribe",
-			"connect",
-		]);
 	});
 
-	it("prevents subscription, activation and worker startup when access has no active users", async () => {
-		const c = setup();
-		c.accessControl.countActiveUsers.mockResolvedValue(0);
-		await c.lifecycle.start();
-		expect(c.operations.initializeFood).not.toHaveBeenCalled();
-		expect(c.operations.subscribe).not.toHaveBeenCalled();
-		expect(c.operations.startWorker).not.toHaveBeenCalled();
-	});
+	describe("shutdown and fatal handling", () => {
+		it("runs shutdown steps in order, flushes logs before exit, and stays idempotent", async () => {
+			const events: string[] = [];
+			const firstCleanup = createDeferred();
 
-	it("propagates activation failure without admitting messages or starting recovery", async () => {
-		const c = setup();
-		const error = new Error("activation unavailable");
-		c.operations.initializeFood.mockRejectedValue(error);
-		await expect(c.lifecycle.start()).rejects.toBe(error);
-		expect(c.operations.subscribe).not.toHaveBeenCalled();
-		expect(c.operations.startWorker).not.toHaveBeenCalled();
-	});
+			const { lifecycle, flush, exit } = createTestLifecycle({
+				shutdownSteps: [
+					{
+						name: "close-socket",
+						run: () => {
+							events.push("close-socket");
+							return firstCleanup.promise;
+						},
+					},
+					{
+						name: "close-db",
+						run: async () => {
+							events.push("close-db");
+						},
+					},
+				],
+			});
 
-	it("awaits worker cleanup before database closure on signal shutdown", async () => {
-		const c = setup();
-		let finish!: () => void;
-		c.operations.stopWorker.mockImplementation(
-			() =>
-				new Promise<void>((resolve) => {
-					finish = resolve;
-				}),
-		);
-		const closing = c.lifecycle.shutdown("SIGTERM");
-		expect(c.operations.stopWorker).toHaveBeenCalledTimes(1);
-		expect(c.close).not.toHaveBeenCalled();
-		expect(c.exit).not.toHaveBeenCalled();
-		finish();
-		await closing;
-		expect(c.close).toHaveBeenCalledWith(5);
-		expect(c.exit).toHaveBeenCalledWith(0);
-	});
+			flush.mockImplementation(async () => {
+				events.push("flush");
+			});
+			exit.mockImplementation(() => {
+				events.push("exit");
+			});
 
-	it("stops recovery before closing the database after a connection startup failure", async () => {
-		const c = setup();
-		const error = new Error("connection failed");
-		const order: string[] = [];
-		c.operations.connect.mockRejectedValue(error);
-		c.operations.stopWorker.mockImplementation(async () => {
-			order.push("stop");
+			const firstShutdown = lifecycle.shutdown("SIGTERM");
+			await lifecycle.shutdown("SIGINT");
+
+			expect(events).toEqual(["close-socket"]);
+			expect(exit).not.toHaveBeenCalled();
+
+			firstCleanup.resolve();
+			await firstShutdown;
+
+			expect(events).toEqual(["close-socket", "close-db", "flush", "exit"]);
+			expect(exit).toHaveBeenCalledExactlyOnceWith(0);
 		});
-		c.close.mockImplementation(async () => {
-			order.push("close");
+
+		it("continues running remaining cleanup steps and exits even if a step or flush fails", async () => {
+			const syncFailure = new Error("sync failure");
+			const asyncFailure = new Error("async failure");
+			const finalCleanup = vi.fn();
+
+			const { lifecycle, logger, flush, exit } = createTestLifecycle({
+				shutdownSteps: [
+					{
+						name: "sync-boom",
+						run: () => {
+							throw syncFailure;
+						},
+					},
+					{
+						name: "async-boom",
+						run: async () => {
+							throw asyncFailure;
+						},
+					},
+					{
+						name: "final-step",
+						run: finalCleanup,
+					},
+				],
+			});
+
+			// shutdown() intentionally swallows flush failures so exit() is never blocked.
+			// We verify this indirectly by confirming shutdown() resolves without throwing and calls exit(2).
+			flush.mockRejectedValue(new Error("disk full"));
+
+			await lifecycle.shutdown("SIGTERM", 2);
+
+			expect(logger.error).toHaveBeenCalledWith("Shutdown step failed: sync-boom", syncFailure);
+			expect(logger.error).toHaveBeenCalledWith("Shutdown step failed: async-boom", asyncFailure);
+			expect(finalCleanup).toHaveBeenCalledTimes(1);
+			expect(exit).toHaveBeenCalledExactlyOnceWith(2);
 		});
-		await c.lifecycle.start().catch((failure: unknown) => c.lifecycle.startupFailure(failure));
-		expect(order).toEqual(["stop", "close"]);
-		expect(c.close).toHaveBeenCalledWith(2);
-		expect(c.exit).toHaveBeenCalledWith(1);
+
+		it("normalizes non-Error values in fatal(), logs fatal, shuts down, and exits with code 1", async () => {
+			const cleanupRun = vi.fn();
+			const { lifecycle, logger, exit } = createTestLifecycle({
+				shutdownSteps: [{ name: "cleanup", run: cleanupRun }],
+			});
+
+			await lifecycle.fatal("startup", "plain string failure");
+
+			expect(logger.fatal).toHaveBeenCalledWith(
+				"Fatal error (startup)",
+				expect.objectContaining({ message: "plain string failure" }),
+			);
+			expect(cleanupRun).toHaveBeenCalledTimes(1);
+			expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+		});
+
+		it("preserves original Error instances in fatal()", async () => {
+			const originalError = new Error("boom");
+			const { lifecycle, logger, exit } = createTestLifecycle();
+
+			await lifecycle.fatal("Uncaught exception", originalError);
+
+			expect(logger.fatal).toHaveBeenCalledWith("Fatal error (Uncaught exception)", originalError);
+			expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+		});
 	});
 
-	it("does not resume startup when shutdown occurs during activation", async () => {
-		const c = setup();
-		let activated!: () => void;
-		let entered!: () => void;
-		const entering = new Promise<void>((resolve) => {
-			entered = resolve;
+	describe("attachSignalHandlers", () => {
+		it("routes configured OS signals to shutdown(0) and automatically detaches on shutdown", async () => {
+			const fakeProcess = new EventEmitter();
+			const { lifecycle, exit } = createTestLifecycle({
+				processEmitter: fakeProcess,
+				shutdownSignals: ["SIGTERM"],
+				fatalEvents: [],
+			});
+
+			lifecycle.attachSignalHandlers();
+			expect(fakeProcess.listenerCount("SIGTERM")).toBe(1);
+
+			fakeProcess.emit("SIGTERM");
+			// Signal listeners invoke `void this.shutdown(...)`, so we wait for async teardown to call exit().
+			await vi.waitFor(() => {
+				expect(exit).toHaveBeenCalledWith(0);
+			});
+
+			expect(fakeProcess.listenerCount("SIGTERM")).toBe(0);
 		});
-		c.operations.initializeFood.mockImplementation(
-			() =>
-				new Promise<void>((resolve) => {
-					activated = resolve;
-					entered();
-				}),
-		);
-		const starting = c.lifecycle.start();
-		await entering;
-		await c.lifecycle.shutdown("SIGTERM");
-		activated();
-		await starting;
-		expect(c.operations.startWorker).not.toHaveBeenCalled();
-		expect(c.operations.subscribe).not.toHaveBeenCalled();
-		expect(c.operations.connect).not.toHaveBeenCalled();
+
+		it("routes configured fatal process events to fatal(1) and automatically detaches on shutdown", async () => {
+			const fakeProcess = new EventEmitter();
+			const { lifecycle, logger, exit } = createTestLifecycle({
+				processEmitter: fakeProcess,
+				shutdownSignals: [],
+				fatalEvents: [{ event: "unhandledRejection", reason: "Custom rejection" }],
+			});
+
+			lifecycle.attachSignalHandlers();
+			expect(fakeProcess.listenerCount("unhandledRejection")).toBe(1);
+
+			fakeProcess.emit("unhandledRejection", "bad promise");
+			// Fatal listeners invoke `void this.fatal(...)`, so we wait for async teardown to call exit().
+			await vi.waitFor(() => {
+				expect(exit).toHaveBeenCalledWith(1);
+			});
+			expect(logger.fatal).toHaveBeenCalledWith(
+				"Fatal error (Custom rejection)",
+				expect.objectContaining({ message: "bad promise" }),
+			);
+
+			expect(fakeProcess.listenerCount("unhandledRejection")).toBe(0);
+		});
 	});
 });

@@ -1,8 +1,10 @@
+import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { loadConfig } from "./config";
+import { runDatabaseMigrations } from "./adapters/outbound/dialogue-turn-repository/postgres/migrator";
 import { applicationSchema } from "./adapters/outbound/databaseSchemas";
 import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter";
 import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemoryToolRegistry";
@@ -27,7 +29,7 @@ import { FoodAnnouncementInboundAdapter } from "./adapters/inbound/whatsapp/Food
 import { StageIncomingFoodAnnouncement } from "./core/use-cases/StageIncomingFoodAnnouncement";
 import * as rMod from "./adapters/inbound/whatsapp/router";
 import { FoodIngestionWorker } from "./adapters/inbound/workers/FoodIngestionWorker";
-import { startApplication } from "./runtime/bootstrap";
+import { ApplicationLifecycle } from "./runtime/ApplicationLifecycle";
 
 const config = loadConfig();
 wa.suppressLibsignalLogs();
@@ -134,16 +136,72 @@ const router = new rMod.WhatsAppMessageRouter(
 	.register(new DirectMessageInboundAdapter(handleUser, access, logMod("direct-message")))
 	.register(new rMod.CatchAllLoggingHandler(logMod("catch-all-handler")));
 
-startApplication({
-	config,
+const lifecycle = new ApplicationLifecycle({
 	logger,
-	db,
-	sqlClient,
-	access,
-	connection,
-	sessions,
-	router,
-	worker,
-	promptRegistry: promptRegistryAdapter,
-	food,
+	exit: (code) => process.exit(code),
+	startupSteps: [
+		{
+			name: "migrations",
+			run: () => runDatabaseMigrations(db, logger),
+		},
+		{
+			name: "access-control",
+			run: async () => {
+				await access.seedUsers(config.ALLOWED_USERS);
+				const activeUsers = await access.countActiveUsers();
+				if (activeUsers === 0) {
+					throw new Error("No active authorized users found. Iny cannot start.");
+				}
+				logMod("access-control").info("Access control initialized", { activeUsers });
+			},
+		},
+		{
+			name: "prompts",
+			run: () => promptRegistryAdapter.syncFromDisk(path.join(process.cwd(), "prompts")),
+		},
+		{
+			name: "food-ingestion",
+			run: async () => {
+				await food.initialize(config.FOOD_ANNOUNCEMENTS_GROUP_JID);
+			},
+		},
+		{
+			name: "food-worker",
+			run: () => worker.start(),
+		},
+		{
+			name: "whatsapp-router",
+			run: () => {
+				connection.subscribe("messages.upsert", (upsert) => router.handleUpsert(upsert));
+			},
+		},
+		{
+			name: "whatsapp-connection",
+			run: async (signal) => {
+				const session = await sessions.initSession();
+				signal.throwIfAborted();
+				await connection.start({
+					session,
+					botPhoneNumber: config.BOT_PHONE_NUMBER,
+				});
+			},
+		},
+	],
+	shutdownSteps: [
+		{
+			name: "whatsapp-connection",
+			run: () => connection.disconnect(),
+		},
+		{
+			name: "food-worker",
+			run: () => worker.stop(),
+		},
+		{
+			name: "database-pool",
+			run: () => sqlClient.end({ timeout: 5 }),
+		},
+	],
 });
+
+lifecycle.attachSignalHandlers();
+lifecycle.start().catch((error) => lifecycle.fatal("startup", error));

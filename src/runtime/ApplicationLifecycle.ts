@@ -1,114 +1,186 @@
-import dns from "node:dns";
-import net from "node:net";
-import type { AccessControlAdminPort, SeedUserEntry } from "../core/ports/AccessControlPort";
+/**
+ * Process lifecycle state machine (`idle` -> `running` -> `shutting_down`).
+ * Coordinates ordered startup steps, AbortSignal cancellation, idempotent teardown, and OS
+ * signal/fatal crash handling without owning domain or adapter details.
+ */
+
 import type { LoggerPort } from "../core/ports/LoggerPort";
 
-export function configureNetworkDefaults(): void {
-	dns.setDefaultResultOrder?.("ipv4first");
-	net.setDefaultAutoSelectFamily?.(false);
+/**
+ * Single ordered boot step executed during `ApplicationLifecycle.start()`.
+ */
+export interface StartupStep {
+	readonly name: string;
+	readonly run: (signal: AbortSignal) => void | Promise<void>;
 }
 
-configureNetworkDefaults();
+/**
+ * Single ordered cleanup step executed best-effort during `ApplicationLifecycle.shutdown()`.
+ */
+export interface ShutdownStep {
+	readonly name: string;
+	readonly run: () => void | Promise<void>;
+}
 
-export type ApplicationLifecycleOperations = {
-	migrate: () => Promise<void>;
-	initializeFood: () => Promise<unknown>;
-	subscribe: () => void;
-	connect: (signal: AbortSignal) => Promise<void>;
-	startWorker: () => void;
-	stopWorker: () => Promise<void>;
-};
+/**
+ * Fatal Node.js process event mapped to a human-readable shutdown reason.
+ */
+export interface FatalProcessEvent {
+	readonly event: "uncaughtException" | "unhandledRejection";
+	readonly reason: string;
+}
 
-/** Runs injected startup and shutdown operations without composing adapters. */
+/**
+ * `EventEmitter` contract for `process`, satisfied by both Node's global `process`
+ * and `EventEmitter` instances used in unit tests.
+ */
+export interface ProcessEmitter {
+	on(event: string, listener: (...args: unknown[]) => void): unknown;
+	off(event: string, listener: (...args: unknown[]) => void): unknown;
+}
+
+/**
+ * Dependencies and lifecycle steps injected into `ApplicationLifecycle`.
+ */
+export interface ApplicationLifecycleOptions {
+	readonly logger: LoggerPort;
+	readonly startupSteps: readonly StartupStep[];
+	readonly shutdownSteps: readonly ShutdownStep[];
+	readonly exit: (code: number) => void;
+	readonly shutdownSignals?: readonly NodeJS.Signals[];
+	readonly fatalEvents?: readonly FatalProcessEvent[];
+	readonly processEmitter?: ProcessEmitter;
+}
+
+type LifecycleState = "idle" | "running" | "shutting_down";
+
+const DEFAULT_SHUTDOWN_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+
+const DEFAULT_FATAL_EVENTS: readonly FatalProcessEvent[] = [
+	{ event: "uncaughtException", reason: "Uncaught exception" },
+	{ event: "unhandledRejection", reason: "Unhandled promise rejection" },
+];
+
+/**
+ * Isolates process boot, shutdown, and signal handling from concrete adapter wiring
+ * so the lifecycle state machine stays deterministic and unit-testable.
+ */
 export class ApplicationLifecycle {
-	private isShuttingDown = false;
-	private started = false;
-	private readonly startup = new AbortController();
-	/** Receives logging, closure/exit callbacks, access seeding, and ordered startup/worker operations. */
-	constructor(
-		private readonly logger: LoggerPort,
-		private readonly disconnect: () => void,
-		private readonly closeDatabase: (timeout: number) => Promise<void>,
-		private readonly exit: (code: number) => void,
-		private readonly accessControl: AccessControlAdminPort,
-		private readonly seeds: SeedUserEntry[],
-		private readonly operations: ApplicationLifecycleOperations,
-	) {}
-	/** Runs migrations, access and activation initialization before live admission and recovery. Propagates startup failures. */
-	async start(): Promise<void> {
-		if (this.started || this.isShuttingDown) return;
-		this.started = true;
-		await this.operations.migrate();
-		if (this.isShuttingDown || !(await this.initializeAccessControl())) return;
-		if (this.isShuttingDown) return;
-		await this.operations.initializeFood();
-		if (this.isShuttingDown) return;
-		this.operations.startWorker();
-		this.operations.subscribe();
-		this.logger.info("Subscribed WhatsApp message router to messages.upsert");
-		this.logger.info("Starting Iny WhatsApp connection...");
-		await this.operations.connect(this.startup.signal);
-	}
+	private state: LifecycleState = "idle";
+	private readonly startupAbort = new AbortController();
+	private readonly detachListeners: Array<() => void> = [];
+	private readonly logger: LoggerPort;
+	private readonly startupSteps: readonly StartupStep[];
+	private readonly shutdownSteps: readonly ShutdownStep[];
+	private readonly exit: (code: number) => void;
+	private readonly shutdownSignals: readonly NodeJS.Signals[];
+	private readonly fatalEvents: readonly FatalProcessEvent[];
+	/** `EventEmitter` for `process` used to subscribe and detach signal/fatal handlers. */
+	private readonly processEmitter: ProcessEmitter;
+
 	/**
-	 * Seeds configured users and verifies the persisted active-user count.
-	 * @returns True to continue startup, or false after closing and exiting with no active users.
-	 * @throws Propagates seeding, counting, or closure failures to the startup failure handler.
+	 * Constructs the lifecycle coordinator with ordered steps, logger, exit callback,
+	 * and optional signal/event overrides for inversion of control.
 	 */
-	async initializeAccessControl(): Promise<boolean> {
-		if (this.seeds.length > 0) await this.accessControl.seedUsers(this.seeds);
-		const count = await this.accessControl.countActiveUsers();
-		if (count === 0) {
-			this.logger.fatal("No active authorized users found. Iny cannot start.");
-			await this.closeDatabase(5);
-			this.exit(1);
-			return false;
-		}
-		this.logger.info("Access control initialized", { activeUsers: count });
-		return true;
+	constructor(options: ApplicationLifecycleOptions) {
+		this.logger = options.logger;
+		this.startupSteps = options.startupSteps;
+		this.shutdownSteps = options.shutdownSteps;
+		this.exit = options.exit;
+		this.shutdownSignals = options.shutdownSignals ?? DEFAULT_SHUTDOWN_SIGNALS;
+		this.fatalEvents = options.fatalEvents ?? DEFAULT_FATAL_EVENTS;
+		this.processEmitter = options.processEmitter ?? process;
 	}
 
-	/** Closes once, logs closure errors, then exits; concurrent requests do no work. */
-	async shutdown(signal: string, exitCode = 0): Promise<void> {
-		if (this.isShuttingDown) return;
-		this.isShuttingDown = true;
-		this.startup.abort();
-		this.logger.info(`Received ${signal}. Closing connections gracefully...`);
-		try {
-			this.disconnect();
-		} catch (error) {
-			this.logger.error("Error closing WhatsApp connection", error);
+	/**
+	 * Executes startup steps sequentially, stopping immediately if shutdown begins mid-boot.
+	 * Duplicate calls after startup begins are ignored.
+	 */
+	async start(): Promise<void> {
+		if (this.state !== "idle") {
+			return;
 		}
-		await this.operations.stopWorker();
-		await this.closeDatabase(5).catch((error: unknown) =>
-			this.logger.error("Error closing database pool", error),
-		);
-		await this.logger.flush?.();
+		this.state = "running";
+
+		for (const step of this.startupSteps) {
+			// Check before every step because an async step may have yielded to a shutdown signal.
+			if (this.state !== "running") {
+				return;
+			}
+			this.logger.info(`Starting step: ${step.name}`);
+			await step.run(this.startupAbort.signal);
+		}
+
+		if (this.state === "running") {
+			this.logger.info("Application started");
+		}
+	}
+
+	/**
+	 * Runs best-effort cleanup steps once, flushes buffered logs, and terminates the process.
+	 * @param reason Human-readable reason logged for observability.
+	 * @param exitCode Process exit code passed to the injected `exit` callback (defaults to `0`).
+	 */
+	async shutdown(reason: string, exitCode = 0): Promise<void> {
+		if (this.state === "shutting_down") {
+			return;
+		}
+		this.state = "shutting_down";
+		this.startupAbort.abort();
+		this.logger.info(`Shutting down (${reason})...`);
+
+		for (const step of this.shutdownSteps) {
+			try {
+				await step.run();
+			} catch (error) {
+				this.logger.error(`Shutdown step failed: ${step.name}`, error);
+			}
+		}
+
+		try {
+			await this.logger.flush?.();
+		} catch {
+			// Ignore flush failures so process exit is never blocked.
+		}
+
+		for (const detach of this.detachListeners) {
+			detach();
+		}
+		// Clear stored listener references after detaching so they cannot run again and can be garbage-collected.
+		this.detachListeners.length = 0;
+
 		this.exit(exitCode);
 	}
-	/** Reports fatal errors and performs idempotent shutdown with exit code one. */
-	async fatal(name: string, error: unknown): Promise<void> {
-		this.logger.fatal(name, error instanceof Error ? error : new Error(String(error)));
-		await this.shutdown(name, 1);
-	}
-	/** Retains startup's shorter database timeout and exits even when closing rejects. */
-	async startupFailure(error: unknown): Promise<void> {
-		if (this.isShuttingDown) return;
-		this.isShuttingDown = true;
-		this.startup.abort();
-		this.logger.fatal("Fatal application startup failure", error);
-		await this.operations.stopWorker();
-		await this.closeDatabase(2)
-			.catch(() => {})
-			.finally(async () => {
-				await this.logger.flush?.();
-				this.exit(1);
-			});
+
+	/**
+	 * Normalizes any thrown or rejected value to an `Error`, logs it at fatal level,
+	 * and triggers graceful shutdown with exit code `1`.
+	 */
+	async fatal(reason: string, error: unknown): Promise<void> {
+		const normalizedError = error instanceof Error ? error : new Error(String(error));
+		this.logger.fatal(`Fatal error (${reason})`, normalizedError);
+		await this.shutdown(reason, 1);
 	}
 
-	/** Attaches process-level signal and unhandled rejection listeners. */
+	/**
+	 * Registers OS signal and fatal process-error listeners on `processEmitter` (defaults to `process`),
+	 * storing detach callbacks so `shutdown()` automatically cleans up every listener.
+	 */
 	attachSignalHandlers(): void {
-		["SIGINT", "SIGTERM"].forEach((signal) => process.on(signal, () => this.shutdown(signal)));
-		process.on("uncaughtException", (error) => this.fatal("Uncaught exception", error));
-		process.on("unhandledRejection", (error) => this.fatal("Unhandled promise rejection", error));
+		this.shutdownSignals.forEach((signal) => {
+			const onSignal = (): void => {
+				void this.shutdown(signal);
+			};
+			this.processEmitter.on(signal, onSignal);
+			this.detachListeners.push(() => this.processEmitter.off(signal, onSignal));
+		});
+
+		this.fatalEvents.forEach(({ event, reason }) => {
+			const onFatal = (error: unknown): void => {
+				void this.fatal(reason, error);
+			};
+			this.processEmitter.on(event, onFatal);
+			this.detachListeners.push(() => this.processEmitter.off(event, onFatal));
+		});
 	}
 }
