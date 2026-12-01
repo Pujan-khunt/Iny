@@ -1,5 +1,10 @@
 import { Boom } from "@hapi/boom";
-import makeWASocket, { DisconnectReason, WASocket, BaileysEventMap } from "@whiskeysockets/baileys";
+import makeWASocket, {
+	DisconnectReason,
+	WASocket,
+	BaileysEventMap,
+	fetchLatestWaWebVersion,
+} from "@whiskeysockets/baileys";
 import pino from "pino";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
 import { BaileysPairingManager } from "./BaileysPairingManager";
@@ -163,7 +168,14 @@ export class BaileysConnectionManager {
 	 */
 	async start(options: StartConnectionOptions): Promise<void> {
 		this.isShuttingDown = false;
+		// Baileys ships a hardcoded WA Web revision that WhatsApp eventually rejects
+		// with 405 "Connection Failure"; fetch the live revision on every attempt.
+		const { version, isLatest, error } = await fetchLatestWaWebVersion();
+		if (!isLatest) {
+			this.logger.warn("Could not fetch latest WhatsApp Web version; using bundled default", error);
+		}
 		const sock = makeWASocket({
+			version,
 			auth: options.session.state,
 			logger: pino({ level: "silent" }) as any,
 		});
