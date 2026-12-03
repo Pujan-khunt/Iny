@@ -11,6 +11,7 @@ export default defineConfig({
 		"./src/adapters/outbound/user-identity/postgres/schema.ts",
 		"./src/adapters/outbound/dialogue-turn-repository/postgres/schema.ts",
 		"./src/adapters/outbound/whatsapp/postgres/schema.ts",
+		"./src/adapters/outbound/prompt-registry/postgres/schema.ts",
 		"./src/adapters/outbound/mess/postgres/schema.ts",
 	],
 	out: "./drizzle/migrations",

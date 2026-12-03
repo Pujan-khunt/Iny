@@ -4,7 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { PromptRegistryPort } from "../../../core/ports/PromptRegistryPort";
-import { promptVersions } from "../mess/postgres/schema";
+import { promptVersions } from "./postgres/schema";
 import { scanDiskPrompts } from "./promptDiskScanner";
 import { findExistingPrompt, syncPromptRecord, type SyncedPromptResult } from "./promptSyncHelper";
 

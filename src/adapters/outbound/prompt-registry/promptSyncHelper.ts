@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { and, eq } from "drizzle-orm";
-import { promptVersions } from "../mess/postgres/schema";
+import { promptVersions } from "./postgres/schema";
 import type { DiskPromptFile } from "./promptDiskScanner";
 
 export interface SyncedPromptResult {

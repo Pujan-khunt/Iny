@@ -6,7 +6,7 @@ import { newDb } from "pg-mem";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { eq } from "drizzle-orm";
 import { PostgresPromptRegistryAdapter } from "../../../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
-import { promptVersions } from "../../../../src/adapters/outbound/mess/postgres/schema";
+import { promptVersions } from "../../../../src/adapters/outbound/prompt-registry/postgres/schema";
 
 describe("PostgresPromptRegistryAdapter", () => {
 	let db: any;
