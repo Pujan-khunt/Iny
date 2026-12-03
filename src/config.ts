@@ -7,14 +7,6 @@
 import { z } from "zod";
 
 /**
- * Authorized user entry parsed from the `ALLOWED_USERS` environment variable.
- */
-interface AllowedUser {
-	phoneNumber: string;
-	name: string | null;
-}
-
-/**
  * Replaces empty or whitespace-only strings (such as `LOG_LEVEL=` in a `.env` file)
  * with `undefined` before Zod validates the object, so `.default()` and `.optional()`
  * trigger instead of failing on `""`.
@@ -42,50 +34,6 @@ function isValidPhoneNumber(phone: string): boolean {
 	);
 }
 
-/**
- * Validates that a display name contains only English letters (A-Z, a-z) and spaces.
- */
-function isValidUserName(name: string): boolean {
-	return (
-		name.length > 0 &&
-		[...name].every((ch) => (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === " ")
-	);
-}
-
-/**
- * Parses comma-separated `phone` or `phone:name` entries (where `:name` is optional)
- * into structured user objects.
- */
-function parseAllowedUsers(raw: string): AllowedUser[] {
-	return raw
-		.split(",")
-		.map((entry) => entry.trim())
-		.filter((entry) => entry !== "")
-		.map((entry) => {
-			const colonIndex = entry.indexOf(":");
-			if (colonIndex === -1) {
-				return { phoneNumber: entry, name: null };
-			}
-			const phoneNumber = entry.slice(0, colonIndex).trim();
-			const name = entry.slice(colonIndex + 1).trim();
-			if (name === "") {
-				return { phoneNumber, name: null };
-			}
-			return { phoneNumber, name };
-		});
-}
-
-// prettier-ignore
-const allowedUserSchema = z.object({
-  phoneNumber: z
-    .string()
-    .refine(isValidPhoneNumber, "Each ALLOWED_USERS phone number must be 7 to 15 digits (E.164)"),
-  name: z
-    .string()
-    .refine(isValidUserName, "Each ALLOWED_USERS name must contain only letters and spaces")
-    .nullable(),
-});
-
 // prettier-ignore
 const baseEnvSchema = z.object({
   DEEPSEEK_API_KEY: z
@@ -104,15 +52,6 @@ const baseEnvSchema = z.object({
     .string({ error: "FOOD_ANNOUNCEMENTS_GROUP_JID is required" })
     .trim()
     .refine((jid) => jid.endsWith("@g.us") && jid.length > "@g.us".length, "Must be a valid WhatsApp group JID ending in @g.us"),
-  ALLOWED_USERS: z
-    .string({ error: "ALLOWED_USERS is required" })
-    .trim()
-    .transform(parseAllowedUsers)
-    .pipe(
-      z
-        .array(allowedUserSchema)
-        .min(1, "ALLOWED_USERS must contain at least one user"),
-    ),
   DB_MAX_CONNECTIONS: z
     .coerce.number()
     .int()
@@ -194,13 +133,13 @@ const envSchema = baseEnvSchema.transform(applyEnvironmentDefaults);
  *
  * Example:
  *   Input schema fields:
- *     DB_MAX_CONNECTIONS: z.coerce.number().default(10)
- *     ALLOWED_USERS:      z.string().transform(parseAllowedUsers).pipe(...)
+ *     BOT_PHONE_NUMBER:   z.string().trim().refine(isValidPhoneNumber, ...)
+ *     DB_MAX_CONNECTIONS: z.coerce.number().int().positive().default(10)
  *     LOG_TO_FILE:        z.stringbool().optional()  // resolved by applyEnvironmentDefaults
  *   Inferred `Config` output type:
  *     {
+ *       BOT_PHONE_NUMBER: string;
  *       DB_MAX_CONNECTIONS: number;
- *       ALLOWED_USERS: { phoneNumber: string; name: string | null }[];
  *       LOG_TO_FILE: boolean;
  *       ...
  *     }

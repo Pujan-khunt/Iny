@@ -6,7 +6,6 @@ const baseEnv = {
 	BOT_PHONE_NUMBER: "15551234567",
 	DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/iny",
 	FOOD_ANNOUNCEMENTS_GROUP_JID: "120363025343425345@g.us",
-	ALLOWED_USERS: "15551234567:Admin User",
 };
 
 describe("Config", () => {
@@ -24,62 +23,6 @@ describe("Config", () => {
 
 		expect(() => loadConfig({ ...baseEnv, DEEPSEEK_API_KEY: "   " })).toThrow("DEEPSEEK_API_KEY");
 	});
-
-	it("parses raw-digit phone-only, phone:name, trailing colon, and mixed ALLOWED_USERS entries", () => {
-		const config = loadConfig({
-			...baseEnv,
-			ALLOWED_USERS: "15551111111:Alice Smith, 15552222222, 15553333333:, 15554444444: Charlie ",
-		});
-
-		expect(config.ALLOWED_USERS).toEqual([
-			{ phoneNumber: "15551111111", name: "Alice Smith" },
-			{ phoneNumber: "15552222222", name: null },
-			{ phoneNumber: "15553333333", name: null },
-			{ phoneNumber: "15554444444", name: "Charlie" },
-		]);
-	});
-
-	const invalidAllowedUsersCases = [
-		{ label: "empty string", value: "", expectedError: "ALLOWED_USERS is required" },
-		{ label: "comma-only string", value: "  ,  , ", expectedError: "at least one user" },
-		{
-			label: "JID suffix",
-			value: "15550001111@s.whatsapp.net:Alice",
-			expectedError: "7 to 15 digits (E.164)",
-		},
-		{
-			label: "leading plus sign",
-			value: "+15551234567:Alice",
-			expectedError: "7 to 15 digits (E.164)",
-		},
-		{
-			label: "phone shorter than 7 digits",
-			value: "123456:Alice",
-			expectedError: "7 to 15 digits (E.164)",
-		},
-		{
-			label: "phone longer than 15 digits",
-			value: "1234567890123456:Alice",
-			expectedError: "7 to 15 digits (E.164)",
-		},
-		{
-			label: "digits in display name",
-			value: "15551111111:Alice123",
-			expectedError: "only letters and spaces",
-		},
-		{
-			label: "symbols in display name",
-			value: "15551111111:Bob!",
-			expectedError: "only letters and spaces",
-		},
-	];
-
-	it.each(invalidAllowedUsersCases)(
-		"rejects ALLOWED_USERS with $label",
-		({ value, expectedError }) => {
-			expect(() => loadConfig({ ...baseEnv, ALLOWED_USERS: value })).toThrow(expectedError);
-		},
-	);
 
 	const invalidBotPhoneCases = [
 		{ label: "formatting characters", value: "+91 (987) 654-3210" },
