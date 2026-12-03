@@ -20,8 +20,6 @@
 		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"db:check": "drizzle-kit check",
-		"ingest": "tsx --env-file=.env scripts/ingest-announcements.ts",
-		"mess:reset": "tsx --env-file=.env scripts/reset-mess.ts",
 		"db:reset-tables": "tsx --env-file=.env scripts/reset-tables.ts",
 		"test-client:login": "tsx --env-file=.env scripts/test-client-login.ts"
 	},

@@ -4,4 +4,3 @@ export { PostgresMessAnnouncementAdapter } from "./PostgresMessAnnouncementAdapt
 export { PostgresMessAuditAdapter } from "./PostgresMessAuditAdapter";
 export { PostgresMessAdmissionCommitterAdapter } from "./PostgresMessAdmissionCommitterAdapter";
 export { PostgresMessRepository } from "./PostgresMessRepository";
-export { createMessPersistence } from "./createMessPersistence";
