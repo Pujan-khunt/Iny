@@ -1,282 +1,352 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { newDb } from "pg-mem";
-import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+/**
+ * Integration tests for PostgresMessRepository against real PostgreSQL 16 (iny_test).
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+	AnnouncementDetails,
+	MessAnnouncementType,
+} from "../../../../../src/core/entities/MessAnnouncementEntity";
+import type { MealSlot, Vendor } from "../../../../../src/core/entities/MessMeal";
+import type { LoggerPort } from "../../../../../src/core/ports/LoggerPort";
 import { PostgresMessRepository } from "../../../../../src/adapters/outbound/mess/postgres/PostgresMessRepository";
-import { LoggerPort } from "../../../../../src/core/ports/LoggerPort";
+import {
+	messAnnouncements,
+	messInbox,
+	messMeals,
+} from "../../../../../src/adapters/outbound/mess/postgres/schema";
+import { createPostgresTestDb } from "../../../../helpers/postgresTestDb";
 
 describe("PostgresMessRepository", () => {
-	let db: NodePgDatabase;
-	let repository: PostgresMessRepository;
+	const { db, sqlClient, close } = createPostgresTestDb();
 	const mockLogger: LoggerPort = {
-		trace: vi.fn(),
 		debug: vi.fn(),
 		info: vi.fn(),
 		warn: vi.fn(),
 		error: vi.fn(),
 		fatal: vi.fn(),
-		child: vi.fn().mockReturnThis(),
-	} as unknown as LoggerPort;
+		child: () => mockLogger,
+	};
+	const repository = new PostgresMessRepository(db, mockLogger);
 
-	beforeEach(() => {
-		vi.clearAllMocks();
+	let messageSeq = 0;
 
-		const memDb = newDb();
-		memDb.public.none(`
-      CREATE TYPE meal_slot AS ENUM ('breakfast', 'lunch', 'dinner');
-      CREATE TYPE vendor AS ENUM ('cheftalk_regular', 'cheftalk_jain', 'tcb');
-      CREATE TYPE meal_change_type AS ENUM ('replacement', 'addition', 'cancellation');
+	async function seedInboxMessage(sentAt: Date): Promise<string> {
+		messageSeq += 1;
+		const id = `msg-test-${messageSeq}`;
+		await db.insert(messInbox).values({
+			id,
+			sender: "admin@s.whatsapp.net",
+			sentAt,
+			status: "completed",
+			attemptCount: 1,
+			messageType: "text",
+			textBody: `Message ${id}`,
+		});
+		return id;
+	}
 
-      CREATE TABLE mess_meals (
-        id UUID PRIMARY KEY,
-        meal_date DATE NOT NULL,
-        meal_slot meal_slot NOT NULL,
-        vendor vendor NOT NULL,
-        items TEXT[] NOT NULL,
-        source_message_id TEXT,
-        ingested_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
+	async function seedMeal(params: {
+		mealDate: string;
+		mealSlot: MealSlot;
+		vendor: Vendor;
+		items: string[];
+		status?: "active" | "superseded";
+		ingestedAt?: Date;
+		retiredAt?: Date;
+		supersededBy?: string;
+		messageId?: string;
+	}): Promise<number> {
+		const ingestedAt = params.ingestedAt ?? new Date("2026-10-28T06:00:00Z");
+		const messageId = params.messageId ?? (await seedInboxMessage(ingestedAt));
+		const [row] = await db
+			.insert(messMeals)
+			.values({
+				messageId,
+				mealDate: params.mealDate,
+				mealSlot: params.mealSlot,
+				vendor: params.vendor,
+				items: params.items,
+				status: params.status ?? "active",
+				ingestedAt,
+				retiredAt: params.retiredAt ?? null,
+				supersededBy: params.supersededBy ?? null,
+			})
+			.returning({ id: messMeals.id });
+		return row!.id;
+	}
 
-      CREATE TABLE mess_meal_location_details (
-        id UUID PRIMARY KEY,
-        meal_date DATE NOT NULL,
-        meal_slot meal_slot NOT NULL,
-        hostel_batches TEXT[] NOT NULL,
-        college_batches TEXT[] NOT NULL,
-        source_message_id TEXT,
-        ingested_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
+	async function seedAnnouncement(params: {
+		mealDate: string;
+		mealSlot: MealSlot | null;
+		vendor: Vendor | null;
+		announcementType: MessAnnouncementType;
+		details: AnnouncementDetails;
+		ingestedAt: Date;
+	}): Promise<number> {
+		const messageId = await seedInboxMessage(params.ingestedAt);
+		const [row] = await db
+			.insert(messAnnouncements)
+			.values({
+				messageId,
+				mealDate: params.mealDate,
+				mealSlot: params.mealSlot,
+				vendor: params.vendor,
+				announcementType: params.announcementType,
+				details: params.details,
+				ingestedAt: params.ingestedAt,
+			})
+			.returning({ id: messAnnouncements.id });
+		return row!.id;
+	}
 
-      CREATE TABLE mess_meal_timing_extensions (
-        id UUID PRIMARY KEY,
-        meal_date DATE NOT NULL,
-        meal_slot meal_slot NOT NULL,
-        target_vendor vendor,
-        extended_timings TEXT NOT NULL,
-        source_message_id TEXT,
-        ingested_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-
-      CREATE TABLE mess_meal_changes (
-        id UUID PRIMARY KEY,
-        meal_date DATE NOT NULL,
-        meal_slot meal_slot NOT NULL,
-        target_vendor vendor NOT NULL,
-        change_type meal_change_type NOT NULL,
-        affected_item TEXT NOT NULL,
-        original_item TEXT,
-        source_message_id TEXT,
-        ingested_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `);
-
-		const { Pool } = memDb.adapters.createPg();
-		const pool = new Pool();
-		const origQuery = pool.query.bind(pool);
-		pool.query = async function (queryTextOrConfig: any, values: any, callback: any) {
-			let isRowModeArray = false;
-			if (typeof queryTextOrConfig === "object" && queryTextOrConfig !== null) {
-				if (queryTextOrConfig.rowMode === "array") {
-					isRowModeArray = true;
-					delete queryTextOrConfig.rowMode;
-				}
-				delete queryTextOrConfig.types;
-			}
-			const result = await origQuery(queryTextOrConfig, values, callback);
-			if (isRowModeArray && result && Array.isArray(result.rows)) {
-				result.rows = result.rows.map((row: any) => Object.values(row));
-			}
-			return result;
-		};
-
-		db = drizzle(pool);
-		repository = new PostgresMessRepository(db as any, mockLogger);
+	beforeEach(async () => {
+		messageSeq = 0;
+		await sqlClient`TRUNCATE TABLE mess_inbox RESTART IDENTITY CASCADE`;
 	});
 
-	it("retrieves resolved meal for a specific slot and vendor (Quadrant 2)", async () => {
-		// Seed test data
-		await db.execute(`
-      INSERT INTO mess_meals (id, meal_date, meal_slot, vendor, items)
-      VALUES
-        ('a0000000-0000-0000-0000-000000000001', '2026-10-08', 'lunch', 'cheftalk_regular', ARRAY['Rajma', 'Rice', 'Roti']),
-        ('a0000000-0000-0000-0000-000000000002', '2026-10-08', 'lunch', 'cheftalk_jain', ARRAY['Yellow Dal', 'Rice']),
-        ('a0000000-0000-0000-0000-000000000003', '2026-10-08', 'dinner', 'cheftalk_regular', ARRAY['Paneer', 'Roti']);
+	afterAll(async () => {
+		await close();
+	});
 
-      INSERT INTO mess_meal_location_details (id, meal_date, meal_slot, hostel_batches, college_batches)
-      VALUES
-        ('b0000000-0000-0000-0000-000000000001', '2026-10-08', 'lunch', ARRAY['2027', '2028'], ARRAY['ALL_OTHER']);
-
-      INSERT INTO mess_meal_timing_extensions (id, meal_date, meal_slot, target_vendor, extended_timings)
-      VALUES
-        ('c0000000-0000-0000-0000-000000000001', '2026-10-08', 'lunch', 'cheftalk_regular', 'Extended till 3:00 PM');
-
-      INSERT INTO mess_meal_changes (id, meal_date, meal_slot, target_vendor, change_type, affected_item, original_item)
-      VALUES
-        ('d0000000-0000-0000-0000-000000000001', '2026-10-08', 'lunch', 'cheftalk_regular', 'replacement', 'Kadai Paneer', 'Paneer Butter Masala');
-    `);
-
-		const resolved = await repository.getResolvedMeal({
-			mealDate: "2026-10-08",
+	it("returns empty resolved info when no base meals or announcements exist", async () => {
+		const res = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
 			mealSlot: "lunch",
 			vendor: "cheftalk_regular",
 		});
 
-		expect(resolved.mealDate).toBe("2026-10-08");
-		expect(resolved.mealSlot).toBe("lunch");
-		expect(resolved.meals).toHaveLength(1);
-		expect(resolved.meals[0].vendor).toBe("cheftalk_regular");
-		expect(resolved.meals[0].items).toEqual(["Rajma", "Rice", "Roti"]);
-
-		expect(resolved.locationDetail).not.toBeNull();
-		expect(resolved.locationDetail?.hostelBatches).toEqual(["2027", "2028"]);
-		expect(resolved.locationDetail?.collegeBatches).toEqual(["ALL_OTHER"]);
-
-		expect(resolved.timingExtensions).toHaveLength(1);
-		expect(resolved.timingExtensions[0].extendedTimings).toBe("Extended till 3:00 PM");
-
-		expect(resolved.mealChanges).toHaveLength(1);
-		expect(resolved.mealChanges[0].affectedItem).toBe("Kadai Paneer");
-		expect(resolved.mealChanges[0].originalItem).toBe("Paneer Butter Masala");
+		expect(res).toEqual({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			meals: [],
+			locationDetail: null,
+			timingExtensions: [],
+			mealChanges: [],
+		});
 	});
 
-	it("retrieves multi-vendor resolved meals for a specific slot without vendor (Quadrant 1)", async () => {
-		await db.execute(`
-      INSERT INTO mess_meals (id, meal_date, meal_slot, vendor, items)
-      VALUES
-        ('a0000000-0000-0000-0000-000000000001', '2026-10-08', 'lunch', 'cheftalk_regular', ARRAY['Rajma', 'Rice']),
-        ('a0000000-0000-0000-0000-000000000002', '2026-10-08', 'lunch', 'cheftalk_jain', ARRAY['Yellow Dal', 'Rice']),
-        ('a0000000-0000-0000-0000-000000000003', '2026-10-08', 'lunch', 'tcb', ARRAY['Chole', 'Bhature']);
-    `);
-
-		const resolved = await repository.getResolvedMeal({
-			mealDate: "2026-10-08",
+	it("ignores superseded meal rows and returns only active menus", async () => {
+		const retiredAt = new Date("2026-10-28T05:00:00Z");
+		const supersedingMessageId = await seedInboxMessage(retiredAt);
+		await seedMeal({
+			mealDate: "2026-10-28",
 			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			items: ["Old Rajma", "Old Rice"],
+			status: "superseded",
+			ingestedAt: new Date("2026-10-28T04:00:00Z"),
+			retiredAt,
+			supersededBy: supersedingMessageId,
+		});
+		const activeId = await seedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			items: ["Paneer Kadai", "Jeera Rice", "Roti"],
+			status: "active",
+			ingestedAt: retiredAt,
+			messageId: supersedingMessageId,
 		});
 
-		expect(resolved.mealDate).toBe("2026-10-08");
-		expect(resolved.mealSlot).toBe("lunch");
-		expect(resolved.meals).toHaveLength(3);
-		const vendors = resolved.meals.map((m) => m.vendor);
-		expect(vendors).toContain("cheftalk_regular");
-		expect(vendors).toContain("cheftalk_jain");
-		expect(vendors).toContain("tcb");
-		expect(resolved.locationDetail).toBeNull();
-		expect(resolved.timingExtensions).toEqual([]);
-		expect(resolved.mealChanges).toEqual([]);
+		const res = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+		});
+
+		expect(res.meals).toHaveLength(1);
+		expect(res.meals[0]?.id).toBe(activeId);
+		expect(res.meals[0]?.items).toEqual(["Paneer Kadai", "Jeera Rice", "Roti"]);
 	});
 
-	it("retrieves full-day meals when mealSlot is omitted (Quadrant 4 & Full-Day)", async () => {
-		await db.execute(`
-      INSERT INTO mess_meals (id, meal_date, meal_slot, vendor, items)
-      VALUES
-        ('a0000000-0000-0000-0000-000000000001', '2026-10-08', 'breakfast', 'tcb', ARRAY['Poha', 'Jalebi']),
-        ('a0000000-0000-0000-0000-000000000002', '2026-10-08', 'lunch', 'tcb', ARRAY['Chole Bhature']),
-        ('a0000000-0000-0000-0000-000000000003', '2026-10-08', 'dinner', 'tcb', ARRAY['Biryani']);
+	it("fetches unslotted and all-vendor announcements alongside slot/vendor matches", async () => {
+		await seedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "breakfast",
+			vendor: "tcb",
+			items: ["Idli", "Sambar", "Chutney"],
+		});
+		await seedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "tcb",
+			items: ["Chole", "Bhature", "Rice"],
+		});
 
-      INSERT INTO mess_meal_location_details (id, meal_date, meal_slot, hostel_batches, college_batches)
-      VALUES
-        ('b0000000-0000-0000-0000-000000000001', '2026-10-08', 'lunch', ARRAY['ALL_BATCHES'], ARRAY[]::TEXT[]);
-    `);
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: null,
+			vendor: "tcb",
+			announcementType: "dish_update",
+			details: { changeType: "replacement", originalItem: "Idli", newItem: "Medu Vada" },
+			ingestedAt: new Date("2026-10-28T07:00:00Z"),
+		});
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: null,
+			vendor: null,
+			announcementType: "dish_update",
+			details: { changeType: "addition", addedItem: "Onam Payasam" },
+			ingestedAt: new Date("2026-10-28T07:05:00Z"),
+		});
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: null,
+			announcementType: "timing_adjustment",
+			details: { opensAt: "12:15", closesAt: "14:45", reason: "Onam Sadya" },
+			ingestedAt: new Date("2026-10-28T07:10:00Z"),
+		});
 
-		const resolved = await repository.getResolvedMeal({
-			mealDate: "2026-10-08",
+		const breakfastRes = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "breakfast",
 			vendor: "tcb",
 		});
+		expect(breakfastRes.meals[0]?.items).toEqual([
+			"Medu Vada",
+			"Sambar",
+			"Chutney",
+			"Onam Payasam",
+		]);
+		expect(breakfastRes.mealChanges).toHaveLength(2);
+		expect(breakfastRes.timingExtensions).toHaveLength(0);
 
-		expect(resolved.mealDate).toBe("2026-10-08");
-		expect(resolved.mealSlot).toBeNull();
-		expect(resolved.meals).toHaveLength(3);
-		const slots = resolved.meals.map((m) => m.mealSlot);
-		expect(slots).toEqual(["breakfast", "lunch", "dinner"]);
-		expect(resolved.locationDetail).not.toBeNull();
-		expect(resolved.locationDetail?.hostelBatches).toEqual(["ALL_BATCHES"]);
+		const lunchRes = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "tcb",
+		});
+		// Unslotted Idli -> Medu Vada should be ignored on lunch since lunch menu has no Idli
+		expect(lunchRes.meals[0]?.items).toEqual(["Chole", "Bhature", "Rice", "Onam Payasam"]);
+		expect(lunchRes.mealChanges).toHaveLength(1);
+		expect(lunchRes.mealChanges[0]?.affectedItem).toBe("Onam Payasam");
+		expect(lunchRes.mealChanges[0]?.targetVendor).toBeNull();
+		expect(lunchRes.timingExtensions[0]?.extendedTimings).toBe("12:15 PM - 2:45 PM (Onam Sadya)");
 	});
 
-	it("returns empty collections when no records match query", async () => {
-		const resolved = await repository.getResolvedMeal({
-			mealDate: "2026-10-08",
+	it("resolves cross-date meal_swap when peer loaded and omits stale items when peer missing (2A)", async () => {
+		await seedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			items: ["Wednesday Old Dal", "Wednesday Rice"],
+		});
+		await seedMeal({
+			mealDate: "2026-10-29",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			items: ["Thursday Paneer", "Thursday Naan"],
+		});
+
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: null,
+			announcementType: "meal_swap",
+			details: { peerDate: "2026-10-29", peerSlot: "dinner", reason: "Chhath Puja" },
+			ingestedAt: new Date("2026-10-28T08:00:00Z"),
+		});
+
+		const loadedSwap = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+		});
+		expect(loadedSwap.meals[0]?.items).toEqual(["Thursday Paneer", "Thursday Naan"]);
+		expect(loadedSwap.mealChanges[0]?.changeType).toBe("meal_swap");
+
+		await seedMeal({
+			mealDate: "2026-10-30",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			items: ["Stale Pre-Swap Curry"],
+		});
+		await seedAnnouncement({
+			mealDate: "2026-10-30",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			announcementType: "meal_swap",
+			details: { peerDate: "2026-11-05", peerSlot: "lunch", reason: "Future festival" },
+			ingestedAt: new Date("2026-10-30T08:00:00Z"),
+		});
+
+		const missingPeerSwap = await repository.getResolvedMeal({
+			mealDate: "2026-10-30",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+		});
+		expect(missingPeerSwap.meals).toEqual([]);
+		expect(missingPeerSwap.mealChanges).toHaveLength(1);
+		expect(missingPeerSwap.mealChanges[0]?.changeType).toBe("meal_swap");
+	});
+
+	it("chronologically merges multiple location_split announcements (Option 4B)", async () => {
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: null,
+			announcementType: "location_split",
+			details: { hostelBatches: ["ALL_BATCHES"], collegeBatches: [], note: null },
+			ingestedAt: new Date("2026-10-28T05:00:00Z"),
+		});
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: null,
+			announcementType: "location_split",
+			details: { hostelBatches: [], collegeBatches: ["BBA 2025"], note: "Exam block" },
+			ingestedAt: new Date("2026-10-28T06:00:00Z"),
+		});
+
+		const res = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+		});
+
+		expect(res.locationDetail).not.toBeNull();
+		expect(res.locationDetail?.hostelBatches).toEqual(["ALL_OTHER_BATCHES"]);
+		expect(res.locationDetail?.collegeBatches).toEqual(["BBA 2025"]);
+		expect(res.locationDetail?.note).toBe("Exam block");
+	});
+
+	it("returns all active slots for full-day vendor query with overlays applied", async () => {
+		await seedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			items: ["Paneer Butter Masala", "Naan"],
+		});
+		await seedMeal({
+			mealDate: "2026-10-28",
 			mealSlot: "breakfast",
+			vendor: "cheftalk_regular",
+			items: ["Poha", "Tea"],
 		});
-
-		expect(resolved.mealDate).toBe("2026-10-08");
-		expect(resolved.mealSlot).toBe("breakfast");
-		expect(resolved.meals).toEqual([]);
-		expect(resolved.locationDetail).toBeNull();
-		expect(resolved.timingExtensions).toEqual([]);
-		expect(resolved.mealChanges).toEqual([]);
-	});
-
-	it("isolates data strictly by mealDate", async () => {
-		await db.execute(`
-      INSERT INTO mess_meals (id, meal_date, meal_slot, vendor, items)
-      VALUES
-        ('a0000000-0000-0000-0000-000000000001', '2026-10-07', 'lunch', 'tcb', ARRAY['Old Food']),
-        ('a0000000-0000-0000-0000-000000000002', '2026-10-08', 'lunch', 'tcb', ARRAY['New Food']);
-
-      INSERT INTO mess_meal_timing_extensions (id, meal_date, meal_slot, extended_timings)
-      VALUES
-        ('c0000000-0000-0000-0000-000000000001', '2026-10-07', 'lunch', 'Old Timing');
-
-      INSERT INTO mess_meal_changes (id, meal_date, meal_slot, target_vendor, change_type, affected_item)
-      VALUES
-        ('d0000000-0000-0000-0000-000000000001', '2026-10-07', 'lunch', 'tcb', 'addition', 'Old Extra Item');
-    `);
-
-		const resolved = await repository.getResolvedMeal({
-			mealDate: "2026-10-08",
+		await seedMeal({
+			mealDate: "2026-10-28",
 			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			items: ["Rajma", "Rice"],
 		});
-
-		expect(resolved.meals).toHaveLength(1);
-		expect(resolved.meals[0].items).toEqual(["New Food"]);
-		expect(resolved.timingExtensions).toEqual([]);
-		expect(resolved.mealChanges).toEqual([]);
-	});
-
-	it("executes queries concurrently using Promise.all", async () => {
-		let activeQueries = 0;
-		let maxConcurrentQueries = 0;
-
-		const originalSelect = (db as any).select.bind(db);
-		const selectSpy = vi.spyOn(db, "select").mockImplementation(((...args: unknown[]) => {
-			const originalBuilder = originalSelect(...(args as [any?]));
-			return {
-				from: (...fromArgs: unknown[]) => {
-					const fromResult = originalBuilder.from(...(fromArgs as [any]));
-					return {
-						where: (...whereArgs: unknown[]) => {
-							const whereResult = fromResult.where(...(whereArgs as [any]));
-							return {
-								then: (onfulfilled: any, onrejected: any) => {
-									activeQueries++;
-									maxConcurrentQueries = Math.max(maxConcurrentQueries, activeQueries);
-									return new Promise((resolve) => setTimeout(resolve, 5))
-										.then(() => whereResult)
-										.then(
-											(val: any) => {
-												activeQueries--;
-												return onfulfilled(val);
-											},
-											(err: any) => {
-												activeQueries--;
-												if (onrejected) return onrejected(err);
-												throw err;
-											},
-										);
-								},
-							};
-						},
-					};
-				},
-			};
-		}) as any);
-
-		await repository.getResolvedMeal({
-			mealDate: "2026-10-08",
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
 			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			announcementType: "dish_update",
+			details: { changeType: "replacement", originalItem: "Rajma", newItem: "Chole" },
+			ingestedAt: new Date("2026-10-28T07:00:00Z"),
 		});
 
-		selectSpy.mockRestore();
-		// 4 parallel queries were launched
-		expect(maxConcurrentQueries).toBe(4);
+		const res = await repository.getResolvedMeal({
+			mealDate: "2026-10-28",
+			vendor: "cheftalk_regular",
+		});
+
+		expect(res.mealSlot).toBeNull();
+		expect(res.meals.map((m) => m.mealSlot)).toEqual(["breakfast", "lunch", "dinner"]);
+		expect(res.meals.find((m) => m.mealSlot === "lunch")?.items).toEqual(["Chole", "Rice"]);
+		expect(res.mealChanges).toHaveLength(1);
+		expect(res.mealChanges[0]?.affectedItem).toBe("Chole");
 	});
 });

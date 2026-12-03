@@ -6,11 +6,22 @@ import { MessCardPresenterPort } from "../core/ports/MessCardPresenterPort";
 import { UserIdentityPort } from "../core/ports/UserIdentityPort";
 import {
 	MealSlot,
+	MessMealChange,
 	Vendor,
 	determineNextUpcomingSlot,
 	getISTDateString,
 	isMealEnded,
 } from "../core/entities/MessMeal";
+
+function filterVendorChanges(
+	changes: readonly MessMealChange[],
+	vendor?: Vendor,
+): readonly MessMealChange[] {
+	if (!vendor) {
+		return changes;
+	}
+	return changes.filter((change) => change.targetVendor === vendor || change.targetVendor === null);
+}
 
 const displayMessCardSchema = z.object({
 	mealDate: z
@@ -77,7 +88,13 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 		const res = await this.messRepository.getResolvedMeal({ mealDate: targetDate, vendor });
 		if (res.meals.length === 0 || !res.meals.some((m) => m.vendor === vendor)) {
 			return {
-				content: this.presenter.renderEmptyNotice(targetDate, vendor, undefined, now),
+				content: this.presenter.renderEmptyNotice(
+					targetDate,
+					vendor,
+					undefined,
+					now,
+					filterVendorChanges(res.mealChanges, vendor),
+				),
 				isTerminal: true,
 			};
 		}
@@ -104,7 +121,13 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 
 		if (res.meals.length === 0 || (vendor && !res.meals.some((m) => m.vendor === vendor))) {
 			return {
-				content: this.presenter.renderEmptyNotice(targetDate, vendor, targetSlot, now),
+				content: this.presenter.renderEmptyNotice(
+					targetDate,
+					vendor,
+					targetSlot,
+					now,
+					filterVendorChanges(res.mealChanges, vendor),
+				),
 				isTerminal: true,
 			};
 		}

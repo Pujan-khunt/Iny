@@ -12,7 +12,7 @@ describe("QueryMessDetailsTool", () => {
 		mealSlot: "lunch",
 		meals: [
 			{
-				id: "m-1",
+				id: 1,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
 				vendor: "cheftalk_regular",

@@ -1,144 +1,182 @@
-import { and, eq } from "drizzle-orm";
-import type { PgDatabase } from "drizzle-orm/pg-core";
-import { MessRepositoryPort, GetMealQuery } from "../../../../core/ports/MessRepositoryPort";
-import type {
-	MessMeal,
-	MessMealLocationDetail,
-	MessMealTimingExtension,
-	MessMealChange,
-	ResolvedMealInfo,
-	MealSlot,
-	Vendor,
-	MealChangeType,
-} from "../../../../core/entities/MessMeal";
-import { LoggerPort } from "../../../../core/ports/LoggerPort";
+/**
+ * PostgreSQL read repository implementing MessRepositoryPort over Gen-2 mess tables.
+ * Fetches active menus, matching announcements (including unslotted and all-vendor rows),
+ * and any peer slots referenced by meal swaps before resolving overlays in core.
+ */
+import { and, asc, eq, isNull, or, type SQL } from "drizzle-orm";
+import type { MessMeal, ResolvedMealInfo } from "../../../../core/entities/MessMeal";
+import type { LoggerPort } from "../../../../core/ports/LoggerPort";
+import type { GetMealQuery, MessRepositoryPort } from "../../../../core/ports/MessRepositoryPort";
 import {
-	messMeals,
-	messMealLocationDetails,
-	messMealTimingExtensions,
-	messMealChanges,
-	MessMealRow,
-	MessMealLocationDetailRow,
-	MessMealTimingExtensionRow,
-	MessMealChangeRow,
-} from "./schema";
+	resolveMealOverlays,
+	toPeerSlotKey,
+	type MessAnnouncementRecord,
+} from "../../../../core/services/MessOverlayResolver";
+import type {
+	AnnouncementDetails,
+	MealSwapPayload,
+} from "../../../../core/entities/MessAnnouncementEntity";
+import type { Database } from "../../databaseSchemas";
+import { messAnnouncements, messMeals } from "./schema";
 
-/** Outbound adapter implementing MessRepositoryPort backed by PostgreSQL and Drizzle ORM. */
+function mapMealRow(row: typeof messMeals.$inferSelect): MessMeal {
+	return {
+		id: row.id,
+		mealDate: row.mealDate,
+		mealSlot: row.mealSlot,
+		vendor: row.vendor,
+		items: row.items,
+		sourceMessageId: row.messageId,
+		ingestedAt: row.ingestedAt,
+	};
+}
+
+function mapAnnouncementRow(row: typeof messAnnouncements.$inferSelect): MessAnnouncementRecord {
+	if (typeof row.details !== "object" || row.details === null) {
+		throw new Error(`Invalid announcement JSONB details payload on row ${row.id}`);
+	}
+	return {
+		id: row.id,
+		messageId: row.messageId,
+		mealDate: row.mealDate,
+		mealSlot: row.mealSlot,
+		vendor: row.vendor,
+		announcementType: row.announcementType,
+		details: row.details as AnnouncementDetails,
+		ingestedAt: row.ingestedAt,
+	};
+}
+
 export class PostgresMessRepository implements MessRepositoryPort {
 	constructor(
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		private readonly db: PgDatabase<any, any, any>,
+		private readonly db: Database,
 		private readonly logger: LoggerPort,
 	) {}
 
-	async getResolvedMeal(query: GetMealQuery): Promise<ResolvedMealInfo> {
-		this.logger.debug("Querying resolved mess meal", { query });
-		const [mealRows, locationRows, timingRows, changeRows] = await Promise.all([
-			this.fetchMeals(query),
-			this.fetchLocations(query),
-			this.fetchTimings(query),
-			this.fetchChanges(query),
+	public async getResolvedMeal(query: GetMealQuery): Promise<ResolvedMealInfo> {
+		const mealPredicates: SQL[] = [
+			eq(messMeals.mealDate, query.mealDate),
+			eq(messMeals.status, "active"),
+		];
+		if (query.mealSlot) {
+			mealPredicates.push(eq(messMeals.mealSlot, query.mealSlot));
+		}
+		if (query.vendor) {
+			mealPredicates.push(eq(messMeals.vendor, query.vendor));
+		}
+
+		const announcementPredicates: SQL[] = [eq(messAnnouncements.mealDate, query.mealDate)];
+		if (query.mealSlot) {
+			const slotMatch = or(
+				eq(messAnnouncements.mealSlot, query.mealSlot),
+				isNull(messAnnouncements.mealSlot),
+			);
+			if (slotMatch) {
+				announcementPredicates.push(slotMatch);
+			}
+		}
+		if (query.vendor) {
+			const vendorMatch = or(
+				eq(messAnnouncements.vendor, query.vendor),
+				isNull(messAnnouncements.vendor),
+			);
+			if (vendorMatch) {
+				announcementPredicates.push(vendorMatch);
+			}
+		}
+
+		const [mealRows, announcementRows] = await Promise.all([
+			this.db
+				.select()
+				.from(messMeals)
+				.where(and(...mealPredicates))
+				.orderBy(asc(messMeals.mealSlot), asc(messMeals.vendor), asc(messMeals.id)),
+			this.db
+				.select()
+				.from(messAnnouncements)
+				.where(and(...announcementPredicates))
+				.orderBy(asc(messAnnouncements.ingestedAt), asc(messAnnouncements.id)),
 		]);
-		return {
+
+		const announcements = announcementRows.map(mapAnnouncementRow);
+		const peerMealsBySlot = await this.fetchPeerSwapMeals(announcements, query);
+
+		this.logger.debug("Resolved mess query from PostgreSQL", {
 			mealDate: query.mealDate,
 			mealSlot: query.mealSlot ?? null,
-			meals: Object.freeze(this.mapMeals(mealRows)),
-			locationDetail: this.mapLocationDetail(locationRows, query.mealSlot),
-			timingExtensions: Object.freeze(this.mapTimingExtensions(timingRows)),
-			mealChanges: Object.freeze(this.mapMealChanges(changeRows)),
-		};
+			vendor: query.vendor ?? null,
+			baseMealsCount: mealRows.length,
+			announcementsCount: announcements.length,
+			peerSlotsFetched: peerMealsBySlot.size,
+		});
+
+		return resolveMealOverlays({
+			mealDate: query.mealDate,
+			mealSlot: query.mealSlot ?? null,
+			vendor: query.vendor ?? null,
+			baseMeals: mealRows.map(mapMealRow),
+			announcements,
+			peerMealsBySlot,
+		});
 	}
 
-	private async fetchMeals(query: GetMealQuery): Promise<MessMealRow[]> {
-		const conditions = [eq(messMeals.mealDate, query.mealDate)];
-		if (query.mealSlot) conditions.push(eq(messMeals.mealSlot, query.mealSlot));
-		if (query.vendor) conditions.push(eq(messMeals.vendor, query.vendor));
-		return (await this.db
+	private async fetchPeerSwapMeals(
+		announcements: readonly MessAnnouncementRecord[],
+		query: GetMealQuery,
+	): Promise<Map<string, MessMeal[]>> {
+		const peerMap = new Map<string, MessMeal[]>();
+		const peerConditions: SQL[] = [];
+		const seenKeys = new Set<string>();
+
+		for (const announcement of announcements) {
+			if (announcement.announcementType !== "meal_swap") {
+				continue;
+			}
+			const details = announcement.details as MealSwapPayload;
+			const key = toPeerSlotKey(details.peerDate, details.peerSlot);
+			if (seenKeys.has(key)) {
+				continue;
+			}
+			seenKeys.add(key);
+			const pairPredicate = and(
+				eq(messMeals.mealDate, details.peerDate),
+				eq(messMeals.mealSlot, details.peerSlot),
+			);
+			if (pairPredicate) {
+				peerConditions.push(pairPredicate);
+			}
+		}
+
+		if (peerConditions.length === 0) {
+			return peerMap;
+		}
+
+		const peerPredicates: SQL[] = [eq(messMeals.status, "active")];
+		const combinedPeers = or(...peerConditions);
+		if (combinedPeers) {
+			peerPredicates.push(combinedPeers);
+		}
+		if (query.vendor) {
+			peerPredicates.push(eq(messMeals.vendor, query.vendor));
+		}
+
+		const peerRows = await this.db
 			.select()
 			.from(messMeals)
-			.where(and(...conditions))) as MessMealRow[];
-	}
+			.where(and(...peerPredicates))
+			.orderBy(asc(messMeals.mealDate), asc(messMeals.mealSlot), asc(messMeals.vendor));
 
-	private async fetchLocations(query: GetMealQuery): Promise<MessMealLocationDetailRow[]> {
-		const conditions = [eq(messMealLocationDetails.mealDate, query.mealDate)];
-		if (query.mealSlot) conditions.push(eq(messMealLocationDetails.mealSlot, query.mealSlot));
-		return (await this.db
-			.select()
-			.from(messMealLocationDetails)
-			.where(and(...conditions))) as MessMealLocationDetailRow[];
-	}
+		for (const row of peerRows) {
+			const mapped = mapMealRow(row);
+			const key = toPeerSlotKey(mapped.mealDate, mapped.mealSlot);
+			const bucket = peerMap.get(key);
+			if (bucket) {
+				bucket.push(mapped);
+			} else {
+				peerMap.set(key, [mapped]);
+			}
+		}
 
-	private async fetchTimings(query: GetMealQuery): Promise<MessMealTimingExtensionRow[]> {
-		const conditions = [eq(messMealTimingExtensions.mealDate, query.mealDate)];
-		if (query.mealSlot) conditions.push(eq(messMealTimingExtensions.mealSlot, query.mealSlot));
-		return (await this.db
-			.select()
-			.from(messMealTimingExtensions)
-			.where(and(...conditions))) as MessMealTimingExtensionRow[];
-	}
-
-	private async fetchChanges(query: GetMealQuery): Promise<MessMealChangeRow[]> {
-		const conditions = [eq(messMealChanges.mealDate, query.mealDate)];
-		if (query.mealSlot) conditions.push(eq(messMealChanges.mealSlot, query.mealSlot));
-		return (await this.db
-			.select()
-			.from(messMealChanges)
-			.where(and(...conditions))) as MessMealChangeRow[];
-	}
-
-	private mapMeals(rows: MessMealRow[]): MessMeal[] {
-		return rows.map((r) => ({
-			id: r.id,
-			mealDate: r.mealDate,
-			mealSlot: r.mealSlot as MealSlot,
-			vendor: r.vendor as Vendor,
-			items: Object.freeze([...r.items]),
-			sourceMessageId: r.sourceMessageId ?? null,
-			ingestedAt: r.ingestedAt,
-		}));
-	}
-
-	private mapTimingExtensions(rows: MessMealTimingExtensionRow[]): MessMealTimingExtension[] {
-		return rows.map((r) => ({
-			id: r.id,
-			mealDate: r.mealDate,
-			mealSlot: r.mealSlot as MealSlot,
-			targetVendor: (r.targetVendor as Vendor) ?? null,
-			extendedTimings: r.extendedTimings,
-			sourceMessageId: r.sourceMessageId ?? null,
-			ingestedAt: r.ingestedAt,
-		}));
-	}
-
-	private mapMealChanges(rows: MessMealChangeRow[]): MessMealChange[] {
-		return rows.map((r) => ({
-			id: r.id,
-			mealDate: r.mealDate,
-			mealSlot: r.mealSlot as MealSlot,
-			targetVendor: r.targetVendor as Vendor,
-			changeType: r.changeType as MealChangeType,
-			affectedItem: r.affectedItem,
-			originalItem: r.originalItem ?? null,
-			sourceMessageId: r.sourceMessageId ?? null,
-			ingestedAt: r.ingestedAt,
-		}));
-	}
-
-	private mapLocationDetail(
-		rows: MessMealLocationDetailRow[],
-		mealSlot?: MealSlot | null,
-	): MessMealLocationDetail | null {
-		if (rows.length === 0) return null;
-		const selected = rows.find((r) => r.mealSlot === (mealSlot ?? "lunch")) ?? rows[0];
-		if (!selected) return null;
-		return {
-			id: selected.id,
-			mealDate: selected.mealDate,
-			mealSlot: selected.mealSlot as MealSlot,
-			hostelBatches: Object.freeze([...selected.hostelBatches]),
-			collegeBatches: Object.freeze([...selected.collegeBatches]),
-			sourceMessageId: selected.sourceMessageId ?? null,
-			ingestedAt: selected.ingestedAt,
-		};
+		return peerMap;
 	}
 }

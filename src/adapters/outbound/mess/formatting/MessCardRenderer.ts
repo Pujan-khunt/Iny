@@ -136,21 +136,28 @@ export function renderActiveUpdatesBanner(changes: readonly MessMealChange[]): s
 			formatDateISTNatural(match, null),
 		);
 		const affected = sanitizeWhatsAppText(rawAffected);
-		const vendorName = VENDOR_DISPLAY_NAMES[change.targetVendor] ?? change.targetVendor;
+		const vendorName = change.targetVendor
+			? (VENDOR_DISPLAY_NAMES[change.targetVendor] ?? change.targetVendor)
+			: null;
+		const vendorSuffix = vendorName ? ` at ${vendorName}` : "";
 
 		switch (change.changeType) {
 			case "replacement": {
 				const original = change.originalItem ? sanitizeWhatsAppText(change.originalItem) : null;
 				return original
-					? `${affected} replacing ${original} at ${vendorName}`
-					: `${affected} replaced at ${vendorName}`;
+					? `${affected} replacing ${original}${vendorSuffix}`
+					: `${affected} replaced${vendorSuffix}`;
 			}
+			case "full_replacement":
+				return `Menu replaced with ${affected}${vendorSuffix}`;
+			case "meal_swap":
+				return `Swapped with ${affected}${vendorSuffix}`;
 			case "addition":
-				return `${affected} added at ${vendorName}`;
+				return `${affected} added${vendorSuffix}`;
 			case "cancellation":
-				return `${affected} cancelled at ${vendorName}`;
+				return `${affected} cancelled${vendorSuffix}`;
 			default:
-				return `${affected} update at ${vendorName}`;
+				return `${affected} update${vendorSuffix}`;
 		}
 	};
 
@@ -221,19 +228,31 @@ export function renderLocationSection(
 
 	const hasHostel = detail.hostelBatches && detail.hostelBatches.length > 0;
 	const hasCollege = detail.collegeBatches && detail.collegeBatches.length > 0;
+	const noteText = detail.note?.trim() ? sanitizeWhatsAppText(detail.note.trim()) : null;
 
 	if (hasCollege && !hasHostel) {
-		return `${prefix} College (All batches)`;
+		const isAll = detail.collegeBatches.includes("ALL_BATCHES");
+		const collegeLabel = isAll ? "All batches" : formatBatchList(detail.collegeBatches);
+		const noteSuffix = noteText ? ` — ${noteText}` : "";
+		return `${prefix} College (${collegeLabel})${noteSuffix}`;
 	}
 
 	if (hasHostel && !hasCollege) {
-		return `${prefix} Hostel (All batches)`;
+		const isAll = detail.hostelBatches.includes("ALL_BATCHES");
+		const hostelLabel = isAll ? "All batches" : formatBatchList(detail.hostelBatches);
+		const noteSuffix = noteText ? ` — ${noteText}` : "";
+		return `${prefix} Hostel (${hostelLabel})${noteSuffix}`;
 	}
 
 	if (hasHostel && hasCollege) {
 		const hostelStr = formatBatchList(detail.hostelBatches);
 		const collegeStr = formatBatchList(detail.collegeBatches);
-		return `${prefix}\n• *Hostel:* ${hostelStr}\n• *College:* ${collegeStr}`;
+		const noteLine = noteText ? `\n• *Note:* ${noteText}` : "";
+		return `${prefix}\n• *Hostel:* ${hostelStr}\n• *College:* ${collegeStr}${noteLine}`;
+	}
+
+	if (noteText) {
+		return `${prefix} ${noteText}`;
 	}
 
 	return null;
@@ -275,7 +294,7 @@ export function renderMultiVendorSlotDigest(
 
 function buildVendorHeaderBlock(info: ResolvedMealInfo, vendor: Vendor, header: string): string {
 	const activeUpdates = renderActiveUpdatesBanner(
-		info.mealChanges.filter((c) => c.targetVendor === vendor),
+		info.mealChanges.filter((c) => c.targetVendor === vendor || c.targetVendor === null),
 	);
 	const timingExt = renderTimingExtensionsSection(
 		info.timingExtensions.filter((e) => e.targetVendor === vendor || e.targetVendor === null),
@@ -363,11 +382,14 @@ export function renderEmptyNotice(
 	vendor?: Vendor,
 	slot?: MealSlot,
 	now: Date = new Date(),
+	activeUpdates?: readonly MessMealChange[],
 ): string {
 	const vendorLabel = vendor ? (VENDOR_DISPLAY_NAMES[vendor] ?? vendor) : "the mess";
 	const slotLabel = slot ? ` ${slot}` : "";
 	const formattedDate = formatDateISTNatural(date, now);
-	return `ℹ️ No menu data is currently loaded for ${vendorLabel}${slotLabel} on ${formattedDate}.`;
+	const notice = `ℹ️ No menu data is currently loaded for ${vendorLabel}${slotLabel} on ${formattedDate}.`;
+	const banner = activeUpdates ? renderActiveUpdatesBanner(activeUpdates) : null;
+	return banner ? `${notice}\n\n${banner}` : notice;
 }
 
 export const defaultMessCardPresenter: MessCardPresenterPort = {

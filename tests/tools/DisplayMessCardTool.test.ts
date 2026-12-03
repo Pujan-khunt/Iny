@@ -10,7 +10,7 @@ describe("DisplayMessCardTool", () => {
 
 	const sampleMeals: MessMeal[] = [
 		{
-			id: "m-1",
+			id: 1,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			vendor: "cheftalk_regular",
@@ -18,7 +18,7 @@ describe("DisplayMessCardTool", () => {
 			ingestedAt: new Date(),
 		},
 		{
-			id: "m-2",
+			id: 2,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			vendor: "cheftalk_jain",
@@ -26,7 +26,7 @@ describe("DisplayMessCardTool", () => {
 			ingestedAt: new Date(),
 		},
 		{
-			id: "m-3",
+			id: 3,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			vendor: "tcb",
@@ -40,7 +40,7 @@ describe("DisplayMessCardTool", () => {
 		mealSlot: "lunch",
 		meals: sampleMeals,
 		locationDetail: {
-			id: "loc-1",
+			id: 10,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			hostelBatches: [],
@@ -250,7 +250,7 @@ describe("DisplayMessCardTool", () => {
 				mealSlot: "dinner",
 				meals: [
 					{
-						id: "m-dinner",
+						id: 11,
 						mealDate: "2026-10-08",
 						mealSlot: "dinner",
 						vendor: "cheftalk_regular",
@@ -259,7 +259,7 @@ describe("DisplayMessCardTool", () => {
 					},
 				],
 				locationDetail: {
-					id: "loc-dinner",
+					id: 12,
 					mealDate: "2026-10-08",
 					mealSlot: "dinner",
 					hostelBatches: [],
@@ -299,7 +299,7 @@ describe("DisplayMessCardTool", () => {
 			mealSlot: null,
 			meals: [
 				{
-					id: "m-b",
+					id: 13,
 					mealDate: "2026-10-08",
 					mealSlot: "breakfast",
 					vendor: "cheftalk_regular",
@@ -307,7 +307,7 @@ describe("DisplayMessCardTool", () => {
 					ingestedAt: new Date(),
 				},
 				{
-					id: "m-l",
+					id: 14,
 					mealDate: "2026-10-08",
 					mealSlot: "lunch",
 					vendor: "cheftalk_regular",
@@ -315,7 +315,7 @@ describe("DisplayMessCardTool", () => {
 					ingestedAt: new Date(),
 				},
 				{
-					id: "m-d",
+					id: 15,
 					mealDate: "2026-10-08",
 					mealSlot: "dinner",
 					vendor: "cheftalk_regular",
@@ -361,7 +361,7 @@ describe("DisplayMessCardTool", () => {
 				...fullDayResolved,
 				meals: [
 					{
-						id: "m-tcb-1",
+						id: 21,
 						mealDate: "2026-10-08",
 						mealSlot: "breakfast",
 						vendor: "tcb",
@@ -524,6 +524,56 @@ describe("DisplayMessCardTool", () => {
 				mealSlot: "breakfast",
 				vendor: "cheftalk_regular",
 			});
+		});
+
+		it("includes filtered active swap banner on empty notice when peer swap menu is missing", async () => {
+			vi.mocked(mockMessRepo.getResolvedMeal).mockResolvedValue({
+				mealDate: "2026-11-01",
+				mealSlot: "lunch",
+				meals: [],
+				locationDetail: null,
+				timingExtensions: [],
+				mealChanges: [
+					{
+						id: 31,
+						mealDate: "2026-11-01",
+						mealSlot: "lunch",
+						targetVendor: null,
+						changeType: "meal_swap",
+						affectedItem: "Dinner menu from 2026-11-02 (Chhath Puja)",
+						originalItem: "Lunch menu",
+						ingestedAt: new Date("2026-11-01T05:00:00Z"),
+					},
+					{
+						id: 32,
+						mealDate: "2026-11-01",
+						mealSlot: "lunch",
+						targetVendor: "tcb",
+						changeType: "addition",
+						affectedItem: "Sweet Curd",
+						originalItem: null,
+						ingestedAt: new Date("2026-11-01T05:05:00Z"),
+					},
+				],
+			});
+
+			const tool = new DisplayMessCardTool(
+				mockMessRepo,
+				defaultMessCardPresenter,
+				() => new Date("2026-10-31T17:53:00Z"),
+			);
+			const result = await tool.execute({
+				mealDate: "2026-11-01",
+				mealSlot: "lunch",
+				vendor: "cheftalk_regular",
+			});
+
+			expect(result.isTerminal).toBe(true);
+			expect(result.content).toBe(
+				"ℹ️ No menu data is currently loaded for Cheftalk lunch on Tomorrow, Sunday, 1st Nov.\n\n" +
+					"📢 *Active Updates:* Swapped with Dinner menu from Monday, 2nd Nov (Chhath Puja)",
+			);
+			expect(result.content).not.toContain("Sweet Curd");
 		});
 
 		it("returns error when invalid mealDate format is provided", async () => {

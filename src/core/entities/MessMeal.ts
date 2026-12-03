@@ -9,11 +9,12 @@ export { getISTDateString };
 
 export type MealSlot = "breakfast" | "lunch" | "dinner";
 export type Vendor = "cheftalk_regular" | "cheftalk_jain" | "tcb";
-export type MealChangeType = "replacement" | "addition" | "cancellation";
+export type MealChangeType =
+	"replacement" | "addition" | "cancellation" | "full_replacement" | "meal_swap";
 
 /** Base planned meal entity */
 export interface MessMeal {
-	readonly id: string;
+	readonly id: number;
 	readonly mealDate: string; // 'YYYY-MM-DD'
 	readonly mealSlot: MealSlot;
 	readonly vendor: Vendor;
@@ -24,18 +25,19 @@ export interface MessMeal {
 
 /** Lunch seating allocation */
 export interface MessMealLocationDetail {
-	readonly id: string;
+	readonly id: number;
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot;
 	readonly hostelBatches: readonly string[];
 	readonly collegeBatches: readonly string[];
+	readonly note?: string | null;
 	readonly sourceMessageId?: string | null;
 	readonly ingestedAt: Date;
 }
 
 /** Timing extension */
 export interface MessMealTimingExtension {
-	readonly id: string;
+	readonly id: number;
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot;
 	readonly targetVendor: Vendor | null;
@@ -46,10 +48,10 @@ export interface MessMealTimingExtension {
 
 /** Live dish substitution/addition/cancellation */
 export interface MessMealChange {
-	readonly id: string;
+	readonly id: number;
 	readonly mealDate: string;
-	readonly mealSlot: MealSlot;
-	readonly targetVendor: Vendor;
+	readonly mealSlot: MealSlot | null;
+	readonly targetVendor: Vendor | null;
 	readonly changeType: MealChangeType;
 	readonly affectedItem: string;
 	readonly originalItem: string | null;
