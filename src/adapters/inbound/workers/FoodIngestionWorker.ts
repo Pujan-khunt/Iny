@@ -1,17 +1,12 @@
+/**
+ * Background polling worker claiming FIFO mess_inbox jobs and running IngestMessMessage
+ * with a per-job deadline AbortController and graceful shutdown draining.
+ */
+import type { MessInboxJob } from "../../../core/entities/MessInboxJob";
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import type { MessInboxPort } from "../../../core/ports/MessInboxPort";
 import type { IngestMessMessage } from "../../../core/use-cases/IngestMessMessage";
-import type { LoggerPort } from "../../../core/ports/LoggerPort";
-import type { MessInboxJob } from "../../../core/entities/MessInboxJob";
 
-export interface ActiveJobEntry {
-	abortController: AbortController;
-	stage?: string;
-}
-
-/**
- * Background worker that continuously polls the mess inbox and executes
- * the ingestion pipeline with isolation and graceful cancellation.
- */
 export class FoodIngestionWorker {
 	private started = false;
 	private stopped = false;
@@ -19,14 +14,12 @@ export class FoodIngestionWorker {
 	private active?: Promise<void>;
 
 	/**
-	 * Receives inbox port, ingestion use case, logger, optional active jobs registry,
-	 * poll interval, worker identifier, and execution deadline.
+	 * Receives inbox port, ingestion use case, logger, poll interval, worker ID, and deadline.
 	 */
 	constructor(
 		private readonly inbox: MessInboxPort,
 		private readonly ingestMessMessage: IngestMessMessage,
 		private readonly logger: LoggerPort,
-		private readonly activeJobs?: Map<string, { abortController: AbortController; stage?: string }>,
 		private readonly pollIntervalMs = 1_000,
 		private readonly workerId = "worker-1",
 		private readonly deadlineMs = 420_000,
@@ -76,22 +69,15 @@ export class FoodIngestionWorker {
 
 	private async processJob(job: MessInboxJob): Promise<void> {
 		const controller = new AbortController();
-		const deadline = setTimeout(() => controller.abort(), this.deadlineMs);
-		this.activeJobs?.set(job.id, { abortController: controller });
+		const deadline = setTimeout(
+			() => controller.abort(new Error(`Food ingestion deadline (${this.deadlineMs}ms) exceeded`)),
+			this.deadlineMs,
+		);
 
 		try {
 			await this.ingestMessMessage.execute(job, controller.signal);
-		} catch (error) {
-			if (controller.signal.aborted) {
-				this.logger.info("Food ingestion worker job aborted; yielding cleanly", {
-					messageId: job.id,
-				});
-				return;
-			}
-			throw error;
 		} finally {
 			clearTimeout(deadline);
-			this.activeJobs?.delete(job.id);
 		}
 	}
 }

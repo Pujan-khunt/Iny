@@ -1,8 +1,11 @@
-import { LoggerPort } from "../../../core/ports/LoggerPort";
-import {
-	StageFoodAnnouncementCommand,
-	StageIncomingFoodAnnouncement,
-} from "../../../core/use-cases/StageIncomingFoodAnnouncement";
+/**
+ * Driving inbound adapter capturing official food announcement group messages,
+ * downloading attached media lazily, and queueing jobs via HandleInboundMessNotice.
+ * Invariant: Never sends outbound replies to the food announcement group.
+ */
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
+import type { EnqueueMessJobParams } from "../../../core/ports/MessInboxPort";
+import type { HandleInboundMessNotice } from "../../../core/use-cases/HandleInboundMessNotice";
 import {
 	NormalizedWhatsAppMessage,
 	WhatsAppMessageHandler,
@@ -12,26 +15,19 @@ import {
 /** Configured group scope and required food capture collaborators. */
 export interface FoodAnnouncementInboundAdapterOptions {
 	readonly targetGroupJid: string;
-	readonly useCase: StageIncomingFoodAnnouncement;
+	readonly useCase: HandleInboundMessNotice;
 	readonly logger: LoggerPort;
 }
 
-/**
- * Driving inbound adapter that matches food announcements posted in the official group chat,
- * downloads required binary media attachments via lazy closure, maps them into
- * StageFoodAnnouncementCommand payloads, and stages them via StageIncomingFoodAnnouncement.
- *
- * Invariant: Never sends any outbound replies to the food announcement group.
- */
 export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 	readonly name = "food-announcement";
 	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify", "append"] as const;
 
 	private readonly targetGroupJid: string;
-	private readonly useCase: StageIncomingFoodAnnouncement;
+	private readonly useCase: HandleInboundMessNotice;
 	private readonly logger: LoggerPort;
 
-	/** Receives configured group scope, atomic staging use case, and logging. */
+	/** Receives configured group scope, inbound queueing use case, and logger. */
 	constructor(options: FoodAnnouncementInboundAdapterOptions) {
 		this.targetGroupJid = options.targetGroupJid;
 		this.useCase = options.useCase;
@@ -65,15 +61,15 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 		return null;
 	}
 
-	/** Downloads matched media lazily and captures source provenance; failures reject with a phase. */
+	/** Downloads matched media lazily and enqueues job metadata into mess_inbox. */
 	async handle(message: NormalizedWhatsAppMessage): Promise<void> {
 		if (!this.matches(message)) return;
-		const capturedAt = new Date();
 		let phase = "download";
 		try {
 			const mediaBytes = message.content.type === "text" ? null : await message.downloadMedia();
-			if (message.content.type !== "text" && !mediaBytes?.byteLength)
+			if (message.content.type !== "text" && !mediaBytes?.byteLength) {
 				throw new Error("Food announcement media download returned no content");
+			}
 			if (mediaBytes) {
 				this.logger.debug("Downloaded media attachment for food announcement", {
 					messageId: message.messageId,
@@ -82,7 +78,7 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 				});
 			}
 			phase = "capture";
-			await this.useCase.execute(this.source(message, mediaBytes, capturedAt));
+			await this.useCase.onNewMessage(this.buildEnqueueParams(message, mediaBytes));
 		} catch (error) {
 			this.logger.error("Food announcement handling failed", error, {
 				messageId: message.messageId,
@@ -92,24 +88,24 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 		}
 	}
 
-	private source(
+	private buildEnqueueParams(
 		message: NormalizedWhatsAppMessage,
 		mediaBytes: Uint8Array | null,
-		capturedAt: Date,
-	): StageFoodAnnouncementCommand {
+	): EnqueueMessJobParams {
+		const isText = message.content.type === "text";
+		const mediaBuffer = mediaBytes
+			? Buffer.isBuffer(mediaBytes)
+				? mediaBytes
+				: Buffer.from(mediaBytes)
+			: null;
 		return {
 			messageId: message.messageId,
-			groupJid: message.chatJid,
-			senderAddress: message.senderJid,
-			senderAddressType: message.senderType,
-			deliveryMode: message.upsertType,
-			originalCreatedAt:
-				message.originalTimestamp === null ? null : new Date(message.originalTimestamp),
-			capturedAt,
-			messageType: message.content.type as "image" | "document" | "text",
+			senderJid: message.senderJid,
+			messageType: isText ? "text" : "media",
 			textBody: message.content.text,
-			mediaMimeType: message.content.mimeType,
-			mediaBytes,
+			mediaBuffer,
+			mediaMimeType: isText ? null : message.content.mimeType,
+			sentAt: new Date(message.originalTimestamp ?? message.timestamp),
 		};
 	}
 }

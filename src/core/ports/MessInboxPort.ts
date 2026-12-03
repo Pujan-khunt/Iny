@@ -13,8 +13,13 @@ export interface EnqueueMessJobParams {
 	textBody?: string | null;
 	mediaBuffer?: Buffer | null;
 	mediaMimeType?: string | null;
-	mediaFilename?: string | null;
 	sentAt: Date;
+}
+
+/** Summary of orphaned `"processing"` rows recovered on worker startup. */
+export interface StaleJobRecoveryResult {
+	readonly requeued: number;
+	readonly failed: number;
 }
 
 /** Outbound port for inbox enqueueing and worker job claiming. */
@@ -23,4 +28,6 @@ export interface MessInboxPort {
 	enqueueJob(job: EnqueueMessJobParams): Promise<string>;
 	/** Atomically claims the oldest queued job in FIFO order, or returns `null` if none exist. */
 	claimNextJob(): Promise<MessInboxJob | null>;
+	/** Recovers orphaned `"processing"` rows after a worker restart or crash. */
+	recoverStaleProcessingJobs(maxAttempts?: number): Promise<StaleJobRecoveryResult>;
 }

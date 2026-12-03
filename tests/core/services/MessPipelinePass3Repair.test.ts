@@ -14,7 +14,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		textBody: "Weekly menu attached with updates",
 		mediaBuffer: null,
 		mediaMimeType: "application/pdf",
-		mediaFilename: "MessMenu.pdf",
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -137,7 +136,6 @@ describe("MessPipelinePass3Repair", () => {
 
 			const job = createJob({
 				textBody: "Attached schedule with corrected breakfast",
-				mediaFilename: "WeeklyMenu.pdf",
 				sentAt: new Date("2026-11-20T10:00:00Z"),
 			});
 			const ctx = new PipelineContext(job);
@@ -159,11 +157,6 @@ describe("MessPipelinePass3Repair", () => {
 			await pass3.execute(ctx);
 
 			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "repair");
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:repair",
-				expect.stringContaining("WeeklyMenu.pdf"),
-				expect.anything(),
-			);
 			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
 				"Prompt for mess_ingestion:repair",
 				expect.stringContaining("Breakfast slot omitted from extraction"),
@@ -217,7 +210,6 @@ describe("MessPipelinePass3Repair", () => {
 
 			const job = createJob({
 				textBody: "Batch 2028 lunch in hostel",
-				mediaFilename: null,
 			});
 			const ctx = new PipelineContext(job);
 			ctx.classification = "announcement";
@@ -401,6 +393,51 @@ describe("MessPipelinePass3Repair", () => {
 			ctx.verificationStatus = "repair_required";
 
 			await expect(pass3.execute(ctx)).rejects.toThrow("Failed to parse repair response");
+		});
+
+		it("re-applies date typo, non-veg vendor, and batch token normalizations after repair", async () => {
+			const promptRegistry = createMockPromptRegistry();
+			const job = createJob({ sentAt: new Date("2026-11-20T10:00:00Z") });
+
+			const repairedMenuLlm = createMockLlm({
+				data: {
+					vendor: "cheftalk_jain",
+					slots: [{ mealDate: "2029-11-20", mealSlot: "dinner", items: ["Chicken Curry", "Rice"] }],
+				},
+			});
+			const menuCtx = new PipelineContext(job);
+			menuCtx.classification = "menu";
+			menuCtx.verificationStatus = "repair_required";
+			await new MessPipelinePass3Repair(repairedMenuLlm, promptRegistry).execute(menuCtx);
+
+			expect(menuCtx.extractedMenu?.vendor).toBe("cheftalk_regular");
+			expect(menuCtx.extractedMenu?.slots[0]?.mealDate).toBe("2026-11-20");
+
+			const repairedAnnLlm = createMockLlm({
+				data: {
+					announcements: [
+						{
+							announcementType: "location_split",
+							mealDate: "2029-11-21",
+							mealSlot: "lunch",
+							vendor: null,
+							details: {
+								hostelBatches: ["2024 batch"],
+								collegeBatches: ["ALL_OTHER_BATCHES"],
+								note: null,
+							},
+						},
+					],
+				},
+			});
+			const annCtx = new PipelineContext(job);
+			annCtx.classification = "announcement";
+			annCtx.verificationStatus = "repair_required";
+			await new MessPipelinePass3Repair(repairedAnnLlm, promptRegistry).execute(annCtx);
+
+			const repairedAnn = annCtx.extractedAnnouncements?.announcements[0];
+			expect(repairedAnn?.mealDate).toBe("2026-11-21");
+			expect((repairedAnn?.details as { hostelBatches: string[] }).hostelBatches).toEqual(["2028"]);
 		});
 	});
 });

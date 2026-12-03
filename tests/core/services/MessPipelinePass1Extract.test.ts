@@ -13,7 +13,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		textBody: "Today lunch in hostel for all batches",
 		mediaBuffer: null,
 		mediaMimeType: null,
-		mediaFilename: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -25,7 +24,7 @@ function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): 
 	return {
 		getPrompt: vi.fn().mockImplementation((subsystem: string, name: string) => {
 			return Promise.resolve({
-				id: name === "weekly_menu" ? 101 : 102,
+				id: name === "extract_menu" ? 101 : 102,
 				promptText: `Prompt for ${subsystem}:${name}`,
 				version: 1,
 				sha256: `sha-${name}`,
@@ -57,7 +56,7 @@ function createMockLlm(response: Partial<StructuredLLMResponse<unknown>> = {}): 
 
 describe("MessPipelinePass1Extract", () => {
 	describe("Route A: Menu Extraction", () => {
-		it("forwards mediaFilename, extracts slots, and records telemetry", async () => {
+		it("extracts slots with extract_menu prompt and records telemetry", async () => {
 			const menuData = {
 				vendor: "cheftalk_regular",
 				weekStartDate: "2026-11-16",
@@ -82,7 +81,6 @@ describe("MessPipelinePass1Extract", () => {
 
 			const job = createJob({
 				messageType: "media",
-				mediaFilename: "Weekly Menu.pdf",
 				textBody: "Please find attached schedule",
 			});
 			const ctx = new PipelineContext(job);
@@ -91,17 +89,17 @@ describe("MessPipelinePass1Extract", () => {
 
 			await pass1.execute(ctx);
 
-			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "weekly_menu");
+			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "extract_menu");
 			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:weekly_menu",
+				"Prompt for mess_ingestion:extract_menu",
 				expect.stringContaining("Sent At: 2026-11-20T10:00:00.000Z"),
 				expect.objectContaining({
 					images: ctx.rasterizedPages,
 				}),
 			);
 			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:weekly_menu",
-				expect.stringContaining("Media Filename: Weekly Menu.pdf"),
+				"Prompt for mess_ingestion:extract_menu",
+				expect.stringContaining("Text Body: Please find attached schedule"),
 				expect.anything(),
 			);
 
@@ -286,7 +284,10 @@ describe("MessPipelinePass1Extract", () => {
 
 			await pass1.execute(ctx);
 
-			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "announcement");
+			expect(promptRegistry.getPrompt).toHaveBeenCalledWith(
+				"mess_ingestion",
+				"extract_announcement",
+			);
 			expect(ctx.extractedAnnouncements?.announcements).toHaveLength(2);
 
 			const split = ctx.extractedAnnouncements?.announcements[0];

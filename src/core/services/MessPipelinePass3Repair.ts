@@ -1,38 +1,28 @@
-import type { LLMPort, StructuredLLMResponse } from "../ports/LLMPort";
+/**
+ * Pipeline Pass 3: repairs candidate extractions flagged by Pass 2 and re-applies
+ * Pass 1 domain normalizations (date typos, non-veg vendor, batch tokens) before gating.
+ */
+import type { PipelineContext } from "../entities/PipelineContext";
+import type { LLMPort } from "../ports/LLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
-import type {
-	PipelineContext,
-	Pass1MenuExtractionOutput,
-	Pass1AnnouncementItem,
-} from "../entities/PipelineContext";
-import { calculateStepCostUsd, StepTokens } from "./ExecutionAccumulator";
+import {
+	applyNormalizedExtraction,
+	buildSourceMetadata,
+	parseStructuredData,
+	recordPipelineStep,
+} from "./MessPipelineHelpers";
 
 function formatRepairInput(ctx: PipelineContext): string {
-	const source: Record<string, unknown> = { sentAt: ctx.job.sentAt.toISOString() };
-	if (ctx.job.mediaFilename) source.mediaFilename = ctx.job.mediaFilename;
-	if (ctx.job.textBody) source.textBody = ctx.job.textBody;
 	const currentDraft = ctx.extractedMenu ?? ctx.extractedAnnouncements;
-	return JSON.stringify({ source, currentDraft, discrepancies: ctx.discrepancies }, null, 2);
-}
-
-function extractTokens({ usage: u }: StructuredLLMResponse<unknown>): StepTokens {
-	return {
-		cachedPromptTokens: u?.cachedPromptTokens ?? 0,
-		uncachedPromptTokens: u?.uncachedPromptTokens ?? 0,
-		reasoningTokens: u?.reasoningTokens ?? 0,
-		outputTokens: u?.completionTokens ?? 0,
-	};
-}
-
-function applyRepairedOutput(ctx: PipelineContext, res: StructuredLLMResponse<unknown>): void {
-	const data = res.data ?? (res.rawContent ? JSON.parse(res.rawContent) : null);
-	if (!data) throw new Error("Failed to parse repair response");
-	if (ctx.classification === "menu") {
-		ctx.extractedMenu = data as Pass1MenuExtractionOutput;
-	} else if (ctx.classification === "announcement") {
-		const list = Array.isArray(data) ? data : (data.announcements ?? [data]);
-		ctx.extractedAnnouncements = { announcements: list as Pass1AnnouncementItem[] };
-	}
+	return JSON.stringify(
+		{
+			source: buildSourceMetadata(ctx),
+			currentDraft,
+			discrepancies: ctx.discrepancies,
+		},
+		null,
+		2,
+	);
 }
 
 export class MessPipelinePass3Repair {
@@ -61,30 +51,16 @@ export class MessPipelinePass3Repair {
 		const finishedAt = new Date();
 		signal?.throwIfAborted();
 
-		applyRepairedOutput(ctx, result);
-		this.recordStep(ctx, prompt.id, result, startedAt, finishedAt);
-	}
+		const raw = parseStructuredData<unknown>(result, "Failed to parse repair response");
+		applyNormalizedExtraction(ctx, raw, "Failed to parse repair response");
 
-	private recordStep(
-		ctx: PipelineContext,
-		promptId: number,
-		res: StructuredLLMResponse<unknown>,
-		startedAt: Date,
-		finishedAt: Date,
-	): void {
-		const t = extractTokens(res);
-		ctx.accumulator.recordStep({
+		recordPipelineStep(ctx, {
 			stepNumber: 4,
 			stepName: "repair",
-			promptVersionId: promptId,
-			model: res.model ?? "deepseek-flash",
+			promptVersionId: prompt.id,
+			result,
 			startedAt,
 			finishedAt,
-			...t,
-			costUsd: calculateStepCostUsd(t, finishedAt),
-			finishReason: res.finishReason ?? "stop",
-			responseContent: res.rawContent ?? "",
-			reasoningContent: (res.data as { reasoning?: string })?.reasoning ?? null,
 		});
 	}
 }

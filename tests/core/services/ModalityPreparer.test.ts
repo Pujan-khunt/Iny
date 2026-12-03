@@ -15,7 +15,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		textBody: "Today lunch in hostel for all batches",
 		mediaBuffer: null,
 		mediaMimeType: null,
-		mediaFilename: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -49,7 +48,10 @@ describe("ModalityPreparer", () => {
 
 		await preparer.prepare(ctx);
 
-		expect(ctx.job.textBody).toBe("Breakfast: Poha \n Lunch: Rice and Dal \n Dinner: Roti");
+		expect(ctx.normalizedTextBody).toBe("Breakfast: Poha \n Lunch: Rice and Dal \n Dinner: Roti");
+		expect(ctx.job.textBody).toBe(
+			"  Breakfast: Poha \r\n Lunch: Rice and Dal \r\n Dinner: Roti  \r\n",
+		);
 		expect(ctx.rasterizedPages).toEqual([]);
 		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
 	});
@@ -65,6 +67,7 @@ describe("ModalityPreparer", () => {
 
 		await preparer.prepare(ctx);
 
+		expect(ctx.normalizedTextBody).toBeNull();
 		expect(ctx.job.textBody).toBeNull();
 		expect(ctx.rasterizedPages).toEqual([]);
 		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
@@ -84,7 +87,7 @@ describe("ModalityPreparer", () => {
 
 		await preparer.prepare(ctx);
 
-		expect(ctx.job.textBody).toBe("Special Dinner Menu");
+		expect(ctx.normalizedTextBody).toBe("Special Dinner Menu");
 		expect(ctx.rasterizedPages).toHaveLength(1);
 		expect(ctx.rasterizedPages[0]).toBe(imageBuffer);
 		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
@@ -123,7 +126,7 @@ describe("ModalityPreparer", () => {
 
 		await preparer.prepare(ctx);
 
-		expect(ctx.job.textBody).toBe("Weekly mess schedule");
+		expect(ctx.normalizedTextBody).toBe("Weekly mess schedule");
 		expect(rasterizer.renderFirstPage).toHaveBeenCalledTimes(1);
 		expect(rasterizer.renderFirstPage).toHaveBeenCalledWith(pdfBuffer, 300, undefined);
 		expect(ctx.rasterizedPages).toHaveLength(1);
@@ -188,7 +191,7 @@ describe("ModalityPreparer", () => {
 
 		await preparer.prepare(ctx);
 
-		expect(ctx.job.textBody).toBe("Voice note caption");
+		expect(ctx.normalizedTextBody).toBe("Voice note caption");
 		expect(ctx.rasterizedPages).toEqual([]);
 		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
 	});

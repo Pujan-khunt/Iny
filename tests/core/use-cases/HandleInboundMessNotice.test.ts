@@ -20,6 +20,7 @@ describe("HandleInboundMessNotice", () => {
 		inbox = {
 			claimNextJob: vi.fn(),
 			enqueueJob: vi.fn().mockResolvedValue("job-1"),
+			recoverStaleProcessingJobs: vi.fn().mockResolvedValue({ requeued: 0, failed: 0 }),
 		};
 		logger = {
 			debug: vi.fn(),

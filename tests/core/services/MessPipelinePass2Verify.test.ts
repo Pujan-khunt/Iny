@@ -14,7 +14,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		textBody: "Weekly menu attached",
 		mediaBuffer: null,
 		mediaMimeType: "application/pdf",
-		mediaFilename: "MessMenu.pdf",
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -219,7 +218,6 @@ describe("MessPipelinePass2Verify", () => {
 
 			const job = createJob({
 				textBody: "Special menu for festival",
-				mediaFilename: "festive_menu.png",
 				sentAt: new Date("2026-11-20T12:00:00Z"),
 			});
 			const ctx = new PipelineContext(job);
@@ -231,11 +229,6 @@ describe("MessPipelinePass2Verify", () => {
 
 			await pass2.execute(ctx);
 
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:verify",
-				expect.stringContaining("festive_menu.png"),
-				expect.anything(),
-			);
 			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
 				"Prompt for mess_ingestion:verify",
 				expect.stringContaining("Special menu for festival"),

@@ -63,8 +63,7 @@ export class IngestMessMessage {
 			log.info("Ingestion pipeline completed and committed successfully");
 		} catch (error) {
 			if (signal?.aborted) {
-				log.info("Job aborted mid-flight by WhatsApp edit or revoke; yielding cleanly");
-				return;
+				log.warn("Pipeline execution timed out / aborted; routing to retry/failure handler", error);
 			}
 			await this.handlePipelineError(ctx, error, log);
 		}

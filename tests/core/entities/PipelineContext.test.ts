@@ -18,7 +18,6 @@ function createSampleJob(overrides: Partial<ConstructorParameters<typeof MessInb
 		textBody: "Today lunch in hostel for all batches",
 		mediaBuffer: null,
 		mediaMimeType: null,
-		mediaFilename: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -32,6 +31,7 @@ describe("PipelineContext", () => {
 		const ctx = new PipelineContext(job);
 
 		expect(ctx.job).toBe(job);
+		expect(ctx.normalizedTextBody).toBe(job.textBody);
 		expect(ctx.classification).toBeNull();
 		expect(ctx.rasterizedPages).toEqual([]);
 		expect(ctx.extractedMenu).toBeNull();
@@ -111,7 +111,6 @@ describe("MessInboxJob", () => {
 			textBody: "Weekly menu schedule",
 			mediaBuffer: buffer,
 			mediaMimeType: "application/pdf",
-			mediaFilename: "menu.pdf",
 			sentAt: new Date("2026-11-20T11:00:00Z"),
 			attemptCount: 0,
 			status: "queued",
@@ -120,7 +119,6 @@ describe("MessInboxJob", () => {
 		expect(job.id).toBe("wamid-media-456");
 		expect(job.mediaBuffer).toBe(buffer);
 		expect(job.mediaMimeType).toBe("application/pdf");
-		expect(job.mediaFilename).toBe("menu.pdf");
 		expect(job.status).toBe("queued");
 	});
 });

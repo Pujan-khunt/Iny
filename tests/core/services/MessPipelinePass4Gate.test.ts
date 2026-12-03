@@ -12,7 +12,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		textBody: "Mess update",
 		mediaBuffer: null,
 		mediaMimeType: null,
-		mediaFilename: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",

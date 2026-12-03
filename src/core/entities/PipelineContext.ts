@@ -59,6 +59,7 @@ export interface Pass2Discrepancy {
 }
 
 export class PipelineContext {
+	public normalizedTextBody: string | null;
 	public classification: MessClassification | null = null;
 	public rasterizedPages: Buffer[] = [];
 	public extractedMenu: Pass1MenuExtractionOutput | null = null;
@@ -69,6 +70,7 @@ export class PipelineContext {
 	public readonly accumulator: ExecutionAccumulator;
 
 	constructor(public readonly job: MessInboxJob) {
+		this.normalizedTextBody = job.textBody;
 		this.accumulator = new ExecutionAccumulator();
 	}
 

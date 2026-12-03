@@ -21,7 +21,6 @@ function createJob(
 		textBody: "Mess update text",
 		mediaBuffer: null,
 		mediaMimeType: null,
-		mediaFilename: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -206,26 +205,31 @@ describe("IngestMessMessage", () => {
 		);
 	});
 
-	it("yields cleanly without commits when signal is aborted", async () => {
+	it("routes deadline aborts through retry/failure handler so jobs never stay stuck processing", async () => {
 		const controller = new AbortController();
-		controller.abort();
+		controller.abort(new Error("Food ingestion deadline exceeded"));
 
-		vi.mocked(mockPreparer.prepare).mockImplementation(async () => {
-			throw new Error("Aborted");
-		});
+		const abortError = new Error("Aborted");
+		vi.mocked(mockPreparer.prepare).mockRejectedValueOnce(abortError);
 
 		const useCase = createUseCase();
-		const job = createJob();
+		const job = createJob({ attemptCount: 1 });
 
 		await useCase.execute(job, controller.signal);
 
-		expect(mockChildLogger.info).toHaveBeenCalledWith(
-			"Job aborted mid-flight by WhatsApp edit or revoke; yielding cleanly",
+		expect(mockChildLogger.warn).toHaveBeenCalledWith(
+			"Pipeline execution timed out / aborted; routing to retry/failure handler",
+			abortError,
 		);
+		expect(mockCommitter.retryJob).toHaveBeenCalledTimes(1);
 		expect(mockCommitter.commitAdmission).not.toHaveBeenCalled();
-		expect(mockCommitter.commitRejection).not.toHaveBeenCalled();
-		expect(mockCommitter.commitTerminalFailure).not.toHaveBeenCalled();
-		expect(mockCommitter.retryJob).not.toHaveBeenCalled();
+
+		vi.mocked(mockPreparer.prepare).mockRejectedValueOnce(abortError);
+		await useCase.execute(createJob({ attemptCount: 3 }), controller.signal);
+		expect(mockCommitter.commitTerminalFailure).toHaveBeenCalledWith(
+			expect.objectContaining({ verificationSummary: "" }),
+			"Aborted",
+		);
 	});
 
 	it("retries job on transient error when attemptCount < 3", async () => {

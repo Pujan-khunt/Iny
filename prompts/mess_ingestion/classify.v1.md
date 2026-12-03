@@ -13,6 +13,6 @@ Analyze the inbound WhatsApp message (text and/or media) and classify it into on
 
 Output valid JSON matching:
 {
-  "category": "menu" | "announcement" | "unsupported",
-  "reason": "Brief explanation for the classification"
+  "classification": "menu" | "announcement" | "unsupported",
+  "reasoning": "Brief explanation for the classification"
 }

@@ -152,4 +152,63 @@ describe("PostgresMessInboxAdapter", () => {
 			expect(claim).toBeNull();
 		});
 	});
+
+	describe("recoverStaleProcessingJobs", () => {
+		it("requeues orphaned processing jobs under maxAttempts, fails exhausted ones, and leaves other statuses untouched", async () => {
+			const sentAt = new Date("2026-11-20T09:00:00.000Z");
+			await db.insert(messInbox).values([
+				{
+					id: "msg_proc_retryable",
+					sender: "admin@s.whatsapp.net",
+					sentAt,
+					messageType: "text",
+					textBody: "Interrupted at attempt 1",
+					status: "processing",
+					attemptCount: 1,
+				},
+				{
+					id: "msg_proc_exhausted",
+					sender: "admin@s.whatsapp.net",
+					sentAt,
+					messageType: "text",
+					textBody: "Interrupted at attempt 3",
+					status: "processing",
+					attemptCount: 3,
+				},
+				{
+					id: "msg_already_queued",
+					sender: "admin@s.whatsapp.net",
+					sentAt,
+					messageType: "text",
+					textBody: "Still queued",
+					status: "queued",
+					attemptCount: 0,
+				},
+				{
+					id: "msg_already_completed",
+					sender: "admin@s.whatsapp.net",
+					sentAt,
+					messageType: "text",
+					textBody: "Done",
+					status: "completed",
+					attemptCount: 1,
+				},
+			]);
+
+			const result = await adapter.recoverStaleProcessingJobs(3);
+			expect(result).toEqual({ requeued: 1, failed: 1 });
+
+			const rows = await db.select().from(messInbox);
+			const byId = new Map(rows.map((row) => [row.id, row]));
+
+			expect(byId.get("msg_proc_retryable")?.status).toBe("queued");
+			expect(byId.get("msg_proc_retryable")?.attemptCount).toBe(1);
+
+			expect(byId.get("msg_proc_exhausted")?.status).toBe("failed");
+			expect(byId.get("msg_proc_exhausted")?.processedAt).toBeInstanceOf(Date);
+
+			expect(byId.get("msg_already_queued")?.status).toBe("queued");
+			expect(byId.get("msg_already_completed")?.status).toBe("completed");
+		});
+	});
 });

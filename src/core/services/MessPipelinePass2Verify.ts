@@ -1,12 +1,20 @@
-import type { LLMPort, StructuredLLMResponse } from "../ports/LLMPort";
-import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
+/**
+ * Pipeline Pass 2: independently audits extracted menu/announcements against the source
+ * message and emits a 3-state verdict (no_issues | repair_required | unfixable).
+ */
 import type {
+	Pass2Discrepancy,
+	Pass2IssueType,
 	PipelineContext,
 	VerificationStatus,
-	Pass2IssueType,
-	Pass2Discrepancy,
 } from "../entities/PipelineContext";
-import { calculateStepCostUsd, StepTokens } from "./ExecutionAccumulator";
+import type { LLMPort } from "../ports/LLMPort";
+import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
+import {
+	buildSourceMetadata,
+	parseStructuredData,
+	recordPipelineStep,
+} from "./MessPipelineHelpers";
 
 export type { VerificationStatus, Pass2IssueType, Pass2Discrepancy };
 
@@ -20,32 +28,21 @@ export interface Pass2VerificationOutput {
 const VALID_STATUSES = new Set<VerificationStatus>(["no_issues", "repair_required", "unfixable"]);
 
 function formatVerificationInput(ctx: PipelineContext): string {
-	const source: Record<string, unknown> = { sentAt: ctx.job.sentAt.toISOString() };
-	if (ctx.job.mediaFilename) source.mediaFilename = ctx.job.mediaFilename;
-	if (ctx.job.textBody) source.textBody = ctx.job.textBody;
 	return JSON.stringify(
-		{ source, extractionUnderAudit: ctx.extractedMenu ?? ctx.extractedAnnouncements ?? null },
+		{
+			source: buildSourceMetadata(ctx),
+			extractionUnderAudit: ctx.extractedMenu ?? ctx.extractedAnnouncements ?? null,
+		},
 		null,
 		2,
 	);
 }
 
-function parseOutput(res: StructuredLLMResponse<Pass2VerificationOutput>): Pass2VerificationOutput {
-	const data = res.data ?? (res.rawContent ? JSON.parse(res.rawContent) : null);
-	if (!data || !VALID_STATUSES.has(data.status)) {
-		throw new Error(`Invalid verification status received: ${data?.status}`);
+function validateVerificationOutput(data: Pass2VerificationOutput): Pass2VerificationOutput {
+	if (!VALID_STATUSES.has(data.status)) {
+		throw new Error(`Invalid verification status received: ${data.status}`);
 	}
 	return data;
-}
-
-function extractTokens(res: StructuredLLMResponse<unknown>): StepTokens {
-	const u = res.usage;
-	return {
-		cachedPromptTokens: u?.cachedPromptTokens ?? 0,
-		uncachedPromptTokens: u?.uncachedPromptTokens ?? 0,
-		reasoningTokens: u?.reasoningTokens ?? 0,
-		outputTokens: u?.completionTokens ?? 0,
-	};
 }
 
 export class MessPipelinePass2Verify {
@@ -73,34 +70,22 @@ export class MessPipelinePass2Verify {
 		const finishedAt = new Date();
 		signal?.throwIfAborted();
 
-		const output = parseOutput(result);
+		const raw = parseStructuredData<Pass2VerificationOutput>(
+			result,
+			"Invalid verification status received: undefined",
+		);
+		const output = validateVerificationOutput(raw);
 		ctx.verificationStatus = output.status;
 		ctx.verificationSummary = output.summary ?? "";
 		ctx.discrepancies = output.discrepancies ?? [];
 
-		this.recordStep(ctx, prompt.id, result, startedAt, finishedAt);
-	}
-
-	private recordStep(
-		ctx: PipelineContext,
-		promptVersionId: number,
-		res: StructuredLLMResponse<Pass2VerificationOutput>,
-		startedAt: Date,
-		finishedAt: Date,
-	): void {
-		const tokens = extractTokens(res);
-		ctx.accumulator.recordStep({
+		recordPipelineStep(ctx, {
 			stepNumber: 3,
 			stepName: "verify",
-			promptVersionId,
-			model: res.model ?? "deepseek-flash",
+			promptVersionId: prompt.id,
+			result,
 			startedAt,
 			finishedAt,
-			...tokens,
-			costUsd: calculateStepCostUsd(tokens, finishedAt),
-			finishReason: res.finishReason ?? "stop",
-			responseContent: res.rawContent ?? "",
-			reasoningContent: (res.data as { reasoning?: string })?.reasoning ?? null,
 		});
 	}
 }

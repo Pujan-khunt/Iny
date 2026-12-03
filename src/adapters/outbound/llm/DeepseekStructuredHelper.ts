@@ -10,10 +10,10 @@ export function extractUsage(u: OpenAI.Chat.Completions.ChatCompletion["usage"])
 			reasoningTokens: 0,
 		};
 	}
-	const details = (u as Record<string, unknown>).prompt_tokens_details as
-		{ cached_tokens?: number } | undefined;
+	const usageRecord = u as unknown as Record<string, unknown>;
+	const details = usageRecord.prompt_tokens_details as { cached_tokens?: number } | undefined;
 	const cached = details?.cached_tokens ?? 0;
-	const completionDetails = (u as Record<string, unknown>).completion_tokens_details as
+	const completionDetails = usageRecord.completion_tokens_details as
 		{ reasoning_tokens?: number } | undefined;
 	const reasoning = completionDetails?.reasoning_tokens ?? 0;
 	return {

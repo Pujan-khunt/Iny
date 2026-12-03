@@ -3,9 +3,13 @@
  * Provides idempotent FIFO queueing (`mess_inbox`) and `SKIP LOCKED` worker claiming.
  */
 
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, gte, lt } from "drizzle-orm";
 import { MessInboxJob } from "../../../../core/entities/MessInboxJob";
-import { EnqueueMessJobParams, MessInboxPort } from "../../../../core/ports/MessInboxPort";
+import {
+	EnqueueMessJobParams,
+	MessInboxPort,
+	StaleJobRecoveryResult,
+} from "../../../../core/ports/MessInboxPort";
 import type { Database } from "../../databaseSchemas";
 import { messInbox } from "./schema";
 
@@ -63,6 +67,31 @@ export class PostgresMessInboxAdapter implements MessInboxPort {
 				.where(eq(messInbox.id, row.id));
 
 			return this.mapToEntity({ ...row, status: "processing", attemptCount });
+		});
+	}
+
+	/**
+	 * Requeues orphaned `"processing"` rows below `maxAttempts` back to `"queued"` and marks rows
+	 * at or above `maxAttempts` as `"failed"` with `processedAt` populated.
+	 */
+	async recoverStaleProcessingJobs(maxAttempts = 3): Promise<StaleJobRecoveryResult> {
+		return this.db.transaction(async (tx) => {
+			const requeuedRows = await tx
+				.update(messInbox)
+				.set({ status: "queued" })
+				.where(and(eq(messInbox.status, "processing"), lt(messInbox.attemptCount, maxAttempts)))
+				.returning({ id: messInbox.id });
+
+			const failedRows = await tx
+				.update(messInbox)
+				.set({ status: "failed", processedAt: new Date() })
+				.where(and(eq(messInbox.status, "processing"), gte(messInbox.attemptCount, maxAttempts)))
+				.returning({ id: messInbox.id });
+
+			return {
+				requeued: requeuedRows.length,
+				failed: failedRows.length,
+			};
 		});
 	}
 

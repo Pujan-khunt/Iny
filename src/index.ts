@@ -26,7 +26,6 @@ import { DialogueTurnContextRetrievalAdapter } from "./adapters/outbound/context
 import * as tools from "./tools";
 import { DirectMessageInboundAdapter } from "./adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { FoodAnnouncementInboundAdapter } from "./adapters/inbound/whatsapp/FoodAnnouncementInboundAdapter";
-import { StageIncomingFoodAnnouncement } from "./core/use-cases/StageIncomingFoodAnnouncement";
 import * as rMod from "./adapters/inbound/whatsapp/router";
 import { FoodIngestionWorker } from "./adapters/inbound/workers/FoodIngestionWorker";
 import { ApplicationLifecycle } from "./runtime/ApplicationLifecycle";
@@ -44,8 +43,7 @@ const sqlClient = postgres(config.DATABASE_URL, {
 	}),
 	db = drizzle(sqlClient, { schema: applicationSchema });
 const turns = new PostgresDialogueTurnRepository(db, logger),
-	messRepository = new mess.PostgresMessRepository(db, logMod("mess-repository")),
-	{ food } = mess.createMessPersistence(db, logger);
+	messRepository = new mess.PostgresMessRepository(db, logMod("mess-repository"));
 const deepseekAdapter = new DeepseekAdapter(config.DEEPSEEK_API_KEY, {
 	baseURL: config.DEEPSEEK_BASE_URL,
 	model: config.DEEPSEEK_MODEL,
@@ -63,19 +61,17 @@ const pList = [
 	new passes.MessPipelinePass3Repair(deepseekAdapter, promptRegistryAdapter),
 	new passes.MessPipelinePass4Gate(),
 ] as const;
-const activeJobs = new Map<string, { abortController: AbortController; stage?: string }>();
 const ingestMessMessage = new IngestMessMessage(
 	...pList,
 	messCommitterAdapter,
 	logMod("food-ingestion"),
 );
 const handleInboundNotice = new HandleInboundMessNotice(messInboxAdapter, logMod("inbound-notice"));
-void handleInboundNotice;
+const workerLogger = logMod("food-worker");
 const worker = new FoodIngestionWorker(
 	messInboxAdapter,
 	ingestMessMessage,
-	logMod("food-worker"),
-	activeJobs,
+	workerLogger,
 	1000,
 	"worker-1",
 	config.FOOD_WORKER_DEADLINE_MS,
@@ -109,7 +105,7 @@ const handleUser = new HandleIncomingUserMessage(
 );
 const foodAnnouncementAdapter = new FoodAnnouncementInboundAdapter({
 	targetGroupJid: config.FOOD_ANNOUNCEMENTS_GROUP_JID,
-	useCase: new StageIncomingFoodAnnouncement(food, logMod("food-announcements")),
+	useCase: handleInboundNotice,
 	logger: logMod("food-announcements"),
 });
 const router = new rMod.WhatsAppMessageRouter(
@@ -144,14 +140,17 @@ const lifecycle = new ApplicationLifecycle({
 			run: () => promptRegistryAdapter.syncFromDisk(path.join(process.cwd(), "prompts")),
 		},
 		{
-			name: "food-ingestion",
-			run: async () => {
-				await food.initialize(config.FOOD_ANNOUNCEMENTS_GROUP_JID);
-			},
-		},
-		{
 			name: "food-worker",
-			run: () => worker.start(),
+			run: async () => {
+				const recovered = await messInboxAdapter.recoverStaleProcessingJobs();
+				if (recovered.requeued > 0 || recovered.failed > 0) {
+					workerLogger.info("Recovered orphaned mess_inbox processing jobs on startup", {
+						requeued: recovered.requeued,
+						failed: recovered.failed,
+					});
+				}
+				worker.start();
+			},
 		},
 		{
 			name: "whatsapp-router",

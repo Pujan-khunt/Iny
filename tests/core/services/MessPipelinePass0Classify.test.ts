@@ -13,7 +13,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		textBody: "Today lunch in hostel for all batches",
 		mediaBuffer: null,
 		mediaMimeType: null,
-		mediaFilename: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
@@ -184,24 +183,22 @@ describe("MessPipelinePass0Classify", () => {
 		);
 	});
 
-	it("formats prompt input combining media filename and text body", async () => {
+	it("formats prompt input from normalized text body", async () => {
 		const llm = createMockLlm();
 		const promptRegistry = createMockPromptRegistry();
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob({
-			textBody: "Special dinner for Diwali",
-			mediaFilename: "Diwali_Menu.pdf",
+			textBody: "  Special dinner for Diwali  ",
 		});
 		const ctx = new PipelineContext(job);
+		ctx.normalizedTextBody = "Special dinner for Diwali";
 
 		await pass0.execute(ctx);
 
 		expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
 			expect.stringContaining("mess classifier"),
-			expect.stringMatching(
-				/Media Filename:\s*Diwali_Menu\.pdf[\s\S]*Text Body:\s*Special dinner for Diwali/,
-			),
+			"Text Body: Special dinner for Diwali",
 			expect.any(Object),
 		);
 	});

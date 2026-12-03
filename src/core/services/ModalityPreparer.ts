@@ -1,3 +1,7 @@
+/**
+ * Pass-preparation step normalizing inbound text and rasterizing first-page PDF/image buffers
+ * onto PipelineContext without mutating the source MessInboxJob.
+ */
 import type { PdfRasterizationPort } from "../ports/PdfRasterizationPort";
 import type { PipelineContext } from "../entities/PipelineContext";
 
@@ -12,9 +16,7 @@ export class ModalityPreparer {
 		signal?.throwIfAborted();
 
 		const job = ctx.job;
-		if (job.textBody) {
-			(job as { textBody: string | null }).textBody = normalizeText(job.textBody);
-		}
+		ctx.normalizedTextBody = job.textBody === null ? null : normalizeText(job.textBody);
 
 		if (job.messageType === "media" && job.mediaBuffer) {
 			if (job.mediaMimeType === "application/pdf") {

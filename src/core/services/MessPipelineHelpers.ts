@@ -1,0 +1,164 @@
+/**
+ * Shared pure domain helpers for mess ingestion pipeline Passes 0–3:
+ * prompt input formatting, JSON parsing, normalizations (date typo, non-veg vendor, batches),
+ * and ExecutionAccumulator step telemetry recording.
+ */
+import type { LocationSplitPayload, MealSwapPayload } from "../entities/MessAnnouncementEntity";
+import type {
+	Pass1AnnouncementItem,
+	Pass1MenuExtractionOutput,
+	PipelineContext,
+} from "../entities/PipelineContext";
+import type { StructuredLLMResponse } from "../ports/LLMPort";
+import { BatchTokenNormalizer } from "./BatchTokenNormalizer";
+import { calculateStepCostUsd, type StepTelemetry, type StepTokens } from "./ExecutionAccumulator";
+
+const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
+
+export interface RecordStepParams {
+	readonly stepNumber: number;
+	readonly stepName: StepTelemetry["stepName"];
+	readonly promptVersionId: number;
+	readonly result: StructuredLLMResponse<unknown>;
+	readonly startedAt: Date;
+	readonly finishedAt: Date;
+	readonly reasoningContent?: string | null;
+}
+
+export function extractStepTokens(res: StructuredLLMResponse<unknown>): StepTokens {
+	const u = res.usage;
+	return {
+		cachedPromptTokens: u?.cachedPromptTokens ?? 0,
+		uncachedPromptTokens: u?.uncachedPromptTokens ?? 0,
+		reasoningTokens: u?.reasoningTokens ?? 0,
+		outputTokens: u?.completionTokens ?? 0,
+	};
+}
+
+export function parseStructuredData<T>(res: StructuredLLMResponse<T>, errorMessage: string): T {
+	const parsed = res.data ?? (res.rawContent ? (JSON.parse(res.rawContent) as T) : null);
+	if (!parsed) {
+		throw new Error(errorMessage);
+	}
+	return parsed;
+}
+
+export function resolveRawContent(res: StructuredLLMResponse<unknown>): string {
+	return res.rawContent ?? (res as { rawText?: string }).rawText ?? "";
+}
+
+export function resolveReasoningContent(res: StructuredLLMResponse<unknown>): string | null {
+	return (res.data as { reasoning?: string } | undefined)?.reasoning ?? null;
+}
+
+export function formatPipelineSourceText(ctx: PipelineContext, includeSentAt: boolean): string {
+	const parts: string[] = [];
+	if (includeSentAt) {
+		parts.push(`Sent At: ${ctx.job.sentAt.toISOString()}`);
+	}
+	if (ctx.normalizedTextBody) {
+		parts.push(`Text Body: ${ctx.normalizedTextBody}`);
+	}
+	return parts.join("\n\n");
+}
+
+export function buildSourceMetadata(ctx: PipelineContext): Record<string, unknown> {
+	const source: Record<string, unknown> = { sentAt: ctx.job.sentAt.toISOString() };
+	if (ctx.normalizedTextBody) {
+		source.textBody = ctx.normalizedTextBody;
+	}
+	return source;
+}
+
+export function normalizeDateTypo(dateStr: string, sentYear: number): string {
+	if (!dateStr) return dateStr;
+	return dateStr
+		.replace(/^2029([-/])/, `${sentYear}$1`)
+		.replace(/^(\d{1,2}[/-]\d{1,2}[/-])29$/, `$1${sentYear}`);
+}
+
+export function normalizeMenuExtraction(
+	data: Pass1MenuExtractionOutput,
+	sentYear: number,
+): Pass1MenuExtractionOutput {
+	if (data.weekStartDate) {
+		data.weekStartDate = normalizeDateTypo(data.weekStartDate, sentYear);
+	}
+	if (data.weekEndDate) {
+		data.weekEndDate = normalizeDateTypo(data.weekEndDate, sentYear);
+	}
+	for (const slot of data.slots ?? []) {
+		slot.mealDate = normalizeDateTypo(slot.mealDate, sentYear);
+	}
+	const hasNonVeg = (data.slots ?? []).some((slot) =>
+		slot.items?.some((item) => NON_VEG_REGEX.test(item)),
+	);
+	if (hasNonVeg) {
+		data.vendor = "cheftalk_regular";
+	}
+	return data;
+}
+
+export function normalizeAnnouncementExtraction(
+	items: Pass1AnnouncementItem[],
+	sentYear: number,
+): Pass1AnnouncementItem[] {
+	for (const ann of items) {
+		ann.mealDate = normalizeDateTypo(ann.mealDate, sentYear);
+		const details = ann.details as LocationSplitPayload & MealSwapPayload;
+		if (details?.peerDate) {
+			details.peerDate = normalizeDateTypo(details.peerDate, sentYear);
+		}
+		if (details?.hostelBatches) {
+			details.hostelBatches = details.hostelBatches.map(BatchTokenNormalizer.normalize);
+		}
+		if (details?.collegeBatches) {
+			details.collegeBatches = details.collegeBatches.map(BatchTokenNormalizer.normalize);
+		}
+	}
+	return items;
+}
+
+export function applyNormalizedExtraction(
+	ctx: PipelineContext,
+	raw: unknown,
+	errorMessage: string,
+): void {
+	if (!raw || typeof raw !== "object") {
+		throw new Error(errorMessage);
+	}
+	const sentYear = ctx.job.sentAt.getFullYear();
+	if (ctx.classification === "menu") {
+		ctx.extractedMenu = normalizeMenuExtraction(raw as Pass1MenuExtractionOutput, sentYear);
+		return;
+	}
+	if (ctx.classification === "announcement") {
+		const rawObj = raw as { announcements?: Pass1AnnouncementItem[] };
+		const list = Array.isArray(raw)
+			? (raw as Pass1AnnouncementItem[])
+			: (rawObj.announcements ?? [raw as Pass1AnnouncementItem]);
+		ctx.extractedAnnouncements = {
+			announcements: normalizeAnnouncementExtraction(list, sentYear),
+		};
+	}
+}
+
+export function recordPipelineStep(ctx: PipelineContext, params: RecordStepParams): void {
+	const tokens = extractStepTokens(params.result);
+	ctx.accumulator.recordStep({
+		stepNumber: params.stepNumber,
+		stepName: params.stepName,
+		promptVersionId: params.promptVersionId,
+		model: params.result.model ?? "deepseek-flash",
+		startedAt: params.startedAt,
+		finishedAt: params.finishedAt,
+		...tokens,
+		costUsd: calculateStepCostUsd(tokens, params.finishedAt),
+		finishReason: params.result.finishReason ?? "stop",
+		responseContent: resolveRawContent(params.result),
+		reasoningContent:
+			params.reasoningContent !== undefined
+				? params.reasoningContent
+				: resolveReasoningContent(params.result),
+	});
+}
