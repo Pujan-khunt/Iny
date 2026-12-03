@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BaseTool } from "./BaseTool";
 import { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort";
-import { AccessControlPort } from "../core/ports/AccessControlPort";
+import { UserIdentityPort } from "../core/ports/UserIdentityPort";
 import { Vendor } from "../core/entities/MessMeal";
 
 const setDefaultMessSchema = z.object({
@@ -30,7 +30,7 @@ export class SetDefaultMessTool extends BaseTool<typeof setDefaultMessSchema> {
 		"Output is terminal. Call when the user explicitly expresses intent to change their default mess.";
 	readonly schema = setDefaultMessSchema as typeof setDefaultMessSchema & Record<string, unknown>;
 
-	constructor(private readonly accessControl: AccessControlPort) {
+	constructor(private readonly userIdentity: UserIdentityPort) {
 		super();
 	}
 
@@ -38,15 +38,21 @@ export class SetDefaultMessTool extends BaseTool<typeof setDefaultMessSchema> {
 		args: SetDefaultMessInput,
 		context?: ToolExecutionContext,
 	): Promise<ToolResult> {
-		if (!context?.userId) {
+		if (context?.userId === undefined) {
 			return {
 				content: "Error: No user identity found in execution context to update default mess.",
 				isTerminal: true,
 			};
 		}
 
-		await this.accessControl.setDefaultVendor(context.userId, args.vendor);
-		const label = VENDOR_LABELS[args.vendor];
+		const updated = await this.userIdentity.setDefaultVendor(context.userId, args.vendor);
+		if (!updated) {
+			return {
+				content: "Error: User record not found to update default mess.",
+				isTerminal: true,
+			};
+		}
+		const label = VENDOR_LABELS[updated];
 		return {
 			content: `✅ Your default vendor has been updated to *${label}*. When you ask for "menu", you'll see ${label} by default.`,
 			isTerminal: true,

@@ -11,7 +11,14 @@ describe("DeepseekRequestMapper", () => {
 	describe("mapDomainMessagesToOpenAI", () => {
 		it("should map system prompt and user message", () => {
 			const messages: Message[] = [
-				{ id: "1", userId: "u1", role: "user", content: "hello", timestamp: new Date() },
+				{
+					id: "1",
+					userId: 1,
+					replyTo: "919876543210@s.whatsapp.net",
+					role: "user",
+					content: "hello",
+					timestamp: new Date(),
+				},
 			];
 			const result = mapDomainMessagesToOpenAI("You are Iny", messages);
 			expect(result).toEqual([
@@ -23,14 +30,14 @@ describe("DeepseekRequestMapper", () => {
 		it("should map assistant text message with and without reasoning", () => {
 			const textWithoutReasoning: AssistantTextMessage = {
 				id: "2",
-				userId: "u1",
+				userId: 1,
 				role: "assistant",
 				content: "General response",
 				timestamp: new Date(),
 			};
 			const textWithReasoning: AssistantTextMessage = {
 				id: "3",
-				userId: "u1",
+				userId: 1,
 				role: "assistant",
 				content: "Reasoned response",
 				reasoning: "deep thinking",
@@ -53,7 +60,7 @@ describe("DeepseekRequestMapper", () => {
 			const messages: Message[] = [
 				{
 					id: "4",
-					userId: "u1",
+					userId: 1,
 					role: "assistant",
 					reasoning: "thinking step",
 					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: { expr: "2+2" } }],
@@ -79,7 +86,7 @@ describe("DeepseekRequestMapper", () => {
 			const messages: Message[] = [
 				{
 					id: "4b",
-					userId: "u1",
+					userId: 1,
 					role: "assistant",
 					content: "Let me run that computation.",
 					reasoning: "Detailed plan",
@@ -106,7 +113,7 @@ describe("DeepseekRequestMapper", () => {
 			const messages: Message[] = [
 				{
 					id: "4c",
-					userId: "u1",
+					userId: 1,
 					role: "assistant",
 					content: "Direct answer",
 					reasoning: "",
@@ -125,7 +132,7 @@ describe("DeepseekRequestMapper", () => {
 			const messages: Message[] = [
 				{
 					id: "5",
-					userId: "u1",
+					userId: 1,
 					role: "assistant",
 					toolCalls: [
 						{
@@ -154,7 +161,7 @@ describe("DeepseekRequestMapper", () => {
 		it("should map tool message to tool role with tool_call_id and content", () => {
 			const toolMsg: ToolResultMessage = {
 				id: "6",
-				userId: "u1",
+				userId: 1,
 				role: "tool",
 				toolCallId: "c1",
 				name: "calc",
@@ -171,16 +178,18 @@ describe("DeepseekRequestMapper", () => {
 
 		it("prefixes historical UserMessages with [Sent: YYYY-MM-DD HH:mm IST] but leaves the latest UserMessage untouched", () => {
 			const historicalUser = MessageFactory.createUser({
-				userId: "user-1",
+				userId: 1,
+				replyTo: "919876543210@s.whatsapp.net",
 				content: "Today's lunch",
 				timestamp: new Date("2026-10-30T07:19:00.000Z"), // 12:49 IST
 			});
 			const assistantReply = MessageFactory.createAssistantText({
-				userId: "user-1",
+				userId: 1,
 				content: "Here is Friday lunch",
 			});
 			const currentUser = MessageFactory.createUser({
-				userId: "user-1",
+				userId: 1,
+				replyTo: "919876543210@s.whatsapp.net",
 				content: "Today's lunch",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"), // 12:33 IST
 			});
@@ -203,25 +212,27 @@ describe("DeepseekRequestMapper", () => {
 
 		it("leaves the active UserMessage untouched during multi-turn tool execution when followed by assistant tool calls and tool results", () => {
 			const historicalUser = MessageFactory.createUser({
-				userId: "user-1",
+				userId: 1,
+				replyTo: "919876543210@s.whatsapp.net",
 				content: "Yesterday's query",
 				timestamp: new Date("2026-10-30T07:19:00.000Z"),
 			});
 			const historicalReply = MessageFactory.createAssistantText({
-				userId: "user-1",
+				userId: 1,
 				content: "Yesterday's answer",
 			});
 			const activeUser = MessageFactory.createUser({
-				userId: "user-1",
+				userId: 1,
+				replyTo: "919876543210@s.whatsapp.net",
 				content: "Active query",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"),
 			});
 			const activeToolCall = MessageFactory.createAssistantToolCall({
-				userId: "user-1",
+				userId: 1,
 				toolCalls: [{ type: "valid", id: "call_1", name: "query_mess_details", arguments: {} }],
 			});
 			const activeToolResult = MessageFactory.createToolResult({
-				userId: "user-1",
+				userId: 1,
 				toolCallId: "call_1",
 				name: "query_mess_details",
 				content: '{"menu": "test"}',
@@ -248,7 +259,7 @@ describe("DeepseekRequestMapper", () => {
 		it("should throw when an unhandled message role is passed at runtime", () => {
 			const invalidMsg = {
 				id: "7",
-				userId: "u1",
+				userId: 1,
 				role: "unknown" as any,
 				content: "invalid",
 				timestamp: new Date(),

@@ -41,8 +41,9 @@ export class HandleIncomingUserMessage {
 		const log = this.logger.child({ userId: message.userId, messageId: message.id });
 		log.info("Processing incoming message");
 
-		await this.safeInitialFeedback(message.userId, message.id, log);
-		const history = await this.contextRetrieval.retrieveContext(message.userId);
+		await this.safeInitialFeedback(message.replyTo, message.id, log);
+		// dialogue_turns.user_id remains varchar until dialogue memory is refactored.
+		const history = await this.contextRetrieval.retrieveContext(String(message.userId));
 
 		let loopResult: AgentLoopResult;
 		try {
@@ -50,24 +51,24 @@ export class HandleIncomingUserMessage {
 			loopResult = await this.agentLoop.run(message, history, tools, log);
 		} catch (reasoningError) {
 			this.handleReasoningError(reasoningError, log);
-			await this.safeFinalFeedback(message.userId, message.id, log);
-			await this.safeSendFallback(message.userId, reasoningError, log);
+			await this.safeFinalFeedback(message.replyTo, message.id, log);
+			await this.safeSendFallback(message.replyTo, reasoningError, log);
 			return;
 		}
 
 		let completedAt: Date;
 		try {
-			await this.sender.sendMessage(message.userId, loopResult.finalText);
+			await this.sender.sendMessage(message.replyTo, loopResult.finalText);
 			completedAt = new Date();
 		} catch (deliveryError) {
 			log.error("Failed to deliver message to user via transport", deliveryError);
 			throw deliveryError;
 		} finally {
-			await this.safeFinalFeedback(message.userId, message.id, log);
+			await this.safeFinalFeedback(message.replyTo, message.id, log);
 		}
 
 		const turn = DialogueTurnFactory.create({
-			userId: message.userId,
+			userId: String(message.userId),
 			messages: loopResult.sessionMessages,
 			startedAt,
 			completedAt,
@@ -95,13 +96,13 @@ export class HandleIncomingUserMessage {
 		}
 	}
 
-	private async safeSendFallback(userId: string, error: unknown, log: LoggerPort): Promise<void> {
+	private async safeSendFallback(replyTo: string, error: unknown, log: LoggerPort): Promise<void> {
 		try {
 			const text =
 				error instanceof LLMRateLimitError || error instanceof LLMServerOverloadedError
 					? "Iny is experiencing heavy traffic right now. Please try again in a moment."
 					: "An error occurred during processing.";
-			await this.sender.sendMessage(userId, text);
+			await this.sender.sendMessage(replyTo, text);
 		} catch (fallbackError) {
 			log.error("Failed to send error notification to user", fallbackError);
 			throw fallbackError;
@@ -109,26 +110,26 @@ export class HandleIncomingUserMessage {
 	}
 
 	private async safeInitialFeedback(
-		userId: string,
+		replyTo: string,
 		messageId: string,
 		log: LoggerPort,
 	): Promise<void> {
 		const results = await Promise.allSettled([
-			this.feedback.sendReadReceipt(userId, messageId),
-			this.feedback.sendTypingIndicator(userId, "composing"),
-			this.feedback.sendReaction(userId, messageId, "👀"),
+			this.feedback.sendReadReceipt(replyTo, messageId),
+			this.feedback.sendTypingIndicator(replyTo, "composing"),
+			this.feedback.sendReaction(replyTo, messageId, "👀"),
 		]);
 		this.logSettledErrors(results, "Auxiliary initial message feedback failed", log);
 	}
 
 	private async safeFinalFeedback(
-		userId: string,
+		replyTo: string,
 		messageId: string,
 		log: LoggerPort,
 	): Promise<void> {
 		const results = await Promise.allSettled([
-			this.feedback.sendTypingIndicator(userId, "paused"),
-			this.feedback.sendReaction(userId, messageId, ""),
+			this.feedback.sendTypingIndicator(replyTo, "paused"),
+			this.feedback.sendReaction(replyTo, messageId, ""),
 		]);
 		this.logSettledErrors(results, "Auxiliary final message feedback failed", log);
 	}

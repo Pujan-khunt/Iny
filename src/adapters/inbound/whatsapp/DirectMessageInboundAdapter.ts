@@ -1,25 +1,28 @@
+/**
+ * Driving WhatsApp inbound adapter for direct 1-on-1 text messages.
+ * Resolves the sender's canonical Linked Identity (LID), enrolls them on first contact,
+ * and hands off a domain `UserMessage` to `HandleIncomingUserMessage`.
+ */
+
 import { MessageFactory } from "../../../core/entities/Message";
-import { AccessControlPort } from "../../../core/ports/AccessControlPort";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
+import { UserIdentityPort } from "../../../core/ports/UserIdentityPort";
 import { HandleIncomingUserMessage } from "../../../core/use-cases/HandleIncomingUserMessage";
+import { WhatsAppJid } from "../../common/whatsapp/WhatsAppJid";
 import {
 	NormalizedWhatsAppMessage,
 	WhatsAppMessageHandler,
 	WhatsAppUpsertType,
 } from "./router/NormalizedWhatsAppMessage";
 
-/**
- * Driving inbound adapter that matches direct 1-on-1 text messages from WhatsApp users,
- * verifies access control authorization, maps them into domain UserMessage entities,
- * and triggers HandleIncomingUserMessage.
- */
 export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 	readonly name = "direct-message";
 	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify"] as const;
 
 	constructor(
 		private readonly useCase: HandleIncomingUserMessage,
-		private readonly accessControl: AccessControlPort,
+		private readonly userIdentity: UserIdentityPort,
+		private readonly resolveLidForPn: (pnJid: string) => Promise<string | null>,
 		private readonly logger: LoggerPort,
 	) {}
 
@@ -33,25 +36,46 @@ export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 	}
 
 	async handle(message: NormalizedWhatsAppMessage): Promise<void> {
-		const user = await this.accessControl.authenticate(message.senderJid, message.companionLidJid);
-
-		if (!user) {
-			this.logger.info("Direct message ignored by access control", {
+		const lidJid = await this.resolveCanonicalLidJid(message);
+		if (!lidJid) {
+			this.logger.warn("Direct message ignored: unable to resolve sender LID", undefined, {
 				messageId: message.messageId,
 				senderJid: message.senderJid,
-				companionLidJid: message.companionLidJid,
-				contentPreview: message.content.preview,
 			});
 			return;
 		}
 
+		const phoneNumber =
+			message.senderType === "pn" ? WhatsAppJid.toPhoneNumber(message.senderJid) : null;
+		const userId = await this.userIdentity.findOrCreateUser({
+			lidJid,
+			phoneNumber,
+			name: message.pushName ?? null,
+		});
+
 		const userMessage = MessageFactory.createUser({
 			id: message.messageId,
-			userId: user.pnJid,
+			userId,
+			replyTo: WhatsAppJid.normalize(message.chatJid) ?? message.chatJid,
 			content: message.content.text ?? "",
 			timestamp: new Date(message.timestamp),
 		});
 
 		await this.useCase.execute(userMessage);
+	}
+
+	private async resolveCanonicalLidJid(message: NormalizedWhatsAppMessage): Promise<string | null> {
+		if (message.senderType === "lid") {
+			return WhatsAppJid.normalize(message.senderJid);
+		}
+		if (message.companionLidJid) {
+			return WhatsAppJid.normalize(message.companionLidJid);
+		}
+		const resolved = await this.resolveLidForPn(message.senderJid);
+		if (!resolved) {
+			return null;
+		}
+		const normalized = WhatsAppJid.normalize(resolved);
+		return normalized && WhatsAppJid.isLidUser(normalized) ? normalized : null;
 	}
 }

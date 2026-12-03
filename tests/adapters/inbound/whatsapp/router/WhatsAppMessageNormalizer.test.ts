@@ -34,6 +34,7 @@ describe("WhatsAppMessageNormalizer", () => {
 				remoteJidAlt: "123456789012345@lid",
 				fromMe: false,
 			},
+			pushName: "Pujan",
 			message: { conversation: "Hello Iny" },
 			messageTimestamp: 1727223000,
 		};
@@ -45,6 +46,7 @@ describe("WhatsAppMessageNormalizer", () => {
 		expect(result?.senderJid).toBe("919876543210@s.whatsapp.net");
 		expect(result?.senderType).toBe("pn");
 		expect(result?.companionLidJid).toBe("123456789012345@lid");
+		expect(result?.pushName).toBe("Pujan");
 		expect(result?.fromMe).toBe(false);
 		expect(result?.content.type).toBe("text");
 		expect(result?.content.text).toBe("Hello Iny");
@@ -81,6 +83,7 @@ describe("WhatsAppMessageNormalizer", () => {
 		expect(result?.senderType).toBe("lid");
 		expect(result?.senderJid).toBe("123456789012345@lid");
 		expect(result?.companionLidJid).toBeNull();
+		expect(result?.pushName).toBeNull();
 		expect(result?.content.type).toBe("text");
 		expect(result?.content.text).toBe("Hello from LID");
 	});

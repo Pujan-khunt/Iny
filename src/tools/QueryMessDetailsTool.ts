@@ -2,7 +2,7 @@ import { z } from "zod";
 import { BaseTool } from "./BaseTool";
 import { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort";
 import { MessRepositoryPort } from "../core/ports/MessRepositoryPort";
-import { AccessControlPort } from "../core/ports/AccessControlPort";
+import { UserIdentityPort } from "../core/ports/UserIdentityPort";
 import {
 	MealSlot,
 	Vendor,
@@ -45,18 +45,18 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 	readonly schema = queryMessDetailsSchema as typeof queryMessDetailsSchema &
 		Record<string, unknown>;
 
-	private readonly accessControl?: AccessControlPort;
+	private readonly userIdentity?: UserIdentityPort;
 	private readonly getCurrentTime: () => Date;
 
 	constructor(
 		private readonly messRepository: MessRepositoryPort,
-		accessControlOrTime?: AccessControlPort | (() => Date),
+		userIdentityOrTime?: UserIdentityPort | (() => Date),
 		getCurrentTime?: () => Date,
 	) {
 		super();
-		const isFn = typeof accessControlOrTime === "function";
-		this.accessControl = isFn ? undefined : accessControlOrTime;
-		this.getCurrentTime = isFn ? accessControlOrTime : (getCurrentTime ?? (() => new Date()));
+		const isFn = typeof userIdentityOrTime === "function";
+		this.userIdentity = isFn ? undefined : userIdentityOrTime;
+		this.getCurrentTime = isFn ? userIdentityOrTime : (getCurrentTime ?? (() => new Date()));
 	}
 
 	protected async run(
@@ -81,10 +81,9 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 		};
 	}
 
-	private async resolveUserDefaultVendor(userId?: string): Promise<Vendor | undefined> {
-		if (userId && this.accessControl) {
-			const user = await this.accessControl.getUser(userId);
-			return user?.defaultVendor ?? "cheftalk_regular";
+	private async resolveUserDefaultVendor(userId?: number): Promise<Vendor | undefined> {
+		if (userId !== undefined && this.userIdentity) {
+			return (await this.userIdentity.getDefaultVendor(userId)) ?? "cheftalk_regular";
 		}
 		return undefined;
 	}

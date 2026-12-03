@@ -13,6 +13,10 @@ vi.mock("@whiskeysockets/baileys", async (importOriginal) => {
 		...actual,
 		default: mockMakeWASocket,
 		makeWASocket: mockMakeWASocket,
+		fetchLatestWaWebVersion: vi.fn().mockResolvedValue({
+			version: [2, 3000, 1],
+			isLatest: true,
+		}),
 	};
 });
 

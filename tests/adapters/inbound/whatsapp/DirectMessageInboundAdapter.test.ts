@@ -1,27 +1,42 @@
 import { describe, it, expect, vi } from "vitest";
 import { DirectMessageInboundAdapter } from "../../../../src/adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { NormalizedWhatsAppMessage } from "../../../../src/adapters/inbound/whatsapp/router/NormalizedWhatsAppMessage";
+import { UserIdentityPort } from "../../../../src/core/ports/UserIdentityPort";
+import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
+
+function makeDirectMessage(
+	overrides: Partial<NormalizedWhatsAppMessage> = {},
+): NormalizedWhatsAppMessage {
+	return {
+		messageId: "dm-1",
+		chatJid: "919876543210@s.whatsapp.net",
+		chatType: "direct",
+		senderJid: "919876543210@s.whatsapp.net",
+		senderType: "pn",
+		companionLidJid: null,
+		pushName: null,
+		fromMe: false,
+		timestamp: 1_700_000_000_000,
+		originalTimestamp: 1_700_000_000_000,
+		upsertType: "notify",
+		content: { type: "text", text: "What is for lunch?", mimeType: null },
+		downloadMedia: vi.fn(),
+		...overrides,
+	};
+}
 
 describe("DirectMessageInboundAdapter", () => {
 	const createMockUseCase = () => ({
 		execute: vi.fn().mockResolvedValue(undefined),
 	});
 
-	const createMockAccessControl = () => ({
-		authenticate: vi.fn().mockResolvedValue({
-			phoneNumber: "+919876543210",
-			pnJid: "919876543210@s.whatsapp.net",
-			lidJid: null,
-			name: "Test User",
-			role: "user",
-			status: "active",
-			createdAt: new Date(),
-			updatedAt: new Date(),
-		}),
-		getUser: vi.fn(),
+	const createMockUserIdentity = (): UserIdentityPort => ({
+		findOrCreateUser: vi.fn().mockResolvedValue(42),
+		getDefaultVendor: vi.fn().mockResolvedValue("cheftalk_regular"),
+		setDefaultVendor: vi.fn().mockResolvedValue("cheftalk_regular"),
 	});
 
-	const createMockLogger = () => ({
+	const createMockLogger = (): LoggerPort => ({
 		debug: vi.fn(),
 		info: vi.fn(),
 		warn: vi.fn(),
@@ -33,8 +48,9 @@ describe("DirectMessageInboundAdapter", () => {
 	it("has name direct-message and accepts notify upserts", () => {
 		const adapter = new DirectMessageInboundAdapter(
 			createMockUseCase() as any,
-			createMockAccessControl() as any,
-			createMockLogger() as any,
+			createMockUserIdentity(),
+			vi.fn().mockResolvedValue(null),
+			createMockLogger(),
 		);
 
 		expect(adapter.name).toBe("direct-message");
@@ -42,249 +58,243 @@ describe("DirectMessageInboundAdapter", () => {
 	});
 
 	describe("matches", () => {
-		it("matches direct text messages from other users", () => {
+		const matchCases = [
+			{
+				label: "matches direct non-empty text messages",
+				msg: makeDirectMessage({
+					content: { type: "text", text: "What is for lunch?", mimeType: null },
+				}),
+				expected: true,
+			},
+			{
+				label: "rejects group chat messages",
+				msg: makeDirectMessage({ chatJid: "120363045678901234@g.us", chatType: "group" }),
+				expected: false,
+			},
+			{
+				label: "rejects non-text direct messages",
+				msg: makeDirectMessage({
+					content: { type: "image", text: "Photo", mimeType: "image/jpeg" },
+				}),
+				expected: false,
+			},
+			{
+				label: "rejects whitespace-only direct messages",
+				msg: makeDirectMessage({ content: { type: "text", text: "   \t\n  ", mimeType: null } }),
+				expected: false,
+			},
+			{
+				label: "rejects empty direct messages",
+				msg: makeDirectMessage({ content: { type: "text", text: "", mimeType: null } }),
+				expected: false,
+			},
+		];
+
+		it.each(matchCases)("$label", ({ msg, expected }) => {
 			const adapter = new DirectMessageInboundAdapter(
 				createMockUseCase() as any,
-				createMockAccessControl() as any,
-				createMockLogger() as any,
+				createMockUserIdentity(),
+				vi.fn().mockResolvedValue(null),
+				createMockLogger(),
 			);
 
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "dm-1",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "text", text: "What is for lunch?", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(msg)).toBe(true);
-		});
-
-		it("rejects group and broadcast chat messages", () => {
-			const adapter = new DirectMessageInboundAdapter(
-				createMockUseCase() as any,
-				createMockAccessControl() as any,
-				createMockLogger() as any,
-			);
-
-			const groupMsg: NormalizedWhatsAppMessage = {
-				messageId: "grp-1",
-				chatJid: "120363045678901234@g.us",
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "text", text: "Group text", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(groupMsg)).toBe(false);
-		});
-
-		it("rejects non-text direct messages", () => {
-			const adapter = new DirectMessageInboundAdapter(
-				createMockUseCase() as any,
-				createMockAccessControl() as any,
-				createMockLogger() as any,
-			);
-
-			const imageMsg: NormalizedWhatsAppMessage = {
-				messageId: "img-1",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "image", text: "Photo", mimeType: "image/jpeg" },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(imageMsg)).toBe(false);
-		});
-
-		it("rejects whitespace-only direct messages", () => {
-			const adapter = new DirectMessageInboundAdapter(
-				createMockUseCase() as any,
-				createMockAccessControl() as any,
-				createMockLogger() as any,
-			);
-
-			const whitespaceMsg: NormalizedWhatsAppMessage = {
-				messageId: "dm-spaces",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "text", text: "   \t\n  ", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(whitespaceMsg)).toBe(false);
-		});
-
-		it("rejects empty direct messages", () => {
-			const adapter = new DirectMessageInboundAdapter(
-				createMockUseCase() as any,
-				createMockAccessControl() as any,
-				createMockLogger() as any,
-			);
-
-			const emptyMsg: NormalizedWhatsAppMessage = {
-				messageId: "dm-empty",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "text", text: "", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(emptyMsg)).toBe(false);
+			expect(adapter.matches(msg)).toBe(expected);
 		});
 	});
 
 	describe("handle", () => {
-		it("authenticates sender and executes HandleIncomingUserMessage", async () => {
+		it("enrolls LID sender directly without calling resolveLidForPn and preserves pushName", async () => {
 			const mockUseCase = createMockUseCase();
-			const mockAccessControl = createMockAccessControl();
-			const mockLogger = createMockLogger();
+			const mockUserIdentity = createMockUserIdentity();
+			const resolveLidForPn = vi.fn();
 			const adapter = new DirectMessageInboundAdapter(
 				mockUseCase as any,
-				mockAccessControl as any,
-				mockLogger as any,
+				mockUserIdentity,
+				resolveLidForPn,
+				createMockLogger(),
 			);
 
-			const now = Date.now();
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "dm-valid-1",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: "123456789012345@lid",
-				fromMe: false,
-				timestamp: now,
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "text", text: "What is for lunch?", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
+			const msg = makeDirectMessage({
+				messageId: "dm-lid-1",
+				chatJid: "123456789012345:2@lid",
+				senderJid: "123456789012345:2@lid",
+				senderType: "lid",
+				companionLidJid: null,
+				pushName: "Asha",
+				timestamp: 1_700_000_001_000,
+			});
 
 			await adapter.handle(msg);
 
-			expect(mockAccessControl.authenticate).toHaveBeenCalledWith(
-				"919876543210@s.whatsapp.net",
-				"123456789012345@lid",
-			);
+			expect(resolveLidForPn).not.toHaveBeenCalled();
+			expect(mockUserIdentity.findOrCreateUser).toHaveBeenCalledWith({
+				lidJid: "123456789012345@lid",
+				phoneNumber: null,
+				name: "Asha",
+			});
 			expect(mockUseCase.execute).toHaveBeenCalledWith(
 				expect.objectContaining({
-					id: "dm-valid-1",
-					userId: "919876543210@s.whatsapp.net",
+					id: "dm-lid-1",
+					userId: 42,
+					replyTo: "123456789012345@lid",
 					role: "user",
 					content: "What is for lunch?",
-					timestamp: new Date(now),
+					timestamp: new Date(1_700_000_001_000),
 				}),
 			);
 		});
 
-		it("logs info and returns early when user is unauthorized or inactive", async () => {
+		it("uses normalized companionLidJid and extracts phoneNumber digits for PN sender", async () => {
 			const mockUseCase = createMockUseCase();
-			const mockAccessControl = createMockAccessControl();
-			mockAccessControl.authenticate.mockResolvedValue(null);
-			const mockLogger = createMockLogger();
+			const mockUserIdentity = createMockUserIdentity();
+			const resolveLidForPn = vi.fn();
 			const adapter = new DirectMessageInboundAdapter(
 				mockUseCase as any,
-				mockAccessControl as any,
-				mockLogger as any,
+				mockUserIdentity,
+				resolveLidForPn,
+				createMockLogger(),
 			);
 
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "dm-unauth-1",
-				chatJid: "919999999999@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919999999999@s.whatsapp.net",
+			const msg = makeDirectMessage({
+				messageId: "dm-pn-companion",
+				chatJid: "919876543210@s.whatsapp.net",
+				senderJid: "919876543210@s.whatsapp.net",
 				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: {
-					type: "text",
-					text: "Unauthorized message",
-					mimeType: null,
-					preview: "Unauthorized message",
-				},
-				downloadMedia: vi.fn(),
-			};
+				companionLidJid: "123456789012345:1@lid",
+				pushName: "Pujan",
+			});
 
 			await adapter.handle(msg);
 
-			expect(mockAccessControl.authenticate).toHaveBeenCalledWith(
-				"919999999999@s.whatsapp.net",
-				null,
-			);
-			expect(mockUseCase.execute).not.toHaveBeenCalled();
-			expect(mockLogger.info).toHaveBeenCalledWith(
-				"Direct message ignored by access control",
+			expect(resolveLidForPn).not.toHaveBeenCalled();
+			expect(mockUserIdentity.findOrCreateUser).toHaveBeenCalledWith({
+				lidJid: "123456789012345@lid",
+				phoneNumber: "919876543210",
+				name: "Pujan",
+			});
+			expect(mockUseCase.execute).toHaveBeenCalledWith(
 				expect.objectContaining({
-					messageId: "dm-unauth-1",
-					senderJid: "919999999999@s.whatsapp.net",
-					companionLidJid: null,
-					contentPreview: "Unauthorized message",
+					userId: 42,
+					replyTo: "919876543210@s.whatsapp.net",
 				}),
 			);
+		});
+
+		it("falls back to resolveLidForPn for PN-only messages and strips device suffix", async () => {
+			const mockUseCase = createMockUseCase();
+			const mockUserIdentity = createMockUserIdentity();
+			const resolveLidForPn = vi
+				.fn()
+				.mockResolvedValue("999888777666@lid".replace("@lid", ":3@lid"));
+			const adapter = new DirectMessageInboundAdapter(
+				mockUseCase as any,
+				mockUserIdentity,
+				resolveLidForPn,
+				createMockLogger(),
+			);
+
+			const msg = makeDirectMessage({
+				messageId: "dm-pn-fallback",
+				chatJid: "919876543210@s.whatsapp.net",
+				senderJid: "919876543210@s.whatsapp.net",
+				senderType: "pn",
+				companionLidJid: null,
+				pushName: undefined,
+			});
+
+			await adapter.handle(msg);
+
+			expect(resolveLidForPn).toHaveBeenCalledWith("919876543210@s.whatsapp.net");
+			expect(mockUserIdentity.findOrCreateUser).toHaveBeenCalledWith({
+				lidJid: "999888777666@lid",
+				phoneNumber: "919876543210",
+				name: null,
+			});
+			expect(mockUseCase.execute).toHaveBeenCalledWith(
+				expect.objectContaining({
+					id: "dm-pn-fallback",
+					userId: 42,
+					replyTo: "919876543210@s.whatsapp.net",
+				}),
+			);
+		});
+
+		it("logs warning and returns early when sender LID cannot be resolved", async () => {
+			const mockUseCase = createMockUseCase();
+			const mockUserIdentity = createMockUserIdentity();
+			const resolveLidForPn = vi.fn().mockResolvedValue(null);
+			const mockLogger = createMockLogger();
+			const adapter = new DirectMessageInboundAdapter(
+				mockUseCase as any,
+				mockUserIdentity,
+				resolveLidForPn,
+				mockLogger,
+			);
+
+			const msg = makeDirectMessage({
+				messageId: "dm-unresolved",
+				senderJid: "919999999999@s.whatsapp.net",
+				senderType: "pn",
+				companionLidJid: null,
+			});
+
+			await adapter.handle(msg);
+
+			expect(resolveLidForPn).toHaveBeenCalledWith("919999999999@s.whatsapp.net");
+			expect(mockUserIdentity.findOrCreateUser).not.toHaveBeenCalled();
+			expect(mockUseCase.execute).not.toHaveBeenCalled();
+			expect(mockLogger.warn).toHaveBeenCalledWith(
+				"Direct message ignored: unable to resolve sender LID",
+				undefined,
+				{
+					messageId: "dm-unresolved",
+					senderJid: "919999999999@s.whatsapp.net",
+				},
+			);
+		});
+
+		it("rejects non-LID JID returned by resolveLidForPn", async () => {
+			const mockUseCase = createMockUseCase();
+			const mockUserIdentity = createMockUserIdentity();
+			const resolveLidForPn = vi.fn().mockResolvedValue("919999999999@s.whatsapp.net");
+			const mockLogger = createMockLogger();
+			const adapter = new DirectMessageInboundAdapter(
+				mockUseCase as any,
+				mockUserIdentity,
+				resolveLidForPn,
+				mockLogger,
+			);
+
+			await adapter.handle(
+				makeDirectMessage({
+					messageId: "dm-non-lid-fallback",
+					senderJid: "919999999999@s.whatsapp.net",
+					senderType: "pn",
+					companionLidJid: null,
+				}),
+			);
+
+			expect(mockUserIdentity.findOrCreateUser).not.toHaveBeenCalled();
+			expect(mockUseCase.execute).not.toHaveBeenCalled();
+			expect(mockLogger.warn).toHaveBeenCalled();
 		});
 
 		it("handles message with null text by defaulting content to empty string", async () => {
 			const mockUseCase = createMockUseCase();
-			const mockAccessControl = createMockAccessControl();
-			const mockLogger = createMockLogger();
 			const adapter = new DirectMessageInboundAdapter(
 				mockUseCase as any,
-				mockAccessControl as any,
-				mockLogger as any,
+				createMockUserIdentity(),
+				vi.fn().mockResolvedValue("123456789012345@lid"),
+				createMockLogger(),
 			);
 
-			const msg: NormalizedWhatsAppMessage = {
+			const msg = makeDirectMessage({
 				messageId: "dm-empty-1",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
+				senderType: "lid",
+				senderJid: "123456789012345@lid",
+				chatJid: "123456789012345@lid",
 				content: { type: "text", text: null, mimeType: null },
-				downloadMedia: vi.fn(),
-			};
+			});
 
 			await adapter.handle(msg);
 
@@ -297,32 +307,21 @@ describe("DirectMessageInboundAdapter", () => {
 		});
 
 		it("propagates delivery failures thrown by useCase.execute", async () => {
-			const deliveryError = new Error("WhatsApp socket disconnected");
 			const mockUseCase = {
-				execute: vi.fn().mockRejectedValueOnce(deliveryError),
+				execute: vi.fn().mockRejectedValueOnce(new Error("WhatsApp socket disconnected")),
 			};
-			const mockAccessControl = createMockAccessControl();
-			const mockLogger = createMockLogger();
 			const adapter = new DirectMessageInboundAdapter(
 				mockUseCase as any,
-				mockAccessControl as any,
-				mockLogger as any,
+				createMockUserIdentity(),
+				vi.fn().mockResolvedValue("123456789012345@lid"),
+				createMockLogger(),
 			);
 
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "dm-fail-1",
-				chatJid: "919876543210@s.whatsapp.net",
-				chatType: "direct",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "text", text: "Hello", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
+			const msg = makeDirectMessage({
+				senderType: "lid",
+				senderJid: "123456789012345@lid",
+				chatJid: "123456789012345@lid",
+			});
 
 			await expect(adapter.handle(msg)).rejects.toThrow("WhatsApp socket disconnected");
 		});

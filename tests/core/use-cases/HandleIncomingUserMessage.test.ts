@@ -36,7 +36,8 @@ describe("HandleIncomingUserMessage", () => {
 
 	const sampleUserMessage: UserMessage = {
 		id: "msg-1",
-		userId: "user1",
+		userId: 42,
+		replyTo: "919876543210@s.whatsapp.net",
 		role: "user",
 		content: "Hello Iny",
 		timestamp: new Date("2026-09-23T10:00:00Z"),
@@ -44,7 +45,7 @@ describe("HandleIncomingUserMessage", () => {
 
 	const sampleAssistantMessage: AssistantTextMessage = {
 		id: "asst-msg-1",
-		userId: "user1",
+		userId: 42,
 		role: "assistant",
 		content: "Hello! How can I help you today?",
 		reasoning: "Friendly greeting",
@@ -108,14 +109,15 @@ describe("HandleIncomingUserMessage", () => {
 			const historicalMessages: Message[] = [
 				{
 					id: "m-old-1",
-					userId: "user1",
+					userId: 42,
+					replyTo: "919876543210@s.whatsapp.net",
 					role: "user",
 					content: "Prior question",
 					timestamp: new Date(),
 				},
 				{
 					id: "m-old-2",
-					userId: "user1",
+					userId: 42,
 					role: "assistant",
 					content: "Prior answer",
 					timestamp: new Date(),
@@ -128,12 +130,12 @@ describe("HandleIncomingUserMessage", () => {
 
 			// Child logger created with user context
 			expect(mockLogger.child).toHaveBeenCalledWith({
-				userId: "user1",
+				userId: 42,
 				messageId: "msg-1",
 			});
 
 			// Phase 1: Context retrieval & Reasoning
-			expect(mockContextRetrieval.retrieveContext).toHaveBeenCalledWith("user1");
+			expect(mockContextRetrieval.retrieveContext).toHaveBeenCalledWith("42");
 			expect(mockToolRegistry.getToolDefinitions).toHaveBeenCalledTimes(1);
 			expect(mockAgentLoop.run).toHaveBeenCalledWith(
 				sampleUserMessage,
@@ -145,14 +147,14 @@ describe("HandleIncomingUserMessage", () => {
 			// Phase 2: Delivery
 			expect(mockSender.sendMessage).toHaveBeenCalledTimes(1);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Hello! How can I help you today?",
 			);
 
 			// Phase 3: Persistence
 			expect(mockDialogueTurnRepository.saveTurn).toHaveBeenCalledTimes(1);
 			const savedTurn = vi.mocked(mockDialogueTurnRepository.saveTurn).mock.calls[0][0];
-			expect(savedTurn.userId).toBe("user1");
+			expect(savedTurn.userId).toBe("42");
 			expect(savedTurn.messages).toEqual([sampleUserMessage, sampleAssistantMessage]);
 			expect(savedTurn.startedAt).toBeInstanceOf(Date);
 			expect(savedTurn.completedAt).toBeInstanceOf(Date);
@@ -174,7 +176,7 @@ describe("HandleIncomingUserMessage", () => {
 
 				expect(mockDialogueTurnRepository.saveTurn).toHaveBeenCalledWith(
 					expect.objectContaining({
-						userId: "user1",
+						userId: "42",
 						messages: [sampleUserMessage, sampleAssistantMessage],
 						startedAt: startTime,
 						completedAt: endTime,
@@ -220,7 +222,8 @@ describe("HandleIncomingUserMessage", () => {
 			const priorMessages: Message[] = [
 				{
 					id: "m-old-1",
-					userId: "user1",
+					userId: 42,
+					replyTo: "919876543210@s.whatsapp.net",
 					role: "user",
 					content: "Prior question",
 					timestamp: new Date(),
@@ -231,7 +234,7 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockContextRetrieval.retrieveContext).toHaveBeenCalledWith("user1");
+			expect(mockContextRetrieval.retrieveContext).toHaveBeenCalledWith("42");
 			expect(mockAgentLoop.run).toHaveBeenCalledWith(
 				sampleUserMessage,
 				priorMessages,
@@ -252,7 +255,7 @@ describe("HandleIncomingUserMessage", () => {
 			expect(mockChildLogger.error).toHaveBeenCalled();
 			expect(mockSender.sendMessage).toHaveBeenCalledTimes(1);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"An error occurred during processing.",
 			);
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
@@ -273,7 +276,7 @@ describe("HandleIncomingUserMessage", () => {
 				code: "invalid_api_key",
 			});
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"An error occurred during processing.",
 			);
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
@@ -294,7 +297,7 @@ describe("HandleIncomingUserMessage", () => {
 				code: "insufficient_balance",
 			});
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"An error occurred during processing.",
 			);
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
@@ -308,7 +311,7 @@ describe("HandleIncomingUserMessage", () => {
 			await useCase.execute(sampleUserMessage);
 
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Iny is experiencing heavy traffic right now. Please try again in a moment.",
 			);
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
@@ -322,7 +325,7 @@ describe("HandleIncomingUserMessage", () => {
 			await useCase.execute(sampleUserMessage);
 
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Iny is experiencing heavy traffic right now. Please try again in a moment.",
 			);
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
@@ -350,7 +353,7 @@ describe("HandleIncomingUserMessage", () => {
 
 			expect(mockSender.sendMessage).toHaveBeenCalledTimes(1);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Hello! How can I help you today?",
 			);
 			expect(mockChildLogger.error).toHaveBeenCalledWith(
@@ -359,8 +362,15 @@ describe("HandleIncomingUserMessage", () => {
 			);
 			// Turn must NOT be saved when delivery fails
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
-			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith("user1", "paused");
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith("user1", "msg-1", "");
+			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"paused",
+			);
+			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"msg-1",
+				"",
+			);
 		});
 	});
 
@@ -375,7 +385,7 @@ describe("HandleIncomingUserMessage", () => {
 			// User received response once
 			expect(mockSender.sendMessage).toHaveBeenCalledTimes(1);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Hello! How can I help you today?",
 			);
 
@@ -392,9 +402,19 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockFeedback.sendReadReceipt).toHaveBeenCalledWith("user1", "msg-1");
-			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith("user1", "composing");
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith("user1", "msg-1", "👀");
+			expect(mockFeedback.sendReadReceipt).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"msg-1",
+			);
+			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"composing",
+			);
+			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"msg-1",
+				"👀",
+			);
 		});
 
 		it("should catch and log auxiliary initial feedback errors at info level without interrupting execution", async () => {
@@ -404,10 +424,17 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith("user1", "composing");
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith("user1", "msg-1", "👀");
+			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"composing",
+			);
+			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"msg-1",
+				"👀",
+			);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Hello! How can I help you today?",
 			);
 			expect(mockChildLogger.info).toHaveBeenCalledWith(
@@ -425,9 +452,12 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith("user1", "composing");
+			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"composing",
+			);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Hello! How can I help you today?",
 			);
 			expect(mockChildLogger.info).toHaveBeenCalledWith(
@@ -444,8 +474,15 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith("user1", "paused");
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith("user1", "msg-1", "");
+			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"paused",
+			);
+			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"msg-1",
+				"",
+			);
 		});
 
 		it("should clean up reaction and pause typing when reasoning loop fails", async () => {
@@ -455,10 +492,17 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith("user1", "paused");
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith("user1", "msg-1", "");
+			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"paused",
+			);
+			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+				"919876543210@s.whatsapp.net",
+				"msg-1",
+				"",
+			);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
-				"user1",
+				"919876543210@s.whatsapp.net",
 				"Iny is experiencing heavy traffic right now. Please try again in a moment.",
 			);
 		});

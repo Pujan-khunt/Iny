@@ -25,7 +25,7 @@ export interface ToolDefinition {
  * Contextual metadata regarding the caller invoking the tool.
  */
 export interface ToolExecutionContext {
-	readonly userId: string;
+	readonly userId: number;
 }
 
 /**

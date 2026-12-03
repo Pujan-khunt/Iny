@@ -40,7 +40,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
 		const userMessage = MessageFactory.createUser({
-			userId: "user_123",
+			userId: 123,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "what is for lunch",
 		});
 		const result = await loop.run(userMessage, [], [], mockLogger);
@@ -89,7 +90,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
 		const userMessage = MessageFactory.createUser({
-			userId: "user_123",
+			userId: 123,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "run both terminal tools",
 		});
 		const result = await loop.run(userMessage, [], [], mockLogger);
@@ -142,7 +144,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
 		const userMessage = MessageFactory.createUser({
-			userId: "user_123",
+			userId: 123,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "check lunch and details",
 		});
 		const result = await loop.run(userMessage, [], [], mockLogger);
@@ -194,7 +197,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
 		const userMessage = MessageFactory.createUser({
-			userId: "user_123",
+			userId: 123,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "menu and timings",
 		});
 		const result = await loop.run(userMessage, [], [], mockLogger);
@@ -239,7 +243,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
 		const userMessage = MessageFactory.createUser({
-			userId: "user_123",
+			userId: 123,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "trigger malformed tool",
 		});
 		const result = await loop.run(userMessage, [], [], mockLogger);

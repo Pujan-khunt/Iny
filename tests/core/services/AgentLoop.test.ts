@@ -44,7 +44,8 @@ describe("AgentLoop", () => {
 
 	const sampleUserMessage: UserMessage = {
 		id: "user-msg-1",
-		userId: "user-123",
+		userId: 123,
+		replyTo: "919876543210@s.whatsapp.net",
 		role: "user",
 		content: "Calculate 2+2",
 		timestamp: new Date("2026-09-23T12:00:00Z"),
@@ -89,7 +90,7 @@ describe("AgentLoop", () => {
 			role: "assistant",
 			content: "The answer is 4.",
 			reasoning: "Simple math question.",
-			userId: "user-123",
+			userId: 123,
 		});
 		expect(mockRegistry.executeTool).not.toHaveBeenCalled();
 	});
@@ -138,7 +139,7 @@ describe("AgentLoop", () => {
 			"calculator",
 			{ expr: "2+2" },
 			{
-				userId: "user-123",
+				userId: 123,
 			},
 		);
 		expect(mockLLM.generateResponse).toHaveBeenCalledTimes(2);
@@ -192,7 +193,7 @@ describe("AgentLoop", () => {
 		expect(mockRegistry.executeTool).toHaveBeenCalledWith(
 			"calculator",
 			{ expr: "1+1" },
-			{ userId: "user-123" },
+			{ userId: 123 },
 		);
 	});
 
@@ -589,7 +590,8 @@ describe("AgentLoop", () => {
 			const customTimestamp = new Date("2026-10-09T14:30:00Z");
 			const testUserMessage: UserMessage = {
 				id: "msg-time-1",
-				userId: "user-time",
+				userId: 123,
+				replyTo: "919876543210@s.whatsapp.net",
 				role: "user",
 				content: "What meal is next?",
 				timestamp: customTimestamp,
@@ -621,7 +623,8 @@ describe("AgentLoop", () => {
 			const customTimestamp = new Date("2026-10-09T14:30:00Z");
 			const testUserMessage: UserMessage = {
 				id: "msg-cb-1",
-				userId: "user-cb",
+				userId: 123,
+				replyTo: "919876543210@s.whatsapp.net",
 				role: "user",
 				content: "Infinite loop prompt",
 				timestamp: customTimestamp,

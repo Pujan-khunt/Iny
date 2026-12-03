@@ -6,8 +6,8 @@ import { ToolCallRequest } from "./ToolCallRequest";
 export interface BaseMessage {
 	/** Unique identifier for the message. */
 	id: string;
-	/** Identifier of the user this message belongs to. */
-	userId: string;
+	/** Canonical numeric identifier of the enrolled user this message belongs to. */
+	userId: number;
 	/** Timestamp when the message was created. */
 	timestamp: Date;
 }
@@ -17,6 +17,8 @@ export interface BaseMessage {
  */
 export interface UserMessage extends BaseMessage {
 	role: "user";
+	/** Transport routing address (e.g. WhatsApp JID) for replies and interactive feedback. */
+	replyTo: string;
 	content: string;
 }
 
@@ -67,7 +69,8 @@ export type Message = UserMessage | AssistantMessage | ToolResultMessage;
  * Parameters for creating a UserMessage entity.
  */
 export interface CreateUserMessageParams {
-	userId: string;
+	userId: number;
+	replyTo: string;
 	content: string;
 	id?: string;
 	timestamp?: Date;
@@ -77,7 +80,7 @@ export interface CreateUserMessageParams {
  * Parameters for creating an AssistantTextMessage entity.
  */
 export interface CreateAssistantTextMessageParams {
-	userId: string;
+	userId: number;
 	content: string;
 	reasoning?: string;
 	id?: string;
@@ -88,7 +91,7 @@ export interface CreateAssistantTextMessageParams {
  * Parameters for creating an AssistantToolCallMessage entity.
  */
 export interface CreateAssistantToolCallMessageParams {
-	userId: string;
+	userId: number;
 	toolCalls: ToolCallRequest[];
 	content?: string;
 	reasoning?: string;
@@ -100,7 +103,7 @@ export interface CreateAssistantToolCallMessageParams {
  * Parameters for creating a ToolResultMessage entity.
  */
 export interface CreateToolResultMessageParams {
-	userId: string;
+	userId: number;
 	toolCallId: string;
 	name: string;
 	content: string;
@@ -118,6 +121,7 @@ export class MessageFactory {
 		return {
 			id: params.id ?? crypto.randomUUID(),
 			userId: params.userId,
+			replyTo: params.replyTo,
 			role: "user",
 			content: params.content,
 			timestamp: params.timestamp ?? new Date(),

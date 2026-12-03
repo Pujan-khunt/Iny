@@ -26,7 +26,7 @@ const shouldTerminateEarly = (outcomes: readonly ToolExecutionOutcome[]): boolea
 const formatTerminalToolOutputs = (outcomes: readonly ToolExecutionOutcome[]): string =>
 	outcomes.map((o) => o.toolResult.content).join("\n\n---\n\n");
 const toResult = (
-	userId: string,
+	userId: number,
 	content: string,
 	reasoning: string[],
 	session: Message[],
@@ -36,7 +36,7 @@ const toResult = (
 	return { finalText: content, reasoning, sessionMessages: session };
 };
 const createToolOutcome = (
-	userId: string,
+	userId: number,
 	tc: ToolCallRequest,
 	content: string,
 	isError: boolean,
@@ -101,7 +101,7 @@ export class AgentLoop {
 	}
 
 	private async executeToolCall(
-		userId: string,
+		userId: number,
 		tc: ToolCallRequest,
 		log: LoggerPort,
 	): Promise<ToolExecutionOutcome> {
@@ -125,7 +125,7 @@ export class AgentLoop {
 	}
 
 	private async circuitBreaker(
-		userId: string,
+		userId: number,
 		msgs: Message[],
 		tools: ToolDefinition[],
 		log: LoggerPort,

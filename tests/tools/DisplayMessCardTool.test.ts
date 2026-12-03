@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DisplayMessCardTool } from "../../src/tools/DisplayMessCardTool";
 import { MessRepositoryPort } from "../../src/core/ports/MessRepositoryPort";
+import { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
 import { ResolvedMealInfo, MessMeal } from "../../src/core/entities/MessMeal";
 import { defaultMessCardPresenter } from "../../src/adapters/outbound/mess/formatting/MessCardRenderer";
 
@@ -85,21 +86,18 @@ describe("DisplayMessCardTool", () => {
 			});
 		});
 
-		it("executes Q1 multi-vendor slot digest when mealSlot is provided and vendor is omitted even if accessControl is present", async () => {
+		it("executes Q1 multi-vendor slot digest when mealSlot is provided and vendor is omitted even if userIdentity is present", async () => {
 			const noonIST = new Date("2026-10-08T06:30:00Z");
-			const mockAccess = {
-				authenticate: vi.fn(),
-				getUser: vi.fn().mockResolvedValue({
-					phoneNumber: "919876543210",
-					defaultVendor: "tcb",
-				}),
+			const mockUserIdentity: UserIdentityPort = {
+				findOrCreateUser: vi.fn(),
+				getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
 				setDefaultVendor: vi.fn(),
 			};
 
 			const tool = new DisplayMessCardTool(
 				mockMessRepo,
 				defaultMessCardPresenter,
-				mockAccess as any,
+				mockUserIdentity,
 				() => noonIST,
 			);
 
@@ -108,7 +106,7 @@ describe("DisplayMessCardTool", () => {
 					mealDate: "2026-10-08",
 					mealSlot: "lunch",
 				},
-				{ userId: "919876543210" },
+				{ userId: 42 },
 			);
 
 			expect(result.isTerminal).toBe(true);
@@ -193,26 +191,24 @@ describe("DisplayMessCardTool", () => {
 			});
 		});
 
-		it("resolves vendor from caller's database defaultVendor when accessControl is present", async () => {
+		it("resolves vendor from caller's database defaultVendor when userIdentity is present", async () => {
 			const noonIST = new Date("2026-10-08T06:30:00Z");
-			const mockAccess = {
-				authenticate: vi.fn(),
-				getUser: vi.fn().mockResolvedValue({
-					phoneNumber: "919876543210",
-					defaultVendor: "tcb",
-				}),
+			const mockUserIdentity: UserIdentityPort = {
+				findOrCreateUser: vi.fn(),
+				getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
 				setDefaultVendor: vi.fn(),
 			};
 
 			const tool = new DisplayMessCardTool(
 				mockMessRepo,
 				defaultMessCardPresenter,
-				mockAccess as any,
+				mockUserIdentity,
 				() => noonIST,
 			);
 
-			const result = await tool.execute({}, { userId: "919876543210" });
+			const result = await tool.execute({}, { userId: 42 });
 			expect(result.isTerminal).toBe(true);
+			expect(mockUserIdentity.getDefaultVendor).toHaveBeenCalledWith(42);
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
@@ -222,20 +218,20 @@ describe("DisplayMessCardTool", () => {
 
 		it("defaults to cheftalk_regular when caller has no defaultVendor in database", async () => {
 			const noonIST = new Date("2026-10-08T06:30:00Z");
-			const mockAccess = {
-				authenticate: vi.fn(),
-				getUser: vi.fn().mockResolvedValue(null),
+			const mockUserIdentity: UserIdentityPort = {
+				findOrCreateUser: vi.fn(),
+				getDefaultVendor: vi.fn().mockResolvedValue(null),
 				setDefaultVendor: vi.fn(),
 			};
 
 			const tool = new DisplayMessCardTool(
 				mockMessRepo,
 				defaultMessCardPresenter,
-				mockAccess as any,
+				mockUserIdentity,
 				() => noonIST,
 			);
 
-			const result = await tool.execute({}, { userId: "unknown-user" });
+			const result = await tool.execute({}, { userId: 999_999 });
 			expect(result.isTerminal).toBe(true);
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-08",
@@ -376,21 +372,21 @@ describe("DisplayMessCardTool", () => {
 			};
 			vi.mocked(mockMessRepo.getResolvedMeal).mockResolvedValue(tcbFullDay);
 
-			const mockAccess = {
-				authenticate: vi.fn(),
-				getUser: vi.fn().mockResolvedValue({ phoneNumber: "919876543210", defaultVendor: "tcb" }),
+			const mockUserIdentity: UserIdentityPort = {
+				findOrCreateUser: vi.fn(),
+				getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
 				setDefaultVendor: vi.fn(),
 			};
 
 			const tool = new DisplayMessCardTool(
 				mockMessRepo,
 				defaultMessCardPresenter,
-				mockAccess as any,
+				mockUserIdentity,
 				() => morningIST,
 			);
 			const result = await tool.execute(
 				{ mealDate: "2026-10-08", mealSlot: "all" },
-				{ userId: "919876543210" },
+				{ userId: 42 },
 			);
 
 			expect(result.isTerminal).toBe(true);

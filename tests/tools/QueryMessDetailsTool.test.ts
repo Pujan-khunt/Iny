@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryMessDetailsTool } from "../../src/tools/QueryMessDetailsTool";
 import { MessRepositoryPort } from "../../src/core/ports/MessRepositoryPort";
+import { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
 import { ResolvedMealInfo } from "../../src/core/entities/MessMeal";
 
 describe("QueryMessDetailsTool", () => {
@@ -130,26 +131,24 @@ describe("QueryMessDetailsTool", () => {
 		});
 	});
 
-	it("resolves caller userDefaultVendor when accessControl and userId are provided", async () => {
-		const mockAccess = {
-			authenticate: vi.fn(),
-			getUser: vi.fn().mockResolvedValue({
-				phoneNumber: "919876543210",
-				defaultVendor: "tcb",
-			}),
+	it("resolves caller userDefaultVendor when userIdentity and userId are provided", async () => {
+		const mockUserIdentity: UserIdentityPort = {
+			findOrCreateUser: vi.fn(),
+			getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
 			setDefaultVendor: vi.fn(),
 		};
 
-		const tool = new QueryMessDetailsTool(mockMessRepo, mockAccess as any);
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity);
 		const result = await tool.execute(
 			{
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
 			},
-			{ userId: "919876543210" },
+			{ userId: 42 },
 		);
 
 		expect(result.isTerminal).toBe(false);
+		expect(mockUserIdentity.getDefaultVendor).toHaveBeenCalledWith(42);
 		const parsed = JSON.parse(result.content);
 		expect(parsed.userDefaultVendor).toBe("tcb");
 		expect(parsed.mealSlot).toBe("lunch");

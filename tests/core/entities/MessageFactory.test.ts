@@ -5,12 +5,14 @@ import { DialogueTurnFactory } from "../../../src/core/entities/DialogueTurn";
 describe("MessageFactory", () => {
 	it("should create a UserMessage with defaulted UUID and timestamp", () => {
 		const msg = MessageFactory.createUser({
-			userId: "user-1",
+			userId: 1,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "Hello world",
 		});
 
 		expect(msg.role).toBe("user");
-		expect(msg.userId).toBe("user-1");
+		expect(msg.userId).toBe(1);
+		expect(msg.replyTo).toBe("919876543210@s.whatsapp.net");
 		expect(msg.content).toBe("Hello world");
 		expect(msg.id).toBeDefined();
 		expect(typeof msg.id).toBe("string");
@@ -20,7 +22,8 @@ describe("MessageFactory", () => {
 	it("should respect custom id and timestamp when creating UserMessage", () => {
 		const customDate = new Date("2026-10-01T10:00:00Z");
 		const msg = MessageFactory.createUser({
-			userId: "user-1",
+			userId: 1,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "Custom time",
 			id: "custom-id-1",
 			timestamp: customDate,
@@ -32,13 +35,13 @@ describe("MessageFactory", () => {
 
 	it("should create an AssistantTextMessage with optional reasoning", () => {
 		const msg = MessageFactory.createAssistantText({
-			userId: "user-1",
+			userId: 1,
 			content: "Here is your answer",
 			reasoning: "Reasoning steps...",
 		});
 
 		expect(msg.role).toBe("assistant");
-		expect(msg.userId).toBe("user-1");
+		expect(msg.userId).toBe(1);
 		expect(msg.content).toBe("Here is your answer");
 		expect(msg.reasoning).toBe("Reasoning steps...");
 		expect(msg.id).toBeDefined();
@@ -47,7 +50,7 @@ describe("MessageFactory", () => {
 
 	it("should create an AssistantToolCallMessage with toolCalls and optional reasoning", () => {
 		const msg = MessageFactory.createAssistantToolCall({
-			userId: "user-1",
+			userId: 1,
 			toolCalls: [
 				{
 					type: "valid",
@@ -60,7 +63,7 @@ describe("MessageFactory", () => {
 		});
 
 		expect(msg.role).toBe("assistant");
-		expect(msg.userId).toBe("user-1");
+		expect(msg.userId).toBe(1);
 		expect(msg.toolCalls).toHaveLength(1);
 		expect(msg.toolCalls[0].name).toBe("calc");
 		expect(msg.reasoning).toBe("Need to compute");
@@ -71,7 +74,7 @@ describe("MessageFactory", () => {
 
 	it("should create an AssistantToolCallMessage with accompanying natural content", () => {
 		const msg = MessageFactory.createAssistantToolCall({
-			userId: "user-1",
+			userId: 1,
 			toolCalls: [
 				{
 					type: "valid",
@@ -91,14 +94,14 @@ describe("MessageFactory", () => {
 
 	it("should create a ToolResultMessage with tool metadata and content", () => {
 		const msg = MessageFactory.createToolResult({
-			userId: "user-1",
+			userId: 1,
 			toolCallId: "call-1",
 			name: "calc",
 			content: "4",
 		});
 
 		expect(msg.role).toBe("tool");
-		expect(msg.userId).toBe("user-1");
+		expect(msg.userId).toBe(1);
 		expect(msg.toolCallId).toBe("call-1");
 		expect(msg.name).toBe("calc");
 		expect(msg.content).toBe("4");
@@ -110,11 +113,12 @@ describe("MessageFactory", () => {
 describe("DialogueTurnFactory", () => {
 	it("should create a DialogueTurn with defaulted UUID and provided turn lifecycle data", () => {
 		const userMsg = MessageFactory.createUser({
-			userId: "user-1",
+			userId: 1,
+			replyTo: "919876543210@s.whatsapp.net",
 			content: "Hi",
 		});
 		const assistantMsg = MessageFactory.createAssistantText({
-			userId: "user-1",
+			userId: 1,
 			content: "Hello",
 		});
 

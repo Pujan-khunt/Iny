@@ -10,7 +10,7 @@ import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter"
 import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemoryToolRegistry";
 import { DeepseekAdapter } from "./adapters/outbound/llm/DeepseekAdapter";
 import { PostgresDialogueTurnRepository } from "./adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
-import * as ac from "./adapters/outbound/access-control/postgres";
+import { PostgresUserIdentityAdapter } from "./adapters/outbound/user-identity/postgres/PostgresUserIdentityAdapter";
 import * as wa from "./adapters/outbound/whatsapp";
 import * as mess from "./adapters/outbound/mess/postgres";
 import { PostgresPromptRegistryAdapter } from "./adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
@@ -57,7 +57,7 @@ const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
 	messAuditAdapter = new mess.PostgresMessAuditAdapter(db),
 	messCommitterAdapter = new mess.PostgresMessAdmissionCommitterAdapter(db),
 	promptRegistryAdapter = new PostgresPromptRegistryAdapter(db),
-	userIdentityAdapter = new ac.PostgresUserIdentityAdapter(db);
+	userIdentityAdapter = new PostgresUserIdentityAdapter(db);
 const pList = [
 	new passes.ModalityPreparer(new PdfRasterizer(promisify(execFile))),
 	new passes.MessPipelinePass0Classify(deepseekAdapter, promptRegistryAdapter),
@@ -90,13 +90,10 @@ const worker = new FoodIngestionWorker(
 	"worker-1",
 	config.FOOD_WORKER_DEADLINE_MS,
 );
-const access = new ac.PostgresAccessControlAdapter(db, logMod("access-control"));
 [
-	new tools.DisplayMessCardTool(messRepository, defaultMessCardPresenter, access),
-	new tools.QueryMessDetailsTool(messRepository, access),
-	new tools.SetDefaultMessTool(access),
-	new tools.GetUserPreferencesTool(userIdentityAdapter),
-	new tools.SetUserPreferencesTool(userIdentityAdapter),
+	new tools.DisplayMessCardTool(messRepository, defaultMessCardPresenter, userIdentityAdapter),
+	new tools.QueryMessDetailsTool(messRepository, userIdentityAdapter),
+	new tools.SetDefaultMessTool(userIdentityAdapter),
 ].forEach((t) => registry.register(t));
 const sessions = new wa.PostgresBaileysSessionManager(db, logger, "default"),
 	pairing = new wa.BaileysPairingManager(logger),
@@ -133,7 +130,15 @@ const router = new rMod.WhatsAppMessageRouter(
 	logMod("router"),
 )
 	.register(foodAnnouncementAdapter)
-	.register(new DirectMessageInboundAdapter(handleUser, access, logMod("direct-message")))
+	.register(
+		new DirectMessageInboundAdapter(
+			handleUser,
+			userIdentityAdapter,
+			async (pnJid) =>
+				(await connection.getSocket()?.signalRepository.lidMapping.getLIDForPN(pnJid)) ?? null,
+			logMod("direct-message"),
+		),
+	)
 	.register(new rMod.CatchAllLoggingHandler(logMod("catch-all-handler")));
 
 const lifecycle = new ApplicationLifecycle({
@@ -143,17 +148,6 @@ const lifecycle = new ApplicationLifecycle({
 		{
 			name: "migrations",
 			run: () => runDatabaseMigrations(db, logger),
-		},
-		{
-			name: "access-control",
-			run: async () => {
-				await access.seedUsers(config.ALLOWED_USERS);
-				const activeUsers = await access.countActiveUsers();
-				if (activeUsers === 0) {
-					throw new Error("No active authorized users found. Iny cannot start.");
-				}
-				logMod("access-control").info("Access control initialized", { activeUsers });
-			},
 		},
 		{
 			name: "prompts",

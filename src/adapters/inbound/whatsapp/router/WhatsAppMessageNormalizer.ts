@@ -48,6 +48,7 @@ export class WhatsAppMessageNormalizer {
 			senderJid: identity.senderJid,
 			senderType: identity.senderType,
 			companionLidJid: identity.companionLidJid,
+			pushName: raw.pushName ?? null,
 			fromMe: Boolean(raw.key.fromMe),
 			upsertType,
 			originalTimestamp,

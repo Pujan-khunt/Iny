@@ -3,7 +3,7 @@ import { BaseTool } from "./BaseTool";
 import { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort";
 import { MessRepositoryPort } from "../core/ports/MessRepositoryPort";
 import { MessCardPresenterPort } from "../core/ports/MessCardPresenterPort";
-import { AccessControlPort } from "../core/ports/AccessControlPort";
+import { UserIdentityPort } from "../core/ports/UserIdentityPort";
 import {
 	MealSlot,
 	Vendor,
@@ -41,19 +41,19 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 		'Renders formatted WhatsApp mess meal cards: (1) Slot query or all vendors (e.g. "what\'s for lunch", "all vendor lunch") -> pass mealSlot and omit vendor to render all caterers in one card; (2) Single-vendor slot (e.g. "cheftalk lunch") -> pass mealSlot and vendor; (3) Generic menu or single-vendor menu (e.g. "menu", "food", "cheftalk menu") -> pass mealSlot: "upcoming" (default) for automatic cutoff and upcoming meal rollover; (4) Full day menu (e.g. "cheftalk full day menu", "all slots for cheftalk") -> pass mealSlot: "all" and vendor. Output is terminal. Call at most once per turn; never call speculatively in parallel.';
 	readonly schema = displayMessCardSchema as typeof displayMessCardSchema & Record<string, unknown>;
 
-	private readonly accessControl?: AccessControlPort;
+	private readonly userIdentity?: UserIdentityPort;
 	private readonly getCurrentTime: () => Date;
 
 	constructor(
 		private readonly messRepository: MessRepositoryPort,
 		private readonly presenter: MessCardPresenterPort,
-		accessControlOrTime?: AccessControlPort | (() => Date),
+		userIdentityOrTime?: UserIdentityPort | (() => Date),
 		getCurrentTime?: () => Date,
 	) {
 		super();
-		const isFn = typeof accessControlOrTime === "function";
-		this.accessControl = isFn ? undefined : accessControlOrTime;
-		this.getCurrentTime = isFn ? accessControlOrTime : (getCurrentTime ?? (() => new Date()));
+		const isFn = typeof userIdentityOrTime === "function";
+		this.userIdentity = isFn ? undefined : userIdentityOrTime;
+		this.getCurrentTime = isFn ? userIdentityOrTime : (getCurrentTime ?? (() => new Date()));
 	}
 
 	protected async run(
@@ -90,7 +90,7 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 		now: Date,
 		context?: ToolExecutionContext,
 	): Promise<ToolResult> {
-		const userDefault = this.accessControl
+		const userDefault = this.userIdentity
 			? await this.resolveUserDefaultVendor(context?.userId)
 			: undefined;
 		const isUpcoming = args.mealSlot === "upcoming";
@@ -117,10 +117,10 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 		return { content, isTerminal: true };
 	}
 
-	private async resolveUserDefaultVendor(userId?: string): Promise<Vendor> {
-		if (userId && this.accessControl) {
-			const user = await this.accessControl.getUser(userId);
-			if (user?.defaultVendor) return user.defaultVendor;
+	private async resolveUserDefaultVendor(userId?: number): Promise<Vendor> {
+		if (userId !== undefined && this.userIdentity) {
+			const defaultVendor = await this.userIdentity.getDefaultVendor(userId);
+			if (defaultVendor) return defaultVendor;
 		}
 		return "cheftalk_regular";
 	}

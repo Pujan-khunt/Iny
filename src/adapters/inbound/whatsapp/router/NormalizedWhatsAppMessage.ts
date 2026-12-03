@@ -76,6 +76,8 @@ export interface NormalizedWhatsAppMessage {
 	readonly senderType: "pn" | "lid";
 	/** Optional companion LID JID for direct chats (when remoteJidAlt is available). */
 	readonly companionLidJid: string | null;
+	/** Optional sender WhatsApp profile display name (`raw.pushName`), if present. */
+	readonly pushName?: string | null;
 	/** True if the message was authored by the connected bot identity. */
 	readonly fromMe: boolean;
 	/** Actual transport delivery mode, retained independently of handler routing. */

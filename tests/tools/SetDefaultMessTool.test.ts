@@ -1,76 +1,68 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SetDefaultMessTool } from "../../src/tools/SetDefaultMessTool";
-import { AccessControlPort } from "../../src/core/ports/AccessControlPort";
+import { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
 
 describe("SetDefaultMessTool", () => {
-	let mockAccessControl: AccessControlPort;
+	let mockUserIdentity: UserIdentityPort;
 
 	beforeEach(() => {
-		mockAccessControl = {
-			authenticate: vi.fn(),
-			getUser: vi.fn(),
-			setDefaultVendor: vi.fn().mockResolvedValue(undefined),
+		mockUserIdentity = {
+			findOrCreateUser: vi.fn(),
+			getDefaultVendor: vi.fn(),
+			setDefaultVendor: vi.fn().mockImplementation(async (_userId, vendor) => vendor),
 		};
 	});
 
 	it("exposes definition with correct name and schema", () => {
-		const tool = new SetDefaultMessTool(mockAccessControl);
+		const tool = new SetDefaultMessTool(mockUserIdentity);
 		expect(tool.name).toBe("set_default_mess");
 		expect(tool.description).toContain("default mess");
 		expect(tool.definition.name).toBe("set_default_mess");
 	});
 
-	it("successfully updates user default vendor and returns terminal confirmation", async () => {
-		const tool = new SetDefaultMessTool(mockAccessControl);
-		const result = await tool.execute({ vendor: "tcb" }, { userId: "919876543210" });
+	const vendorCases = [
+		{ vendor: "tcb", expectedLabel: "TCB" },
+		{ vendor: "cheftalk_regular", expectedLabel: "Cheftalk" },
+		{ vendor: "cheftalk_jain", expectedLabel: "Cheftalk Jain" },
+	] as const;
 
-		expect(result.isTerminal).toBe(true);
-		expect(result.content).toContain("default vendor has been updated to *TCB*");
-		expect(mockAccessControl.setDefaultVendor).toHaveBeenCalledWith("919876543210", "tcb");
-	});
+	it.each(vendorCases)(
+		"updates default vendor to $vendor and returns terminal confirmation",
+		async ({ vendor, expectedLabel }) => {
+			const tool = new SetDefaultMessTool(mockUserIdentity);
+			const result = await tool.execute({ vendor }, { userId: 42 });
 
-	it("updates default vendor to cheftalk_regular", async () => {
-		const tool = new SetDefaultMessTool(mockAccessControl);
-		const result = await tool.execute({ vendor: "cheftalk_regular" }, { userId: "919876543210" });
-
-		expect(result.isTerminal).toBe(true);
-		expect(result.content).toContain("default vendor has been updated to *Cheftalk*");
-		expect(mockAccessControl.setDefaultVendor).toHaveBeenCalledWith(
-			"919876543210",
-			"cheftalk_regular",
-		);
-	});
-
-	it("updates default vendor to cheftalk_jain", async () => {
-		const tool = new SetDefaultMessTool(mockAccessControl);
-		const result = await tool.execute({ vendor: "cheftalk_jain" }, { userId: "919876543210" });
-
-		expect(result.isTerminal).toBe(true);
-		expect(result.content).toContain("default vendor has been updated to *Cheftalk Jain*");
-		expect(mockAccessControl.setDefaultVendor).toHaveBeenCalledWith(
-			"919876543210",
-			"cheftalk_jain",
-		);
-	});
+			expect(result.isTerminal).toBe(true);
+			expect(result.content).toContain(`default vendor has been updated to *${expectedLabel}*`);
+			expect(mockUserIdentity.setDefaultVendor).toHaveBeenCalledWith(42, vendor);
+		},
+	);
 
 	it("returns terminal error message when execution context lacks userId", async () => {
-		const tool = new SetDefaultMessTool(mockAccessControl);
+		const tool = new SetDefaultMessTool(mockUserIdentity);
 		const result = await tool.execute({ vendor: "tcb" });
 
 		expect(result.isTerminal).toBe(true);
 		expect(result.content).toContain("Error: No user identity found");
-		expect(mockAccessControl.setDefaultVendor).not.toHaveBeenCalled();
+		expect(mockUserIdentity.setDefaultVendor).not.toHaveBeenCalled();
+	});
+
+	it("returns terminal error message when user record does not exist", async () => {
+		vi.mocked(mockUserIdentity.setDefaultVendor).mockResolvedValueOnce(null);
+		const tool = new SetDefaultMessTool(mockUserIdentity);
+		const result = await tool.execute({ vendor: "tcb" }, { userId: 999_999 });
+
+		expect(result.isTerminal).toBe(true);
+		expect(result.content).toContain("Error: User record not found");
+		expect(mockUserIdentity.setDefaultVendor).toHaveBeenCalledWith(999_999, "tcb");
 	});
 
 	it("returns validation error when invalid vendor argument is provided", async () => {
-		const tool = new SetDefaultMessTool(mockAccessControl);
-		const result = await tool.execute(
-			{ vendor: "invalid_vendor" as any },
-			{ userId: "919876543210" },
-		);
+		const tool = new SetDefaultMessTool(mockUserIdentity);
+		const result = await tool.execute({ vendor: "invalid_vendor" as any }, { userId: 42 });
 
 		expect(result.isTerminal).toBe(false);
 		expect(result.content).toContain("Error: Invalid tool arguments");
-		expect(mockAccessControl.setDefaultVendor).not.toHaveBeenCalled();
+		expect(mockUserIdentity.setDefaultVendor).not.toHaveBeenCalled();
 	});
 });

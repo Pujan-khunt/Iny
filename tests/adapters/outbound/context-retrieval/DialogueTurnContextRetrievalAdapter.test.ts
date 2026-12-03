@@ -15,14 +15,15 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 
 	const userMsg1: UserMessage = {
 		id: "u1",
-		userId: "user1",
+		userId: 1,
+		replyTo: "919876543210@s.whatsapp.net",
 		role: "user",
 		content: "First question",
 		timestamp: new Date("2026-09-20T10:00:00Z"),
 	};
 	const asstMsg1: AssistantTextMessage = {
 		id: "a1",
-		userId: "user1",
+		userId: 1,
 		role: "assistant",
 		content: "First answer",
 		timestamp: new Date("2026-09-20T10:00:01Z"),
@@ -37,14 +38,15 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 
 	const userMsg2: UserMessage = {
 		id: "u2",
-		userId: "user1",
+		userId: 1,
+		replyTo: "919876543210@s.whatsapp.net",
 		role: "user",
 		content: "Second question",
 		timestamp: new Date("2026-09-20T11:00:00Z"),
 	};
 	const asstMsg2: AssistantTextMessage = {
 		id: "a2",
-		userId: "user1",
+		userId: 1,
 		role: "assistant",
 		content: "Second answer",
 		timestamp: new Date("2026-09-20T11:00:01Z"),
@@ -130,19 +132,23 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 			startedAt: new Date("2026-10-30T07:00:00Z"),
 			completedAt: new Date("2026-10-30T07:01:00Z"),
 			messages: [
-				MessageFactory.createUser({ userId: "user-1", content: "menu" }),
+				MessageFactory.createUser({
+					userId: 1,
+					replyTo: "919876543210@s.whatsapp.net",
+					content: "menu",
+				}),
 				MessageFactory.createAssistantToolCall({
-					userId: "user-1",
+					userId: 1,
 					toolCalls: [{ id: "call-1", name: "display_mess_card", type: "valid", arguments: {} }],
 				}),
 				MessageFactory.createToolResult({
-					userId: "user-1",
+					userId: 1,
 					toolCallId: "call-1",
 					name: "display_mess_card",
 					content: "🍽️ Lunch Menu (Fri, 30 Oct)",
 				}),
 				MessageFactory.createAssistantText({
-					userId: "user-1",
+					userId: 1,
 					content: "🍽️ Lunch Menu (Fri, 30 Oct)",
 				}),
 			],
