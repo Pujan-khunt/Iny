@@ -8,8 +8,7 @@ import type { Pass2VerificationOutput } from "../../../src/core/services/MessPip
 
 function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
 	return new MessInboxJob({
-		id: 1,
-		messageId: "wamid-test-verify-1",
+		id: "wamid-test-verify-1",
 		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "media",
 		textBody: "Weekly menu attached",
@@ -19,7 +18,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
-		errorMessage: null,
 		...overrides,
 	});
 }

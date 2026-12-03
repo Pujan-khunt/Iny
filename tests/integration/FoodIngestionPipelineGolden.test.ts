@@ -10,7 +10,6 @@ import { PdfRasterizer } from "../../src/adapters/outbound/mess/extraction/PdfRa
 import { ModalityPreparer } from "../../src/core/services/ModalityPreparer";
 import { PostgresPromptRegistryAdapter } from "../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { PostgresMessAdmissionCommitterAdapter } from "../../src/adapters/outbound/mess/postgres/PostgresMessAdmissionCommitterAdapter";
-import { PostgresMessAuditAdapter } from "../../src/adapters/outbound/mess/postgres/PostgresMessAuditAdapter";
 import { MessPipelinePass0Classify } from "../../src/core/services/MessPipelinePass0Classify";
 import { MessPipelinePass1Extract } from "../../src/core/services/MessPipelinePass1Extract";
 import { MessPipelinePass2Verify } from "../../src/core/services/MessPipelinePass2Verify";
@@ -26,7 +25,7 @@ import {
 } from "../../src/adapters/outbound/mess/postgres/schema";
 import type { LLMPort, StructuredLLMResponse } from "../../src/core/ports/LLMPort";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
-import type { MealSlot } from "../../src/core/entities/MessMealEntity";
+import type { MealSlot } from "../../src/core/entities/MessMeal";
 
 const PDF_PATH = "/home/pujan/Downloads/COPY WEEKLY MENU SEP 13-19.pdf";
 const PHOTO_PATH = "/home/pujan/Downloads/IMG-20260607-WA0003.jpg";
@@ -35,7 +34,6 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 	let db: any;
 	let promptRegistry: PostgresPromptRegistryAdapter;
 	let committer: PostgresMessAdmissionCommitterAdapter;
-	let auditAdapter: PostgresMessAuditAdapter;
 	let rasterizer: PdfRasterizer;
 	let preparer: ModalityPreparer;
 	let pass4: MessPipelinePass4Gate;
@@ -172,7 +170,6 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 		db = drizzle(pool);
 		promptRegistry = new PostgresPromptRegistryAdapter(db);
 		committer = new PostgresMessAdmissionCommitterAdapter(db);
-		auditAdapter = new PostgresMessAuditAdapter(db);
 		rasterizer = new PdfRasterizer(promisify(execFile));
 		preparer = new ModalityPreparer(rasterizer);
 		pass4 = new MessPipelinePass4Gate();
@@ -591,10 +588,5 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 
 		const [inboxRow] = await db.select().from(messInbox).where(eq(messInbox.id, messageId));
 		expect(inboxRow.status).toBe("completed");
-
-		// Verify auditAdapter read method
-		const latestAudit = await auditAdapter.getLatestAuditByMessageId(messageId);
-		expect(latestAudit).not.toBeNull();
-		expect(latestAudit?.outcome).toBe("rejected");
 	});
 });

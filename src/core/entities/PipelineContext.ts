@@ -1,5 +1,10 @@
+/**
+ * Mutable execution context passed across all 5 passes of the food ingestion pipeline
+ * and consumed atomically by `MessAdmissionCommitterPort`.
+ */
+
 import { MessInboxJob } from "./MessInboxJob";
-import type { MealSlot, MessVendor } from "./MessMealEntity";
+import type { MealSlot, Vendor } from "./MessMeal";
 import type {
 	MessAnnouncementType,
 	LocationSplitPayload,
@@ -19,7 +24,7 @@ export interface Pass1MenuSlot {
 }
 
 export interface Pass1MenuExtractionOutput {
-	vendor: MessVendor;
+	vendor: Vendor;
 	weekStartDate?: string;
 	weekEndDate?: string;
 	slots: Pass1MenuSlot[];
@@ -29,7 +34,7 @@ export interface Pass1AnnouncementItem {
 	announcementType: MessAnnouncementType;
 	mealDate: string;
 	mealSlot: MealSlot | null;
-	vendor: MessVendor | null;
+	vendor: Vendor | null;
 	details: LocationSplitPayload | TimingAdjustmentPayload | DishUpdatePayload | MealSwapPayload;
 }
 

@@ -1,13 +1,19 @@
+/**
+ * Transactional persistence helper that inserts `mess_audits` and `mess_audit_steps`
+ * rows inside a `PostgresMessAdmissionCommitterAdapter` database transaction.
+ */
+
 import type { PipelineContext } from "../../../../core/entities/PipelineContext";
+import type { DatabaseTransaction } from "../../databaseSchemas";
 import { messAudits, messAuditSteps } from "./schema";
 
 export type TerminalPhase = "classify" | "extract" | "verify" | "repair" | "gate";
 
+/** Inserts the summary audit row and any recorded LLM execution step rows within `tx`. */
 export async function recordAdmissionAudit(
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	tx: any,
+	tx: DatabaseTransaction,
 	ctx: PipelineContext,
-	id: string,
+	messageId: string,
 	outcome: "accepted" | "rejected" | "failed",
 	terminalPhase: TerminalPhase,
 	errorMessage: string | null,
@@ -15,7 +21,7 @@ export async function recordAdmissionAudit(
 	const [audit] = await tx
 		.insert(messAudits)
 		.values({
-			messageId: id,
+			messageId,
 			outcome,
 			classification: ctx.classification,
 			terminalPhase,
@@ -27,6 +33,10 @@ export async function recordAdmissionAudit(
 			errorMessage,
 		})
 		.returning({ id: messAudits.id });
+
+	if (!audit) {
+		throw new Error("Failed to insert mess audit record");
+	}
 
 	const steps = ctx.accumulator.getSteps();
 	if (steps.length > 0) {

@@ -52,9 +52,6 @@ const deepseekAdapter = new DeepseekAdapter(config.DEEPSEEK_API_KEY, {
 	logger,
 });
 const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
-	messMealAdapter = new mess.PostgresMessMealAdapter(db),
-	messAnnouncementAdapter = new mess.PostgresMessAnnouncementAdapter(db),
-	messAuditAdapter = new mess.PostgresMessAuditAdapter(db),
 	messCommitterAdapter = new mess.PostgresMessAdmissionCommitterAdapter(db),
 	promptRegistryAdapter = new PostgresPromptRegistryAdapter(db),
 	userIdentityAdapter = new PostgresUserIdentityAdapter(db);
@@ -72,14 +69,7 @@ const ingestMessMessage = new IngestMessMessage(
 	messCommitterAdapter,
 	logMod("food-ingestion"),
 );
-const handleInboundNotice = new HandleInboundMessNotice(
-	messInboxAdapter,
-	messMealAdapter,
-	messAnnouncementAdapter,
-	messAuditAdapter,
-	activeJobs,
-	logMod("inbound-notice"),
-);
+const handleInboundNotice = new HandleInboundMessNotice(messInboxAdapter, logMod("inbound-notice"));
 void handleInboundNotice;
 const worker = new FoodIngestionWorker(
 	messInboxAdapter,

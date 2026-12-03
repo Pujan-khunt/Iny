@@ -2,12 +2,11 @@ import { describe, expect, it } from "vitest";
 import { MessPipelinePass4Gate } from "../../../src/core/services/MessPipelinePass4Gate";
 import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
 import { PipelineContext } from "../../../src/core/entities/PipelineContext";
-import type { MealSlot } from "../../../src/core/entities/MessMealEntity";
+import type { MealSlot } from "../../../src/core/entities/MessMeal";
 
 function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
 	return new MessInboxJob({
-		id: 1,
-		messageId: "wamid-test-pass4-1",
+		id: "wamid-test-pass4-1",
 		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "text",
 		textBody: "Mess update",
@@ -17,7 +16,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
-		errorMessage: null,
 		...overrides,
 	});
 }

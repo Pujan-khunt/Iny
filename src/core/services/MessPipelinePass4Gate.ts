@@ -4,10 +4,10 @@ import type {
 	Pass1AnnouncementItem,
 } from "../entities/PipelineContext";
 import {
-	LocationSplitPayloadSchema,
-	TimingAdjustmentPayloadSchema,
-	DishUpdatePayloadSchema,
-	MealSwapPayloadSchema,
+	parseLocationSplitPayload,
+	parseTimingAdjustmentPayload,
+	parseDishUpdatePayload,
+	parseMealSwapPayload,
 } from "../entities/MessAnnouncementEntity";
 import { daysBetweenISODates, getISTDateString, isValidISODate } from "../utils/Temporal";
 
@@ -61,7 +61,7 @@ export class MessPipelinePass4Gate {
 		const swaps = announcements.filter((a) => a.announcementType === "meal_swap");
 		if (swaps.length !== 1) return;
 		const s = swaps[0]!;
-		const d = MealSwapPayloadSchema.parse(s.details);
+		const d = parseMealSwapPayload(s.details);
 		s.details = d;
 		announcements.push({
 			announcementType: "meal_swap",
@@ -80,16 +80,16 @@ export class MessPipelinePass4Gate {
 		this.validateTemporalBounds(ann.mealDate, sentAt);
 		switch (ann.announcementType) {
 			case "location_split":
-				ann.details = LocationSplitPayloadSchema.parse(ann.details);
+				ann.details = parseLocationSplitPayload(ann.details);
 				break;
 			case "timing_adjustment":
-				ann.details = TimingAdjustmentPayloadSchema.parse(ann.details);
+				ann.details = parseTimingAdjustmentPayload(ann.details);
 				break;
 			case "dish_update":
-				ann.details = DishUpdatePayloadSchema.parse(ann.details);
+				ann.details = parseDishUpdatePayload(ann.details);
 				break;
 			case "meal_swap":
-				ann.details = MealSwapPayloadSchema.parse(ann.details);
+				ann.details = parseMealSwapPayload(ann.details);
 				this.validateTemporalBounds(ann.details.peerDate, sentAt);
 				break;
 			default:

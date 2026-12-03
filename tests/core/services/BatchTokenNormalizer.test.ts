@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	BatchTokenNormalizer,
-	batchTokenSchema,
+	parseBatchToken,
 	normalizeBatchToken,
 } from "../../../src/core/services/BatchTokenNormalizer";
 
@@ -41,25 +41,26 @@ describe("BatchTokenNormalizer", () => {
 		});
 	});
 
-	describe("batchTokenSchema", () => {
-		it("accepts and preprocesses valid tokens", () => {
-			expect(batchTokenSchema.parse("2024 C")).toBe("2028 C");
-			expect(batchTokenSchema.parse("2025 batch B")).toBe("2029 B");
-			expect(batchTokenSchema.parse("2023")).toBe("2027");
-			expect(batchTokenSchema.parse("2026")).toBe("2030");
-			expect(batchTokenSchema.parse("2028 A")).toBe("2028 A");
-			expect(batchTokenSchema.parse("ALL_BATCHES")).toBe("ALL_BATCHES");
-			expect(batchTokenSchema.parse("ALL_OTHER_BATCHES")).toBe("ALL_OTHER_BATCHES");
+	describe("parseBatchToken", () => {
+		it("accepts and normalizes valid tokens", () => {
+			expect(parseBatchToken("2024 C")).toBe("2028 C");
+			expect(parseBatchToken("2025 batch B")).toBe("2029 B");
+			expect(parseBatchToken("2023")).toBe("2027");
+			expect(parseBatchToken("2026")).toBe("2030");
+			expect(parseBatchToken("2028 A")).toBe("2028 A");
+			expect(parseBatchToken("ALL_BATCHES")).toBe("ALL_BATCHES");
+			expect(parseBatchToken("ALL_OTHER_BATCHES")).toBe("ALL_OTHER_BATCHES");
 		});
 
-		it("rejects invalid formats", () => {
-			expect(() => batchTokenSchema.parse("2022")).toThrow(/Invalid batch token/);
-			expect(() => batchTokenSchema.parse("2031")).toThrow(/Invalid batch token/);
-			expect(() => batchTokenSchema.parse("2028 Z")).toThrow(/Invalid batch token/);
-			expect(() => batchTokenSchema.parse("invalid")).toThrow(/Invalid batch token/);
-			expect(() => batchTokenSchema.parse("")).toThrow(/Invalid batch token/);
-			expect(() => batchTokenSchema.parse("2028 F")).toThrow(/Invalid batch token/);
-			expect(() => batchTokenSchema.parse("ALL")).toThrow(/Invalid batch token/);
+		it("rejects invalid formats and non-string values", () => {
+			expect(() => parseBatchToken(123)).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("2022")).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("2031")).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("2028 Z")).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("invalid")).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("")).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("2028 F")).toThrow(/Invalid batch token/);
+			expect(() => parseBatchToken("ALL")).toThrow(/Invalid batch token/);
 		});
 	});
 });

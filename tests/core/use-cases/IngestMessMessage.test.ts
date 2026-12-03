@@ -15,8 +15,7 @@ function createJob(
 	overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {},
 ): MessInboxJob {
 	return new MessInboxJob({
-		id: "job-123",
-		messageId: "wamid-test-123",
+		id: "wamid-test-123",
 		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "text",
 		textBody: "Mess update text",
@@ -26,7 +25,6 @@ function createJob(
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
-		errorMessage: null,
 		...overrides,
 	});
 }

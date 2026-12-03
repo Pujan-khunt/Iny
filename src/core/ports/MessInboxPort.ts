@@ -1,5 +1,11 @@
+/**
+ * Pure core outbound port for enqueuing incoming WhatsApp food messages into
+ * the durable inbox queue and atomically claiming the next queued job for processing.
+ */
+
 import { MessInboxJob } from "../entities/MessInboxJob";
 
+/** Payload for enqueuing an inbound WhatsApp message or media notice into the inbox. */
 export interface EnqueueMessJobParams {
 	messageId: string;
 	senderJid: string;
@@ -11,13 +17,10 @@ export interface EnqueueMessJobParams {
 	sentAt: Date;
 }
 
+/** Outbound port for inbox enqueueing and worker job claiming. */
 export interface MessInboxPort {
-	claimNextJob(workerId: string): Promise<MessInboxJob | null>;
-	markProcessing(jobId: string | number): Promise<boolean>;
-	markCompleted(jobId: string | number): Promise<void>;
-	markFailed(jobId: string | number, errorMessage: string): Promise<void>;
-	requeueJob(jobId: string | number, attemptCount: number): Promise<void>;
+	/** Enqueues a message idempotently by `messageId` and returns its queue ID. */
 	enqueueJob(job: EnqueueMessJobParams): Promise<string>;
-	softDeleteByMessageId(messageId: string): Promise<void>;
-	getJobByMessageId(messageId: string): Promise<MessInboxJob | null>;
+	/** Atomically claims the oldest queued job in FIFO order, or returns `null` if none exist. */
+	claimNextJob(): Promise<MessInboxJob | null>;
 }

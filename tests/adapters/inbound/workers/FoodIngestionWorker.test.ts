@@ -16,8 +16,7 @@ describe("FoodIngestionWorker", () => {
 		vi.useFakeTimers();
 
 		sampleJob = new MessInboxJob({
-			id: "job-1",
-			messageId: "msg-123",
+			id: "msg-123",
 			senderJid: "sender@s.whatsapp.net",
 			messageType: "text",
 			textBody: "Today lunch menu",
@@ -30,14 +29,8 @@ describe("FoodIngestionWorker", () => {
 
 		inbox = {
 			claimNextJob: vi.fn().mockResolvedValue(null),
-			markProcessing: vi.fn(),
-			markCompleted: vi.fn(),
-			markFailed: vi.fn(),
-			requeueJob: vi.fn(),
 			enqueueJob: vi.fn(),
-			softDeleteByMessageId: vi.fn(),
-			getJobByMessageId: vi.fn(),
-		} as unknown as MessInboxPort;
+		};
 
 		ingestMessMessage = {
 			execute: vi.fn().mockResolvedValue(undefined),
@@ -77,7 +70,7 @@ describe("FoodIngestionWorker", () => {
 
 		await vi.advanceTimersByTimeAsync(1);
 		expect(inbox.claimNextJob).toHaveBeenCalledTimes(1);
-		expect(inbox.claimNextJob).toHaveBeenCalledWith("worker-1");
+		expect(inbox.claimNextJob).toHaveBeenCalledWith();
 		expect(ingestMessMessage.execute).toHaveBeenCalledTimes(1);
 		expect(ingestMessMessage.execute).toHaveBeenCalledWith(sampleJob, expect.any(AbortSignal));
 

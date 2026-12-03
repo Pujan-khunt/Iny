@@ -9,8 +9,7 @@ import type {
 
 function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
 	return new MessInboxJob({
-		id: 1,
-		messageId: "wamid-test-123",
+		id: "wamid-test-123",
 		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "text",
 		textBody: "Today lunch in hostel for all batches",
@@ -20,7 +19,6 @@ function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
 		status: "processing",
-		errorMessage: null,
 		...overrides,
 	});
 }

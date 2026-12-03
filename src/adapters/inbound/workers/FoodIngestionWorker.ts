@@ -63,7 +63,7 @@ export class FoodIngestionWorker {
 	private async run(): Promise<void> {
 		if (this.stopped) return;
 		try {
-			const job = await this.inbox.claimNextJob(this.workerId);
+			const job = await this.inbox.claimNextJob();
 			if (job) {
 				await this.processJob(job);
 			}
@@ -77,21 +77,21 @@ export class FoodIngestionWorker {
 	private async processJob(job: MessInboxJob): Promise<void> {
 		const controller = new AbortController();
 		const deadline = setTimeout(() => controller.abort(), this.deadlineMs);
-		this.activeJobs?.set(job.messageId, { abortController: controller });
+		this.activeJobs?.set(job.id, { abortController: controller });
 
 		try {
 			await this.ingestMessMessage.execute(job, controller.signal);
 		} catch (error) {
 			if (controller.signal.aborted) {
 				this.logger.info("Food ingestion worker job aborted; yielding cleanly", {
-					messageId: job.messageId,
+					messageId: job.id,
 				});
 				return;
 			}
 			throw error;
 		} finally {
 			clearTimeout(deadline);
-			this.activeJobs?.delete(job.messageId);
+			this.activeJobs?.delete(job.id);
 		}
 	}
 }

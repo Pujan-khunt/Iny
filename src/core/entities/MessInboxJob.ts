@@ -1,9 +1,13 @@
-export type MessInboxStatus = "queued" | "processing" | "completed" | "failed" | "deleted";
+/**
+ * Pure domain entity representing a queued WhatsApp food announcement or menu job
+ * captured in `mess_inbox` for asynchronous pipeline processing.
+ */
+
+export type MessInboxStatus = "queued" | "processing" | "completed" | "failed";
 export type MessInboxMessageType = "text" | "media";
 
 export interface MessInboxJobProps {
-	id: string | number;
-	messageId: string;
+	id: string;
 	senderJid: string;
 	messageType: MessInboxMessageType;
 	textBody: string | null;
@@ -13,12 +17,10 @@ export interface MessInboxJobProps {
 	sentAt: Date;
 	attemptCount: number;
 	status: MessInboxStatus;
-	errorMessage?: string | null;
 }
 
 export class MessInboxJob {
-	public readonly id: string | number;
-	public readonly messageId: string;
+	public readonly id: string;
 	public readonly senderJid: string;
 	public readonly messageType: MessInboxMessageType;
 	public readonly textBody: string | null;
@@ -28,11 +30,9 @@ export class MessInboxJob {
 	public readonly sentAt: Date;
 	public readonly attemptCount: number;
 	public readonly status: MessInboxStatus;
-	public readonly errorMessage: string | null;
 
 	constructor(props: MessInboxJobProps) {
 		this.id = props.id;
-		this.messageId = props.messageId;
 		this.senderJid = props.senderJid;
 		this.messageType = props.messageType;
 		this.textBody = props.textBody;
@@ -42,7 +42,6 @@ export class MessInboxJob {
 		this.sentAt = props.sentAt;
 		this.attemptCount = props.attemptCount;
 		this.status = props.status;
-		this.errorMessage = props.errorMessage ?? null;
 	}
 }
 
