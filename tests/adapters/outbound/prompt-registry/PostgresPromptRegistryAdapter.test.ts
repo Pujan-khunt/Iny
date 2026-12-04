@@ -181,5 +181,21 @@ describe("PostgresPromptRegistryAdapter", () => {
 				"Prompt tampering detected: prompt on disk was modified without bumping version number",
 			);
 		});
+
+		it("throws when prompts directory does not exist", async () => {
+			const missingDir = path.join(tempDir, "does-not-exist");
+
+			await expect(adapter.syncFromDisk(missingDir)).rejects.toThrow(
+				`Prompts directory does not exist: ${missingDir}`,
+			);
+		});
+
+		it("throws when prompts directory contains no versioned prompt files", async () => {
+			fs.writeFileSync(path.join(tempDir, "README.md"), "# Empty prompts dir");
+
+			await expect(adapter.syncFromDisk(tempDir)).rejects.toThrow(
+				`No versioned prompt files found in directory: ${tempDir}`,
+			);
+		});
 	});
 });

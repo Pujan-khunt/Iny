@@ -75,7 +75,11 @@ export class PostgresPromptRegistryAdapter implements PromptRegistryPort {
 	}
 
 	async syncFromDisk(promptsDir: string): Promise<void> {
-		for (const file of scanDiskPrompts(promptsDir)) {
+		const files = scanDiskPrompts(promptsDir);
+		if (files.length === 0) {
+			throw new Error(`No versioned prompt files found in directory: ${promptsDir}`);
+		}
+		for (const file of files) {
 			await syncPromptRecord(this.db, file, (p) =>
 				this.cachePrompt(file.subsystem, file.name, p.id, p.promptText, p.version, p.sha256),
 			);

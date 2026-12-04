@@ -38,6 +38,9 @@ COPY --from=builder /app/dist ./dist
 # Copy Drizzle SQL migrations and journal for startup migrator
 COPY drizzle/ ./drizzle/
 
+# Copy versioned LLM prompts for startup prompt registry sync
+COPY prompts/ ./prompts/
+
 # Switch to unprivileged non-root user built into the node base image
 USER node
 

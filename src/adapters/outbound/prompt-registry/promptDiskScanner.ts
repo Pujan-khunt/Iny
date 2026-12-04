@@ -32,7 +32,9 @@ export function parsePromptFile(raw: string): { body: string; changelog: string[
 }
 
 export function scanDiskPrompts(promptsDir: string): DiskPromptFile[] {
-	if (!fs.existsSync(promptsDir)) return [];
+	if (!fs.existsSync(promptsDir)) {
+		throw new Error(`Prompts directory does not exist: ${promptsDir}`);
+	}
 	const results: DiskPromptFile[] = [];
 	for (const entry of fs.readdirSync(promptsDir, { withFileTypes: true })) {
 		if (entry.isDirectory()) {
