@@ -10,8 +10,7 @@ import {
 	parseMealSwapPayload,
 } from "../entities/MessAnnouncementEntity";
 import { daysBetweenISODates, getISTDateString, isValidISODate } from "../utils/Temporal";
-
-const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
+import { NON_VEG_REGEX, normalizeDishName } from "./MessPipelineHelpers";
 
 export class MessPipelinePass4Gate {
 	execute(ctx: PipelineContext): void {
@@ -34,12 +33,16 @@ export class MessPipelinePass4Gate {
 			throw new Error("Meal slot must contain at least one dish item");
 		}
 		let hasNonVeg = false;
+		const normalizedItems: string[] = [];
 		for (const item of slot.items) {
 			if (typeof item !== "string" || item.trim().length === 0) {
 				throw new Error("Dish items must be non-empty strings");
 			}
-			if (NON_VEG_REGEX.test(item)) hasNonVeg = true;
+			const normalized = normalizeDishName(item);
+			if (NON_VEG_REGEX.test(normalized)) hasNonVeg = true;
+			normalizedItems.push(normalized);
 		}
+		slot.items = normalizedItems;
 		this.validateTemporalBounds(slot.mealDate, sentAt);
 		return hasNonVeg;
 	}
@@ -54,7 +57,7 @@ export class MessPipelinePass4Gate {
 		for (const slot of menu.slots) {
 			if (this.validateSlot(slot, ctx.job.sentAt)) hasNonVeg = true;
 		}
-		if (hasNonVeg) menu.vendor = "cheftalk_regular";
+		if (hasNonVeg && menu.vendor === "cheftalk_jain") menu.vendor = "cheftalk_regular";
 	}
 
 	private synthesizeReciprocalSwaps(announcements: Pass1AnnouncementItem[]): void {

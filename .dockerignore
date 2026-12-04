@@ -9,6 +9,7 @@ dist/
 
 # Development & Testing
 tests/
+assets/
 coverage/
 .superpowers/
 

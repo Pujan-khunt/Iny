@@ -1,5 +1,5 @@
 {
-  "id": "d26ecc3b-6939-4ef5-a58d-81a41e2a3511",
+  "id": "95ce6e0f-6aaa-4e6f-83a1-53c7df13a3b9",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1029,8 +1029,8 @@
           "notNull": true,
           "default": "now()"
         },
-        "retired_at": {
-          "name": "retired_at",
+        "superseded_at": {
+          "name": "superseded_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -1169,7 +1169,7 @@
         },
         "chk_mess_meals_lifecycle": {
           "name": "chk_mess_meals_lifecycle",
-          "value": "(\"mess_meals\".\"status\" = 'active' AND \"mess_meals\".\"retired_at\" IS NULL AND \"mess_meals\".\"superseded_by\" IS NULL) OR (\"mess_meals\".\"status\" = 'superseded' AND \"mess_meals\".\"retired_at\" IS NOT NULL AND \"mess_meals\".\"superseded_by\" IS NOT NULL)"
+          "value": "(\"mess_meals\".\"status\" = 'active' AND \"mess_meals\".\"superseded_at\" IS NULL AND \"mess_meals\".\"superseded_by\" IS NULL) OR (\"mess_meals\".\"status\" = 'superseded' AND \"mess_meals\".\"superseded_at\" IS NOT NULL AND \"mess_meals\".\"superseded_by\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false

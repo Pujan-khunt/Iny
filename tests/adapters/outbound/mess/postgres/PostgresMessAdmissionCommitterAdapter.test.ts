@@ -143,7 +143,7 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 			expect(baselineRows).toHaveLength(1);
 			expect(baselineRows[0]?.status).toBe("superseded");
 			expect(baselineRows[0]?.supersededBy).toBe(targetWamid);
-			expect(baselineRows[0]?.retiredAt).not.toBeNull();
+			expect(baselineRows[0]?.supersededAt).not.toBeNull();
 
 			// Verify newly inserted active slots
 			const newSlots = await db

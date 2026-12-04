@@ -147,7 +147,7 @@ export const messMeals = pgTable(
 		items: text("items").array().notNull(),
 		status: messMealStatusEnum("status").notNull().default("active"),
 		ingestedAt: tzNow("ingested_at"),
-		retiredAt: tz("retired_at"),
+		supersededAt: tz("superseded_at"),
 		supersededBy: varchar("superseded_by", { length: 64 }).references(fkInbox, {
 			onDelete: "restrict",
 		}),
@@ -159,7 +159,7 @@ export const messMeals = pgTable(
 		check("chk_mess_meals_items_non_empty", sql`cardinality(${t.items}) > 0`),
 		check(
 			"chk_mess_meals_lifecycle",
-			sql`(${t.status} = 'active' AND ${t.retiredAt} IS NULL AND ${t.supersededBy} IS NULL) OR (${t.status} = 'superseded' AND ${t.retiredAt} IS NOT NULL AND ${t.supersededBy} IS NOT NULL)`,
+			sql`(${t.status} = 'active' AND ${t.supersededAt} IS NULL AND ${t.supersededBy} IS NULL) OR (${t.status} = 'superseded' AND ${t.supersededAt} IS NOT NULL AND ${t.supersededBy} IS NOT NULL)`,
 		),
 		index("idx_mess_meals_message_id").on(t.messageId),
 		index("idx_mess_meals_superseded_by")

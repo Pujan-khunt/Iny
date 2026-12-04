@@ -128,10 +128,10 @@ CREATE TABLE "mess_meals" (
 	"items" text[] NOT NULL,
 	"status" "mess_meal_status" DEFAULT 'active' NOT NULL,
 	"ingested_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"retired_at" timestamp with time zone,
+	"superseded_at" timestamp with time zone,
 	"superseded_by" varchar(64),
 	CONSTRAINT "chk_mess_meals_items_non_empty" CHECK (cardinality("mess_meals"."items") > 0),
-	CONSTRAINT "chk_mess_meals_lifecycle" CHECK (("mess_meals"."status" = 'active' AND "mess_meals"."retired_at" IS NULL AND "mess_meals"."superseded_by" IS NULL) OR ("mess_meals"."status" = 'superseded' AND "mess_meals"."retired_at" IS NOT NULL AND "mess_meals"."superseded_by" IS NOT NULL))
+	CONSTRAINT "chk_mess_meals_lifecycle" CHECK (("mess_meals"."status" = 'active' AND "mess_meals"."superseded_at" IS NULL AND "mess_meals"."superseded_by" IS NULL) OR ("mess_meals"."status" = 'superseded' AND "mess_meals"."superseded_at" IS NOT NULL AND "mess_meals"."superseded_by" IS NOT NULL))
 );
 --> statement-breakpoint
 ALTER TABLE "mess_announcements" ADD CONSTRAINT "mess_announcements_message_id_mess_inbox_id_fk" FOREIGN KEY ("message_id") REFERENCES "public"."mess_inbox"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

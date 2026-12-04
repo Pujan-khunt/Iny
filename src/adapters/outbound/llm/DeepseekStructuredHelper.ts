@@ -34,6 +34,15 @@ export function parseJsonContent<T>(content: string | null | undefined): T | und
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JSON_KEYWORD_REGEX = /\bjson\b/i;
+const JSON_FORMAT_FALLBACK = "\n\nRespond with a valid JSON object.";
+
+function ensureJsonKeyword(systemPrompt: string, prompt: string): string {
+	if (JSON_KEYWORD_REGEX.test(systemPrompt) || JSON_KEYWORD_REGEX.test(prompt)) {
+		return systemPrompt;
+	}
+	return `${systemPrompt}${JSON_FORMAT_FALLBACK}`;
+}
 
 /**
  * Inspects image buffer magic bytes to determine its MIME type for base64 data URLs.
@@ -71,7 +80,7 @@ export function buildStructuredMessages(
 	images?: Buffer[],
 ): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
 	const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-		{ role: "system", content: systemPrompt },
+		{ role: "system", content: ensureJsonKeyword(systemPrompt, prompt) },
 	];
 	if (!images || images.length === 0) {
 		messages.push({ role: "user", content: prompt });

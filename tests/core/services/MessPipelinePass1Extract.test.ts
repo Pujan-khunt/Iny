@@ -240,10 +240,39 @@ describe("MessPipelinePass1Extract", () => {
 
 			expect(ctx.extractedMenu?.vendor).toBe("cheftalk_jain");
 		});
+
+		it("preserves tcb vendor even when non-veg dishes are present", async () => {
+			const tcbMenuWithNonVeg = {
+				vendor: "tcb",
+				slots: [
+					{
+						mealDate: "2026-11-30",
+						mealSlot: "breakfast",
+						items: ["Poha", "Boiled Eggs", "Tea / Coffee"],
+					},
+					{
+						mealDate: "2026-12-02",
+						mealSlot: "dinner",
+						items: ["Chicken Curry", "Steam Rice"],
+					},
+				],
+			};
+
+			const llm = createMockLlm({ data: tcbMenuWithNonVeg });
+			const promptRegistry = createMockPromptRegistry();
+			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
+
+			const ctx = new PipelineContext(createJob());
+			ctx.classification = "menu";
+
+			await pass1.execute(ctx);
+
+			expect(ctx.extractedMenu?.vendor).toBe("tcb");
+		});
 	});
 
 	describe("Route B: Announcement Extraction", () => {
-		it("extracts compound announcements array with batch and date typo normalization", async () => {
+		it("extracts compound announcements array with batch expansion and date typo normalization", async () => {
 			const compoundAnnouncementData = {
 				announcements: [
 					{
@@ -252,7 +281,7 @@ describe("MessPipelinePass1Extract", () => {
 						mealSlot: "lunch",
 						vendor: null,
 						details: {
-							hostelBatches: ["2024 batch", "2023 A"],
+							hostelBatches: ["2024 batch", "2025 A,C"],
 							collegeBatches: ["2025 group", "ALL_OTHER_BATCHES"],
 							note: "Seating split due to event",
 						},
@@ -276,7 +305,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob({
-				textBody: "Oct 18: Lunch in hostel for 2024 and 2023 A. Lunch extended till 3 PM.",
+				textBody: "Oct 18: Lunch in hostel for 2024 and 2025 A,C. Lunch extended till 3 PM.",
 				sentAt: new Date("2026-10-17T12:00:00Z"),
 			});
 			const ctx = new PipelineContext(job);
@@ -293,7 +322,7 @@ describe("MessPipelinePass1Extract", () => {
 			const split = ctx.extractedAnnouncements?.announcements[0];
 			expect(split?.announcementType).toBe("location_split");
 			expect(split?.mealDate).toBe("2026-10-18");
-			expect((split?.details as any).hostelBatches).toEqual(["2028", "2027 A"]);
+			expect((split?.details as any).hostelBatches).toEqual(["2028", "2029 A", "2029 C"]);
 			expect((split?.details as any).collegeBatches).toEqual(["2029", "ALL_OTHER_BATCHES"]);
 
 			const timing = ctx.extractedAnnouncements?.announcements[1];

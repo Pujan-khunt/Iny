@@ -41,25 +41,40 @@ describe("DeepseekStructuredHelper", () => {
 
 	describe("buildStructuredMessages", () => {
 		it("builds string user content when images are omitted or empty", () => {
-			expect(buildStructuredMessages("sys", "usr")).toEqual([
-				{ role: "system", content: "sys" },
+			expect(buildStructuredMessages("Return JSON", "usr")).toEqual([
+				{ role: "system", content: "Return JSON" },
 				{ role: "user", content: "usr" },
 			]);
-			expect(buildStructuredMessages("sys", "usr", [])).toEqual([
-				{ role: "system", content: "sys" },
+			expect(buildStructuredMessages("Return JSON", "usr", [])).toEqual([
+				{ role: "system", content: "Return JSON" },
 				{ role: "user", content: "usr" },
 			]);
 		});
 
+		it("appends a JSON instruction when neither systemPrompt nor prompt mentions json", () => {
+			expect(buildStructuredMessages("sys", "usr")).toEqual([
+				{ role: "system", content: "sys\n\nRespond with a valid JSON object." },
+				{ role: "user", content: "usr" },
+			]);
+			expect(buildStructuredMessages("Return json", "usr")).toEqual([
+				{ role: "system", content: "Return json" },
+				{ role: "user", content: "usr" },
+			]);
+			expect(buildStructuredMessages("sys", "Respond as JSON")).toEqual([
+				{ role: "system", content: "sys" },
+				{ role: "user", content: "Respond as JSON" },
+			]);
+		});
+
 		it("encodes each image buffer using its detected MIME type", () => {
-			const messages = buildStructuredMessages("sys", "Read this menu", [
+			const messages = buildStructuredMessages("Return JSON", "Read this menu", [
 				JPEG_BUF,
 				PNG_BUF,
 				WEBP_BUF,
 			]);
 
 			expect(messages).toHaveLength(2);
-			expect(messages[0]).toEqual({ role: "system", content: "sys" });
+			expect(messages[0]).toEqual({ role: "system", content: "Return JSON" });
 			expect(messages[1]).toEqual({
 				role: "user",
 				content: [

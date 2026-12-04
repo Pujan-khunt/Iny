@@ -10,10 +10,30 @@ import type {
 	PipelineContext,
 } from "../entities/PipelineContext";
 import type { StructuredLLMResponse } from "../ports/LLMPort";
-import { BatchTokenNormalizer } from "./BatchTokenNormalizer";
+import { expandBatchTokens } from "./BatchTokenNormalizer";
 import { calculateStepCostUsd, type StepTelemetry, type StepTokens } from "./ExecutionAccumulator";
 
-const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
+export const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
+
+/**
+ * Normalizes a dish label into consistent Title Case, collapsing extra whitespace
+ * and normalizing spacing around parentheses while preserving lowercase `'s` possessives
+ * and parenthetical quantity tags such as `(2pcs)`.
+ */
+export function normalizeDishName(raw: string): string {
+	const collapsed = raw
+		.trim()
+		.replace(/\s+/g, " ")
+		.replace(/\(\s+/g, "(")
+		.replace(/\s+\)/g, ")")
+		.replace(/([a-z0-9])\(/gi, "$1 (");
+	return collapsed
+		.toLowerCase()
+		.replace(
+			/(^|[\s/(\-+&,])([a-z])/g,
+			(_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`,
+		);
+}
 
 export interface RecordStepParams {
 	readonly stepNumber: number;
@@ -93,7 +113,7 @@ export function normalizeMenuExtraction(
 	const hasNonVeg = (data.slots ?? []).some((slot) =>
 		slot.items?.some((item) => NON_VEG_REGEX.test(item)),
 	);
-	if (hasNonVeg) {
+	if (hasNonVeg && data.vendor === "cheftalk_jain") {
 		data.vendor = "cheftalk_regular";
 	}
 	return data;
@@ -110,10 +130,10 @@ export function normalizeAnnouncementExtraction(
 			details.peerDate = normalizeDateTypo(details.peerDate, sentYear);
 		}
 		if (details?.hostelBatches) {
-			details.hostelBatches = details.hostelBatches.map(BatchTokenNormalizer.normalize);
+			details.hostelBatches = expandBatchTokens(details.hostelBatches);
 		}
 		if (details?.collegeBatches) {
-			details.collegeBatches = details.collegeBatches.map(BatchTokenNormalizer.normalize);
+			details.collegeBatches = expandBatchTokens(details.collegeBatches);
 		}
 	}
 	return items;

@@ -232,6 +232,56 @@ describe("MessPipelinePass4Gate", () => {
 			gate.execute(ctx);
 			expect(ctx.extractedMenu.vendor).toBe("cheftalk_jain");
 		});
+
+		it("preserves tcb vendor when non-veg dishes are present", () => {
+			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			ctx.classification = "menu";
+			ctx.extractedMenu = {
+				vendor: "tcb",
+				slots: [
+					{
+						mealDate: "2026-11-20",
+						mealSlot: "breakfast",
+						items: ["Poha", "Boiled Eggs", "Chicken Sausage"],
+					},
+				],
+			};
+
+			gate.execute(ctx);
+			expect(ctx.extractedMenu.vendor).toBe("tcb");
+		});
+
+		it("normalizes dish item casing and punctuation spacing into consistent Title Case", () => {
+			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			ctx.classification = "menu";
+			ctx.extractedMenu = {
+				vendor: "cheftalk_regular",
+				slots: [
+					{
+						mealDate: "2026-11-20",
+						mealSlot: "breakfast",
+						items: [
+							"POORI",
+							"VADA PAV (2PCS )",
+							"EGG CURRY(1PCS)",
+							"UPMA (LIMITED)",
+							"  tea / coffee  ",
+							"Chef's Special",
+						],
+					},
+				],
+			};
+
+			gate.execute(ctx);
+			expect(ctx.extractedMenu.slots[0]?.items).toEqual([
+				"Poori",
+				"Vada Pav (2pcs)",
+				"Egg Curry (1pcs)",
+				"Upma (Limited)",
+				"Tea / Coffee",
+				"Chef's Special",
+			]);
+		});
 	});
 
 	describe("Announcement Route Validation", () => {
@@ -266,6 +316,55 @@ describe("MessPipelinePass4Gate", () => {
 			};
 
 			expect(() => gate.execute(ctx)).not.toThrow();
+		});
+
+		it("expands compound batch tokens in location_split and rejects unknown batches", () => {
+			const validCtx = new PipelineContext(createJob({ sentAt: new Date("2026-12-04T10:00:00Z") }));
+			validCtx.classification = "announcement";
+			validCtx.extractedAnnouncements = {
+				announcements: [
+					{
+						announcementType: "location_split",
+						mealDate: "2026-12-04",
+						mealSlot: "lunch",
+						vendor: null,
+						details: {
+							hostelBatches: ["ALL_OTHER_BATCHES"],
+							collegeBatches: ["2030", "2029 A,C"],
+							note: null,
+						},
+					},
+				],
+			};
+
+			gate.execute(validCtx);
+			expect(validCtx.extractedAnnouncements.announcements[0]?.details).toEqual({
+				hostelBatches: ["ALL_OTHER_BATCHES"],
+				collegeBatches: ["2030", "2029 A", "2029 C"],
+				note: null,
+			});
+
+			const invalidCtx = new PipelineContext(
+				createJob({ sentAt: new Date("2026-12-04T10:00:00Z") }),
+			);
+			invalidCtx.classification = "announcement";
+			invalidCtx.extractedAnnouncements = {
+				announcements: [
+					{
+						announcementType: "location_split",
+						mealDate: "2026-12-04",
+						mealSlot: "lunch",
+						vendor: null,
+						details: {
+							hostelBatches: ["2028 D"],
+							collegeBatches: ["ALL_OTHER_BATCHES"],
+							note: null,
+						},
+					},
+				],
+			};
+
+			expect(() => gate.execute(invalidCtx)).toThrow(/Invalid batch token: "2028 D"/);
 		});
 
 		it("rejects invalid location_split announcement with no batches", () => {

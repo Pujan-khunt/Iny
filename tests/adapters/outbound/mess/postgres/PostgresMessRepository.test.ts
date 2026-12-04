@@ -52,7 +52,7 @@ describe("PostgresMessRepository", () => {
 		items: string[];
 		status?: "active" | "superseded";
 		ingestedAt?: Date;
-		retiredAt?: Date;
+		supersededAt?: Date;
 		supersededBy?: string;
 		messageId?: string;
 	}): Promise<number> {
@@ -68,7 +68,7 @@ describe("PostgresMessRepository", () => {
 				items: params.items,
 				status: params.status ?? "active",
 				ingestedAt,
-				retiredAt: params.retiredAt ?? null,
+				supersededAt: params.supersededAt ?? null,
 				supersededBy: params.supersededBy ?? null,
 			})
 			.returning({ id: messMeals.id });
@@ -126,8 +126,8 @@ describe("PostgresMessRepository", () => {
 	});
 
 	it("ignores superseded meal rows and returns only active menus", async () => {
-		const retiredAt = new Date("2026-10-28T05:00:00Z");
-		const supersedingMessageId = await seedInboxMessage(retiredAt);
+		const supersededAt = new Date("2026-10-28T05:00:00Z");
+		const supersedingMessageId = await seedInboxMessage(supersededAt);
 		await seedMeal({
 			mealDate: "2026-10-28",
 			mealSlot: "lunch",
@@ -135,7 +135,7 @@ describe("PostgresMessRepository", () => {
 			items: ["Old Rajma", "Old Rice"],
 			status: "superseded",
 			ingestedAt: new Date("2026-10-28T04:00:00Z"),
-			retiredAt,
+			supersededAt,
 			supersededBy: supersedingMessageId,
 		});
 		const activeId = await seedMeal({
@@ -144,7 +144,7 @@ describe("PostgresMessRepository", () => {
 			vendor: "cheftalk_regular",
 			items: ["Paneer Kadai", "Jeera Rice", "Roti"],
 			status: "active",
-			ingestedAt: retiredAt,
+			ingestedAt: supersededAt,
 			messageId: supersedingMessageId,
 		});
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
 import { eq } from "drizzle-orm";
 import { PostgresPromptRegistryAdapter } from "../../../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
+import { scanDiskPrompts } from "../../../../src/adapters/outbound/prompt-registry/promptDiskScanner";
 import { promptVersions } from "../../../../src/adapters/outbound/prompt-registry/postgres/schema";
 import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
 
@@ -196,6 +197,67 @@ describe("PostgresPromptRegistryAdapter", () => {
 			await expect(adapter.syncFromDisk(tempDir)).rejects.toThrow(
 				`No versioned prompt files found in directory: ${tempDir}`,
 			);
+		});
+
+		it("registers multiple versions from disk and serves the highest version", async () => {
+			const subsystemDir = path.join(tempDir, "food_ingestion");
+			fs.mkdirSync(subsystemDir, { recursive: true });
+			fs.writeFileSync(
+				path.join(subsystemDir, "verify.v1.md"),
+				[
+					"---",
+					"subsystem: food_ingestion",
+					"name: verify",
+					"version: 1",
+					'changelog: "Initial verifier"',
+					"---",
+					"Verify prompt v1.",
+				].join("\n"),
+			);
+			fs.writeFileSync(
+				path.join(subsystemDir, "verify.v2.md"),
+				[
+					"---",
+					"subsystem: food_ingestion",
+					"name: verify",
+					"version: 2",
+					'changelog: "Prefer media over caption"',
+					"---",
+					"Verify prompt v2.",
+				].join("\n"),
+			);
+
+			await adapter.syncFromDisk(tempDir);
+
+			const rows = await db.select().from(promptVersions).where(eq(promptVersions.name, "verify"));
+			expect(rows).toHaveLength(2);
+
+			const active = await adapter.getPrompt("food_ingestion", "verify");
+			expect(active.version).toBe(2);
+			expect(active.promptText).toBe("Verify prompt v2.");
+		});
+
+		it("ensures every latest production mess_ingestion prompt mentions JSON", () => {
+			const files = scanDiskPrompts(path.join(process.cwd(), "prompts"));
+			const latestByPrompt = new Map<string, (typeof files)[number]>();
+			for (const file of files) {
+				const key = `${file.subsystem}:${file.name}`;
+				const current = latestByPrompt.get(key);
+				if (!current || file.version > current.version) {
+					latestByPrompt.set(key, file);
+				}
+			}
+
+			expect([...latestByPrompt.keys()].sort()).toEqual([
+				"mess_ingestion:classify",
+				"mess_ingestion:extract_announcement",
+				"mess_ingestion:extract_menu",
+				"mess_ingestion:repair",
+				"mess_ingestion:verify",
+			]);
+			for (const [key, prompt] of latestByPrompt.entries()) {
+				expect(prompt.body, `${key} v${prompt.version} must mention JSON`).toMatch(/\bjson\b/i);
+			}
 		});
 	});
 });

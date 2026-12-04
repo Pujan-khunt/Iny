@@ -66,11 +66,11 @@ export class PostgresMessAdmissionCommitterAdapter implements MessAdmissionCommi
 		if (!ctx.extractedMenu) return;
 		await tx.delete(messMeals).where(eq(messMeals.messageId, id));
 		const { vendor, slots } = ctx.extractedMenu;
-		const retiredAt = new Date();
+		const supersededAt = new Date();
 		for (const s of slots) {
 			await tx
 				.update(messMeals)
-				.set({ status: "superseded", supersededBy: id, retiredAt })
+				.set({ status: "superseded", supersededBy: id, supersededAt })
 				.where(
 					and(
 						eq(messMeals.mealDate, s.mealDate),

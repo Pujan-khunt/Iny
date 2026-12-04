@@ -5,9 +5,9 @@
  */
 
 import type { MealSlot } from "./MessMeal";
-import { normalizeBatchToken, parseBatchToken } from "../services/BatchTokenNormalizer";
+import { normalizeBatchToken, parseBatchTokens } from "../services/BatchTokenNormalizer";
 
-export { normalizeBatchToken, parseBatchToken };
+export { normalizeBatchToken };
 
 export interface LocationSplitPayload {
 	hostelBatches: string[];
@@ -80,8 +80,8 @@ export function parseLocationSplitPayload(raw: unknown): LocationSplitPayload {
 	if (!Array.isArray(obj.hostelBatches) || !Array.isArray(obj.collegeBatches)) {
 		throw new Error("location_split requires hostelBatches and collegeBatches arrays");
 	}
-	const hostelBatches = obj.hostelBatches.map(parseBatchToken);
-	const collegeBatches = obj.collegeBatches.map(parseBatchToken);
+	const hostelBatches = parseBatchTokens(obj.hostelBatches);
+	const collegeBatches = parseBatchTokens(obj.collegeBatches);
 	if (hostelBatches.length === 0 && collegeBatches.length === 0) {
 		throw new Error("At least one venue must contain batch assignments");
 	}
