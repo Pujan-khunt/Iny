@@ -64,6 +64,8 @@ describe("SystemPrompt Subsystem", () => {
 	it("documents uniform vendor alias mapping and default mess preference rules", () => {
 		expect(MESS_ROUTING_RULES).toContain("cheftalk_regular");
 		expect(MESS_ROUTING_RULES).toContain("set_default_mess");
+		expect(MESS_ROUTING_RULES).toContain('vendor: "all"');
+		expect(MESS_ROUTING_RULES).toContain("caller's default mess");
 		expect(SYSTEM_PROMPT).toContain("set_default_mess");
 	});
 

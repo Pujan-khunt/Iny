@@ -11,8 +11,8 @@ describe("Mess Tool Descriptions and Schemas", () => {
 	it("DisplayMessCardTool documents slot and upcoming rollover handling and single-call terminal nature", () => {
 		const tool = new DisplayMessCardTool(dummyRepo, dummyPresenter);
 		expect(tool.description).toContain("upcoming meal rollover");
-		expect(tool.description).toContain("(1) Slot query");
-		expect(tool.description).toContain("(2) Single-vendor slot");
+		expect(tool.description).toContain("(1) Explicit all-vendor slot digest");
+		expect(tool.description).toContain("(2) Single-vendor or default-mess slot");
 		expect(tool.description).toContain("(3) Generic menu or single-vendor menu");
 		expect(tool.description).toContain("(4) Full day menu");
 		expect(tool.description).toContain("terminal");
@@ -34,6 +34,9 @@ describe("Mess Tool Descriptions and Schemas", () => {
 		expect(schema.properties?.mealSlot?.description).toContain("all");
 		expect(schema.properties?.mealSlot?.description).toContain("upcoming");
 		expect(schema.properties?.vendor?.description).toContain("The Craving Brew / Uniworld");
+		expect(schema.properties?.vendor?.description).toContain(
+			'"all" ONLY when the user explicitly asks',
+		);
 	});
 
 	it("QueryMessDetailsTool documents dietary analytical query scope", () => {

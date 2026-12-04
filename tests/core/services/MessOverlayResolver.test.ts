@@ -63,6 +63,65 @@ describe("findMatchingDishIndex", () => {
 	])("$label -> index $expected", ({ target, expected }) => {
 		expect(findMatchingDishIndex(menu, target)).toBe(expected);
 	});
+
+	it.each([
+		{
+			label: "Hindi transliteration drift (Gobhi vs Gobi)",
+			items: ["Aloo Gobi Capsicum", "Dal Tadka"],
+			target: "Aloo Gobhi Capsicum",
+			expected: 0,
+		},
+		{
+			label: "aspiration/spelling variant (Bhature vs Bathura)",
+			items: ["Chole Bathura", "Pickle"],
+			target: "Chole Bhature",
+			expected: 0,
+		},
+		{
+			label: "token reorder + mutter/matar canonicalization",
+			items: ["Malai Methi Mutter", "Roti"],
+			target: "Methi Malai Matar",
+			expected: 0,
+		},
+		{
+			label: "portion suffix stripped (2 Ps)",
+			items: ["Mendu Vada 2 Ps", "Sambar"],
+			target: "Medu Vada",
+			expected: 0,
+		},
+		{
+			label: "parenthesized portion suffix stripped (( 2 PCS ))",
+			items: ["Mendu Vada ( 2 PCS )", "Chutney"],
+			target: "Medu Vada",
+			expected: 0,
+		},
+		{
+			label: "aspiration variant (Chapati vs Chapathi)",
+			items: ["Chapathi", "Rice"],
+			target: "Chapati",
+			expected: 0,
+		},
+		{
+			label: "portion suffix stripped (- 1 serving)",
+			items: ["Carrot Halwa- 1 serving", "Milk"],
+			target: "Carrot Halwa",
+			expected: 0,
+		},
+		{
+			label: "single-char OCR/typo on len >= 5 token (Loriya vs Lobiya)",
+			items: ["Loriya Masala", "Jeera Rice"],
+			target: "Lobiya Masala",
+			expected: 0,
+		},
+		{
+			label: "false-positive guard: 4-char Curd does not match Veg Curry",
+			items: ["Veg Curry", "Steamed Rice"],
+			target: "Curd",
+			expected: -1,
+		},
+	])("$label -> index $expected", ({ items, target, expected }) => {
+		expect(findMatchingDishIndex(items, target)).toBe(expected);
+	});
 });
 
 describe("formatTimingAdjustment", () => {
@@ -145,6 +204,36 @@ describe("mergeLocationSplits (Option 4B)", () => {
 });
 
 describe("resolveMealOverlays", () => {
+	it("replaces dish with transliteration drift (Aloo Gobhi Capsicum -> Aloo Gobi Capsicum)", () => {
+		const result = resolveMealOverlays({
+			mealDate: "2026-10-28",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			baseMeals: [
+				makeMeal({
+					mealSlot: "dinner",
+					items: ["Aloo Gobi Capsicum", "Dal Tadka", "Chapathi"],
+				}),
+			],
+			announcements: [
+				makeAnnouncement(
+					10,
+					"dish_update",
+					{
+						changeType: "replacement",
+						originalItem: "Aloo Gobhi Capsicum",
+						newItem: "Paneer Butter Masala",
+					},
+					{ mealSlot: "dinner" },
+				),
+			],
+		});
+
+		expect(result.meals[0]?.items).toEqual(["Paneer Butter Masala", "Dal Tadka", "Chapathi"]);
+		expect(result.mealChanges).toHaveLength(1);
+		expect(result.mealChanges[0]?.affectedItem).toBe("Paneer Butter Masala");
+	});
+
 	it("applies replacement, cancellation, addition, and full_replacement onto items while keeping banners", () => {
 		const result = resolveMealOverlays({
 			mealDate: "2026-10-28",

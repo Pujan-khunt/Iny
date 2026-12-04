@@ -60,8 +60,44 @@ export function toPeerSlotKey(mealDate: string, mealSlot: MealSlot): string {
 	return `${mealDate}:${mealSlot}`;
 }
 
+const PORTION_ANNOTATION_REGEX =
+	/\(?\s*(?:-\s*)?\b\d+\s*(?:pcs?|ps|pieces?|servings?|nos?|cups?|plates?|bowls?|slices?|eggs?)\b\s*\)?/gi;
+
+const DISH_TOKEN_CANONICAL_MAP: Readonly<Record<string, string>> = {
+	mutter: "matar",
+	mattar: "matar",
+	panner: "paneer",
+	panir: "paneer",
+	dhal: "dal",
+	daal: "dal",
+	chhole: "chole",
+	bhature: "bhatura",
+	bathura: "bhatura",
+	bhathura: "bhatura",
+	puri: "poori",
+	parantha: "paratha",
+	sheera: "shira",
+	mendu: "medu",
+	wada: "vada",
+	uttappa: "uttapam",
+	utappam: "uttapam",
+	uthappam: "uttapam",
+	sambhar: "sambar",
+	briyani: "biryani",
+	biriyani: "biryani",
+	pulav: "pulao",
+	channa: "chana",
+	raitha: "raita",
+	khir: "kheer",
+};
+
+function stripPortionAnnotations(text: string): string {
+	const stripped = text.replace(PORTION_ANNOTATION_REGEX, " ").trim();
+	return stripped.length > 0 ? stripped : text;
+}
+
 function normalizeDishText(text: string): string {
-	return text
+	return stripPortionAnnotations(text)
 		.toLowerCase()
 		.replace(/[^a-z0-9\s]/g, " ")
 		.replace(/\s+/g, " ")
@@ -78,17 +114,73 @@ function tokenizeDishText(normalized: string): Set<string> {
 	return tokens;
 }
 
-function computeJaccardOverlap(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
-	if (a.size === 0 || b.size === 0) {
+function canonicalizeDishToken(token: string): string {
+	const mapped = DISH_TOKEN_CANONICAL_MAP[token] ?? token;
+	return mapped
+		.replace(/chh/g, "ch")
+		.replace(/bh/g, "b")
+		.replace(/dh/g, "d")
+		.replace(/gh/g, "g")
+		.replace(/kh/g, "k")
+		.replace(/ph/g, "f")
+		.replace(/th/g, "t")
+		.replace(/([a-z])\1+/g, "$1");
+}
+
+function levenshteinDistance(a: string, b: string): number {
+	const m = a.length;
+	const n = b.length;
+	let prev = Array.from({ length: n + 1 }, (_, j) => j);
+	for (let i = 1; i <= m; i++) {
+		const curr = [i];
+		for (let j = 1; j <= n; j++) {
+			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			curr.push(Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost));
+		}
+		prev = curr;
+	}
+	return prev[n];
+}
+
+function areTokensFuzzyMatch(a: string, b: string): boolean {
+	if (a === b) {
+		return true;
+	}
+	return Math.min(a.length, b.length) >= 5 && levenshteinDistance(a, b) <= 1;
+}
+
+function computeFuzzyJaccardOverlap(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+	const canonA = Array.from(new Set(Array.from(a, canonicalizeDishToken)));
+	const canonB = Array.from(new Set(Array.from(b, canonicalizeDishToken)));
+	if (canonA.length === 0 || canonB.length === 0) {
 		return 0;
 	}
+
+	const usedB = new Set<number>();
 	let intersection = 0;
-	for (const token of a) {
-		if (b.has(token)) {
+
+	for (let i = 0; i < canonA.length; i++) {
+		const exactIdx = canonB.findIndex((tok, j) => !usedB.has(j) && tok === canonA[i]);
+		if (exactIdx !== -1) {
+			usedB.add(exactIdx);
 			intersection += 1;
 		}
 	}
-	const union = a.size + b.size - intersection;
+
+	for (let i = 0; i < canonA.length; i++) {
+		if (canonB.some((tok, j) => usedB.has(j) && tok === canonA[i])) {
+			continue;
+		}
+		const fuzzyIdx = canonB.findIndex(
+			(tok, j) => !usedB.has(j) && areTokensFuzzyMatch(canonA[i], tok),
+		);
+		if (fuzzyIdx !== -1) {
+			usedB.add(fuzzyIdx);
+			intersection += 1;
+		}
+	}
+
+	const union = canonA.length + canonB.length - intersection;
 	return union === 0 ? 0 : intersection / union;
 }
 
@@ -137,7 +229,7 @@ export function findMatchingDishIndex(items: readonly string[], targetItem: stri
 		if (itemNorm.length === 0) {
 			continue;
 		}
-		const score = computeJaccardOverlap(tokenizeDishText(itemNorm), targetTokens);
+		const score = computeFuzzyJaccardOverlap(tokenizeDishText(itemNorm), targetTokens);
 		if (score >= MIN_TOKEN_OVERLAP_SCORE && score > bestOverlapScore) {
 			bestOverlapScore = score;
 			bestOverlapIdx = i;

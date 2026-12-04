@@ -36,9 +36,11 @@ const displayMessCardSchema = z.object({
 			'Meal slot: "breakfast", "lunch", or "dinner" for specific meals; "all" when the user asks for a full day menu / all slots; "upcoming" (default) for current/upcoming active meal rollover.',
 		),
 	vendor: z
-		.enum(["cheftalk_regular", "cheftalk_jain", "tcb"])
+		.enum(["cheftalk_regular", "cheftalk_jain", "tcb", "all"])
 		.optional()
-		.describe('Caterer: "cheftalk_regular", "cheftalk_jain", "tcb" (The Craving Brew / Uniworld).'),
+		.describe(
+			'Caterer: "cheftalk_regular", "cheftalk_jain", "tcb" (The Craving Brew / Uniworld), or "all" ONLY when the user explicitly asks to see all vendors/messes. Omit to use the caller\'s default mess.',
+		),
 });
 
 type DisplayMessCardInput = z.infer<typeof displayMessCardSchema>;
@@ -49,7 +51,7 @@ type DisplayMessCardInput = z.infer<typeof displayMessCardSchema>;
 export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> {
 	readonly name = "display_mess_card";
 	readonly description =
-		'Renders formatted WhatsApp mess meal cards: (1) Slot query or all vendors (e.g. "what\'s for lunch", "all vendor lunch") -> pass mealSlot and omit vendor to render all caterers in one card; (2) Single-vendor slot (e.g. "cheftalk lunch") -> pass mealSlot and vendor; (3) Generic menu or single-vendor menu (e.g. "menu", "food", "cheftalk menu") -> pass mealSlot: "upcoming" (default) for automatic cutoff and upcoming meal rollover; (4) Full day menu (e.g. "cheftalk full day menu", "all slots for cheftalk") -> pass mealSlot: "all" and vendor. Output is terminal. Call at most once per turn; never call speculatively in parallel.';
+		'Renders formatted WhatsApp mess meal cards: (1) Explicit all-vendor slot digest (e.g. "all vendor lunch", "compare all messes for dinner") -> pass mealSlot and vendor: "all" to render all caterers in one card; (2) Single-vendor or default-mess slot (e.g. "what\'s for dinner", "lunch menu", "cheftalk lunch") -> pass mealSlot and omit vendor (uses caller\'s default mess) or pass explicit vendor; (3) Generic menu or single-vendor menu (e.g. "menu", "food", "cheftalk menu") -> pass mealSlot: "upcoming" (default) for automatic cutoff, upcoming meal rollover, and caller\'s default mess; (4) Full day menu (e.g. "full day menu", "cheftalk full day menu") -> pass mealSlot: "all" (always single-vendor: explicit vendor or caller\'s default mess; vendor: "all" falls back to caller\'s default mess). Output is terminal. Call at most once per turn; never call speculatively in parallel.';
 	readonly schema = displayMessCardSchema as typeof displayMessCardSchema & Record<string, unknown>;
 
 	private readonly userIdentity?: UserIdentityPort;
@@ -73,7 +75,10 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 	): Promise<ToolResult> {
 		const now = this.getCurrentTime();
 		if (args.mealSlot === "all") {
-			const vendor = args.vendor ?? (await this.resolveUserDefaultVendor(context?.userId));
+			const vendor: Vendor =
+				args.vendor && args.vendor !== "all"
+					? args.vendor
+					: await this.resolveUserDefaultVendor(context?.userId);
 			return this.handleFullDay(args.mealDate, vendor, now);
 		}
 		return this.handleSlotQuery(args, now, context);
@@ -107,11 +112,10 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 		now: Date,
 		context?: ToolExecutionContext,
 	): Promise<ToolResult> {
-		const userDefault = this.userIdentity
-			? await this.resolveUserDefaultVendor(context?.userId)
-			: undefined;
-		const isUpcoming = args.mealSlot === "upcoming";
-		const vendor = args.vendor ?? (isUpcoming ? userDefault : undefined);
+		const userDefault = await this.resolveUserDefaultVendor(context?.userId);
+		const vendor: Vendor | undefined =
+			args.vendor === "all" ? undefined : (args.vendor ?? userDefault);
+		const tipUserDefault = this.userIdentity ? userDefault : undefined;
 		const { targetDate, targetSlot } = this.resolveSlotTarget(args, now);
 		const res = await this.messRepository.getResolvedMeal({
 			mealDate: targetDate,
@@ -134,7 +138,7 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 
 		const ended = isMealEnded(targetDate, targetSlot, now);
 		const content = vendor
-			? this.presenter.renderSingleVendorSlotDetail(res, vendor, ended, userDefault, now)
+			? this.presenter.renderSingleVendorSlotDetail(res, vendor, ended, tipUserDefault, now)
 			: this.presenter.renderMultiVendorSlotDigest(res, ended, now);
 
 		return { content, isTerminal: true };

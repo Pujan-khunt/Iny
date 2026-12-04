@@ -65,7 +65,7 @@ describe("DisplayMessCardTool", () => {
 	});
 
 	describe("Quadrant 1: Multi-Vendor Slot Digest", () => {
-		it("executes Q1 when mealSlot is provided and vendor is omitted", async () => {
+		it("executes Q1 when mealSlot is provided and vendor is 'all'", async () => {
 			// 12:00 PM IST on 2026-10-08
 			const noonIST = new Date("2026-10-08T06:30:00Z");
 			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => noonIST);
@@ -73,6 +73,7 @@ describe("DisplayMessCardTool", () => {
 			const result = await tool.execute({
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
+				vendor: "all",
 			});
 
 			expect(result.isTerminal).toBe(true);
@@ -86,7 +87,7 @@ describe("DisplayMessCardTool", () => {
 			});
 		});
 
-		it("executes Q1 multi-vendor slot digest when mealSlot is provided and vendor is omitted even if userIdentity is present", async () => {
+		it("executes Q1 multi-vendor slot digest when vendor is 'all' even if userIdentity is present", async () => {
 			const noonIST = new Date("2026-10-08T06:30:00Z");
 			const mockUserIdentity: UserIdentityPort = {
 				findOrCreateUser: vi.fn(),
@@ -105,6 +106,7 @@ describe("DisplayMessCardTool", () => {
 				{
 					mealDate: "2026-10-08",
 					mealSlot: "lunch",
+					vendor: "all",
 				},
 				{ userId: 42 },
 			);
@@ -132,6 +134,7 @@ describe("DisplayMessCardTool", () => {
 			const result = await tool.execute({
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
+				vendor: "all",
 			});
 
 			expect(result.isTerminal).toBe(true);
@@ -140,6 +143,39 @@ describe("DisplayMessCardTool", () => {
 	});
 
 	describe("Quadrant 2: Single-Vendor Slot Detail", () => {
+		it("renders caller's defaultVendor when mealSlot is provided and vendor is omitted", async () => {
+			const noonIST = new Date("2026-10-08T06:30:00Z");
+			const mockUserIdentity: UserIdentityPort = {
+				findOrCreateUser: vi.fn(),
+				getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
+				setDefaultVendor: vi.fn(),
+			};
+
+			const tool = new DisplayMessCardTool(
+				mockMessRepo,
+				defaultMessCardPresenter,
+				mockUserIdentity,
+				() => noonIST,
+			);
+
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					mealSlot: "lunch",
+				},
+				{ userId: 42 },
+			);
+
+			expect(result.isTerminal).toBe(true);
+			expect(result.content).toContain("🍽️ *TCB Lunch*\n📅 Today, Thu, 8 Oct");
+			expect(result.content).not.toContain("🍛 *Cheftalk:*");
+			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
+				mealDate: "2026-10-08",
+				mealSlot: "lunch",
+				vendor: "tcb",
+			});
+		});
+
 		it("executes Q2 when both mealSlot and vendor are provided", async () => {
 			const noonIST = new Date("2026-10-08T06:30:00Z");
 			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => noonIST);
@@ -173,7 +209,7 @@ describe("DisplayMessCardTool", () => {
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
-				vendor: undefined,
+				vendor: "cheftalk_regular",
 			});
 		});
 
@@ -187,7 +223,7 @@ describe("DisplayMessCardTool", () => {
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-09",
 				mealSlot: "breakfast",
-				vendor: undefined,
+				vendor: "cheftalk_regular",
 			});
 		});
 
@@ -398,6 +434,49 @@ describe("DisplayMessCardTool", () => {
 			});
 		});
 
+		it("falls back to caller defaultVendor when mealSlot is 'all' and vendor is 'all'", async () => {
+			const morningIST = new Date("2026-10-08T02:30:00Z");
+			const tcbFullDay: ResolvedMealInfo = {
+				...fullDayResolved,
+				meals: [
+					{
+						id: 21,
+						mealDate: "2026-10-08",
+						mealSlot: "breakfast",
+						vendor: "tcb",
+						items: ["Idli"],
+						ingestedAt: new Date(),
+					},
+				],
+			};
+			vi.mocked(mockMessRepo.getResolvedMeal).mockResolvedValue(tcbFullDay);
+
+			const mockUserIdentity: UserIdentityPort = {
+				findOrCreateUser: vi.fn(),
+				getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
+				setDefaultVendor: vi.fn(),
+			};
+
+			const tool = new DisplayMessCardTool(
+				mockMessRepo,
+				defaultMessCardPresenter,
+				mockUserIdentity,
+				() => morningIST,
+			);
+			const result = await tool.execute(
+				{ mealDate: "2026-10-08", mealSlot: "all", vendor: "all" },
+				{ userId: 42 },
+			);
+
+			expect(result.isTerminal).toBe(true);
+			expect(result.content).toContain("🍽️ *TCB Full Day Menu*");
+			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
+				mealDate: "2026-10-08",
+				vendor: "tcb",
+				mealSlot: undefined,
+			});
+		});
+
 		it("returns deterministic empty notice when no meals are loaded for requested vendor full day", async () => {
 			const morningIST = new Date("2026-10-08T02:30:00Z");
 			vi.mocked(mockMessRepo.getResolvedMeal).mockResolvedValue({
@@ -444,6 +523,7 @@ describe("DisplayMessCardTool", () => {
 			const result = await tool.execute({
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
+				vendor: "all",
 			});
 
 			expect(result.isTerminal).toBe(true);
