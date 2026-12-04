@@ -2,8 +2,29 @@ import { describe, it, expect, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import makeWASocket, { fetchLatestWaWebVersion } from "@whiskeysockets/baileys";
 import { TestClientSocketManager } from "../../../src/test-client/socket/TestClientSocketManager";
 import { TestClientConfigValues } from "../../../src/test-client/config/TestClientConfig";
+
+vi.mock("@whiskeysockets/baileys", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@whiskeysockets/baileys")>();
+	const mockMakeWASocket = vi.fn().mockReturnValue({
+		ev: { on: vi.fn() },
+	});
+	return {
+		...actual,
+		default: mockMakeWASocket,
+		makeWASocket: mockMakeWASocket,
+		fetchLatestWaWebVersion: vi.fn().mockResolvedValue({
+			version: [2, 3000, 1057286283],
+			isLatest: true,
+		}),
+		useMultiFileAuthState: vi.fn().mockResolvedValue({
+			state: {},
+			saveCreds: vi.fn(),
+		}),
+	};
+});
 
 describe("TestClientSocketManager", () => {
 	const tempAuthDir = fs.mkdtempSync(path.join(os.tmpdir(), "socket-test-auth-"));
@@ -46,5 +67,21 @@ describe("TestClientSocketManager", () => {
 		);
 
 		fs.rmSync(tempAuthDir, { recursive: true, force: true });
+	});
+
+	it("fetches latest WhatsApp Web version and passes it to makeWASocket on connect", async () => {
+		const manager = new TestClientSocketManager(
+			{ ...mockConfig, authDir: path.join(os.tmpdir(), "unused-connect-auth") },
+			mockLogger,
+		);
+
+		await manager.connect();
+
+		expect(fetchLatestWaWebVersion).toHaveBeenCalledTimes(1);
+		expect(makeWASocket).toHaveBeenCalledWith(
+			expect.objectContaining({
+				version: [2, 3000, 1057286283],
+			}),
+		);
 	});
 });

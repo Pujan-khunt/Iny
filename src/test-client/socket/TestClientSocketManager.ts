@@ -5,6 +5,7 @@ import makeWASocket, {
 	DisconnectReason,
 	WASocket,
 	proto,
+	fetchLatestWaWebVersion,
 } from "@whiskeysockets/baileys";
 import { Logger } from "pino";
 import { Boom } from "@hapi/boom";
@@ -60,7 +61,15 @@ export class TestClientSocketManager {
 		if (this.socket && this.isConnected) return this.socket;
 
 		const { state, saveCreds } = await useMultiFileAuthState(this.config.authDir);
+		const { version, isLatest, error } = await fetchLatestWaWebVersion();
+		if (!isLatest) {
+			this.logger.warn(
+				{ err: error instanceof Error ? error.message : String(error) },
+				"Could not fetch latest WhatsApp Web version; using bundled default",
+			);
+		}
 		this.socket = makeWASocket({
+			version,
 			auth: state,
 			logger: this.logger as unknown as Parameters<typeof makeWASocket>[0]["logger"],
 		});

@@ -1,5 +1,11 @@
 import readline from "node:readline";
-import makeWASocket, { useMultiFileAuthState, DisconnectReason } from "@whiskeysockets/baileys";
+import makeWASocket, {
+	useMultiFileAuthState,
+	DisconnectReason,
+	fetchLatestWaWebVersion,
+	WASocket,
+	ConnectionState,
+} from "@whiskeysockets/baileys";
 import { Boom } from "@hapi/boom";
 import pino from "pino";
 import {
@@ -36,60 +42,112 @@ async function resolvePhoneNumber(): Promise<string> {
 	});
 }
 
-function handlePairingUpdate(
-	update: any,
-	sock: any,
+const MAX_RECONNECT_ATTEMPTS = 5;
+
+function scheduleReconnect(
+	config: TestClientConfigValues,
 	phoneNumber: string,
-	authDir: string,
-	pairingState: { requested: boolean },
+	nextAttempt: number,
+	delayMs: number,
 ): void {
+	setTimeout(() => {
+		startPairingSocket(config, phoneNumber, nextAttempt).catch((err: unknown) => {
+			console.error("Reconnect failed:", err instanceof Error ? err.message : String(err));
+			process.exit(1);
+		});
+	}, delayMs);
+}
+
+async function handlePairingUpdate(
+	update: Partial<ConnectionState>,
+	sock: WASocket,
+	config: TestClientConfigValues,
+	phoneNumber: string,
+	pairingState: { requested: boolean },
+	retryAttempt: number,
+): Promise<void> {
 	const { connection, lastDisconnect, qr } = update;
 
 	if (qr && !pairingState.requested && !sock.authState.creds.registered) {
 		pairingState.requested = true;
-		setTimeout(async () => {
-			try {
-				const code = await sock.requestPairingCode(phoneNumber);
-				console.log(`\n🔑 Your WhatsApp Pairing Code is: \x1b[1m\x1b[32m${code}\x1b[0m\n`);
-				console.log(
-					"On your phone, go to WhatsApp > Linked Devices > Link a Device > Link with phone number instead, and enter this code.\n",
-				);
-			} catch (err) {
-				pairingState.requested = false;
-				const msg = err instanceof Error ? err.message : String(err);
-				console.error("Failed to request pairing code:", msg);
-			}
-		}, 1500);
+		try {
+			const code = await sock.requestPairingCode(phoneNumber);
+			console.log(`\n🔑 Your WhatsApp Pairing Code is: \x1b[1m\x1b[32m${code}\x1b[0m\n`);
+			console.log(
+				"On your phone, go to WhatsApp > Linked Devices > Link a Device > Link with phone number instead, and enter this code.\n",
+			);
+		} catch (err) {
+			pairingState.requested = false;
+			const msg = err instanceof Error ? err.message : String(err);
+			console.error("Failed to request pairing code:", msg);
+		}
 	}
 
 	if (connection === "open") {
-		console.log(`\n✅ Authenticated successfully! Credentials stored in ${authDir}`);
+		console.log(`\n✅ Authenticated successfully! Credentials stored in ${config.authDir}`);
 		process.exit(0);
 	} else if (connection === "close") {
 		const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
-		if (statusCode !== DisconnectReason.loggedOut) {
-			console.log("Connection closed, reconnecting...");
-		} else {
-			console.error("Device logged out. Please re-run login.");
+		const reason =
+			lastDisconnect?.error instanceof Error ? lastDisconnect.error.message : "unknown";
+
+		if (statusCode === DisconnectReason.loggedOut) {
+			console.error(`Device logged out (401). Clear ${config.authDir} and re-run login.`);
 			process.exit(1);
 		}
+
+		if (statusCode === DisconnectReason.restartRequired) {
+			console.log("WhatsApp requested restart (515) after pairing, reconnecting...");
+			scheduleReconnect(config, phoneNumber, 0, 500);
+			return;
+		}
+
+		if (retryAttempt >= MAX_RECONNECT_ATTEMPTS) {
+			console.error(
+				`Connection closed (status=${statusCode ?? "unknown"}, reason=${reason}). Max reconnect attempts reached.`,
+			);
+			process.exit(1);
+		}
+
+		console.log(
+			`Connection closed (status=${statusCode ?? "unknown"}, reason=${reason}), reconnecting (attempt ${retryAttempt + 1}/${MAX_RECONNECT_ATTEMPTS})...`,
+		);
+		scheduleReconnect(config, phoneNumber, retryAttempt + 1, 2000);
 	}
 }
 
 async function startPairingSocket(
 	config: TestClientConfigValues,
 	phoneNumber: string,
+	retryAttempt = 0,
 ): Promise<void> {
 	const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+	const { version, isLatest, error } = await fetchLatestWaWebVersion();
+	if (!isLatest) {
+		console.warn("Could not fetch latest WhatsApp Web version; using bundled default", error ?? "");
+	}
+
 	const sock = makeWASocket({
+		version,
 		auth: state,
 		logger: pino({ level: "warn" }),
 	});
 
 	const pairingState = { requested: false };
-	sock.ev.on("creds.update", saveCreds);
-	sock.ev.on("connection.update", (update) => {
-		handlePairingUpdate(update, sock, phoneNumber, config.authDir, pairingState);
+	sock.ev.process(async (events) => {
+		if (events["creds.update"]) {
+			await saveCreds();
+		}
+		if (events["connection.update"]) {
+			await handlePairingUpdate(
+				events["connection.update"],
+				sock,
+				config,
+				phoneNumber,
+				pairingState,
+				retryAttempt,
+			);
+		}
 	});
 }
 
