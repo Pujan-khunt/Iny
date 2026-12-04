@@ -3,6 +3,7 @@ const { defineConfig, configDefaults } = require("vitest/config");
 module.exports = defineConfig({
 	test: {
 		environment: "node",
+		fileParallelism: false,
 		passWithNoTests: true,
 		exclude: [...configDefaults.exclude, "dist/**", ".worktrees/**"],
 		fsModuleCache: true,

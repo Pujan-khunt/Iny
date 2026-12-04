@@ -66,28 +66,33 @@ describe("PostgresDialogueTurnRepository", () => {
 		repository = new PostgresDialogueTurnRepository(db, mockLogger);
 	});
 
-	const createSampleTurn = (id: string, userId: string, dateStr: string): DialogueTurn => ({
-		id,
-		userId,
-		startedAt: new Date(dateStr),
-		completedAt: new Date(new Date(dateStr).getTime() + 1500),
-		messages: [
-			{
-				id: `${id}-m1`,
-				userId,
-				role: "user",
-				content: `Query ${id}`,
-				timestamp: new Date(dateStr),
-			},
-			{
-				id: `${id}-m2`,
-				userId,
-				role: "assistant",
-				content: `Answer ${id}`,
-				timestamp: new Date(new Date(dateStr).getTime() + 1000),
-			},
-		],
-	});
+	const createSampleTurn = (id: string, userId: string, dateStr: string): DialogueTurn => {
+		const msgUserId =
+			Number.parseInt(userId.replace(/\D/g, ""), 10) || (userId.charCodeAt(userId.length - 1) ?? 1);
+		return {
+			id,
+			userId,
+			startedAt: new Date(dateStr),
+			completedAt: new Date(new Date(dateStr).getTime() + 1500),
+			messages: [
+				{
+					id: `${id}-m1`,
+					userId: msgUserId,
+					replyTo: "919876543210@s.whatsapp.net",
+					role: "user",
+					content: `Query ${id}`,
+					timestamp: new Date(dateStr),
+				},
+				{
+					id: `${id}-m2`,
+					userId: msgUserId,
+					role: "assistant",
+					content: `Answer ${id}`,
+					timestamp: new Date(new Date(dateStr).getTime() + 1000),
+				},
+			],
+		};
+	};
 
 	it("should save turn and retrieve recent turns in chronological order (oldest to newest)", async () => {
 		const turn1 = createSampleTurn(
@@ -189,7 +194,7 @@ describe("PostgresDialogueTurnRepository", () => {
 			messages: [
 				{
 					id: "bad-m1",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					content: "orphaned",
 					timestamp: new Date(),
@@ -209,21 +214,22 @@ describe("PostgresDialogueTurnRepository", () => {
 			messages: [
 				{
 					id: "m1",
-					userId: "user-tools",
+					userId: 42,
+					replyTo: "919876543210@s.whatsapp.net",
 					role: "user",
 					content: "Calculate 2+2",
 					timestamp: new Date("2026-09-29T11:00:00Z"),
 				},
 				{
 					id: "m2",
-					userId: "user-tools",
+					userId: 42,
 					role: "assistant",
 					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: { expr: "2+2" } }],
 					timestamp: new Date("2026-09-29T11:00:01Z"),
 				},
 				{
 					id: "m3",
-					userId: "user-tools",
+					userId: 42,
 					role: "tool",
 					toolCallId: "c1",
 					name: "calc",
@@ -232,7 +238,7 @@ describe("PostgresDialogueTurnRepository", () => {
 				},
 				{
 					id: "m4",
-					userId: "user-tools",
+					userId: 42,
 					role: "assistant",
 					content: "The result is 4.",
 					timestamp: new Date("2026-09-29T11:00:03Z"),

@@ -5,13 +5,9 @@
  */
 
 import type { MealSlot } from "./MessMeal";
-import {
-	BatchTokenNormalizer,
-	normalizeBatchToken,
-	parseBatchToken,
-} from "../services/BatchTokenNormalizer";
+import { normalizeBatchToken, parseBatchToken } from "../services/BatchTokenNormalizer";
 
-export { BatchTokenNormalizer, normalizeBatchToken, parseBatchToken };
+export { normalizeBatchToken, parseBatchToken };
 
 export interface LocationSplitPayload {
 	hostelBatches: string[];

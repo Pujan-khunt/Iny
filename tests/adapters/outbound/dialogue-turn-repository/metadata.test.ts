@@ -10,10 +10,17 @@ describe("extractTurnMetadata", () => {
 			startedAt: new Date(),
 			completedAt: new Date(),
 			messages: [
-				{ id: "m1", userId: "user1", role: "user", content: "Hello Iny", timestamp: new Date() },
+				{
+					id: "m1",
+					userId: 1,
+					replyTo: "919876543210@s.whatsapp.net",
+					role: "user",
+					content: "Hello Iny",
+					timestamp: new Date(),
+				},
 				{
 					id: "m2",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					content: "Hello! How can I help?",
 					timestamp: new Date(),
@@ -36,14 +43,15 @@ describe("extractTurnMetadata", () => {
 			messages: [
 				{
 					id: "m1",
-					userId: "user1",
+					userId: 1,
+					replyTo: "919876543210@s.whatsapp.net",
 					role: "user",
 					content: "Calculate 2+2 and 3+3",
 					timestamp: new Date(),
 				},
 				{
 					id: "m2",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					toolCalls: [
 						{ type: "valid", id: "c1", name: "CalculatorTool", arguments: { expr: "2+2" } },
@@ -53,7 +61,7 @@ describe("extractTurnMetadata", () => {
 				},
 				{
 					id: "m3",
-					userId: "user1",
+					userId: 1,
 					role: "tool",
 					toolCallId: "c1",
 					name: "CalculatorTool",
@@ -62,7 +70,7 @@ describe("extractTurnMetadata", () => {
 				},
 				{
 					id: "m4",
-					userId: "user1",
+					userId: 1,
 					role: "tool",
 					toolCallId: "c2",
 					name: "CalculatorTool",
@@ -71,7 +79,7 @@ describe("extractTurnMetadata", () => {
 				},
 				{
 					id: "m5",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					content: "Results are 4 and 6.",
 					timestamp: new Date(),
@@ -95,14 +103,15 @@ describe("extractTurnMetadata", () => {
 			messages: [
 				{
 					id: "m1",
-					userId: "user1",
+					userId: 1,
+					replyTo: "919876543210@s.whatsapp.net",
 					role: "user",
 					content: "What is the weather?",
 					timestamp: new Date(),
 				},
 				{
 					id: "m2",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					reasoning: "Need to check location first.",
 					toolCalls: [
@@ -112,7 +121,7 @@ describe("extractTurnMetadata", () => {
 				},
 				{
 					id: "m3",
-					userId: "user1",
+					userId: 1,
 					role: "tool",
 					toolCallId: "c1",
 					name: "GetWeather",
@@ -121,7 +130,7 @@ describe("extractTurnMetadata", () => {
 				},
 				{
 					id: "m4",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					reasoning: "Synthesizing weather summary.",
 					content: "The weather in Tokyo is sunny at 22C.",

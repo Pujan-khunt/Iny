@@ -4,7 +4,6 @@
  */
 import type {
 	Pass2Discrepancy,
-	Pass2IssueType,
 	PipelineContext,
 	VerificationStatus,
 } from "../entities/PipelineContext";
@@ -16,7 +15,7 @@ import {
 	recordPipelineStep,
 } from "./MessPipelineHelpers";
 
-export type { VerificationStatus, Pass2IssueType, Pass2Discrepancy };
+export type { VerificationStatus, Pass2Discrepancy };
 
 export interface Pass2VerificationOutput {
 	status: VerificationStatus;

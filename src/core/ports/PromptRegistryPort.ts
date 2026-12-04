@@ -1,18 +1,3 @@
-export interface PromptRecord {
-	id: number;
-	subsystem: string;
-	name: string;
-	version: number;
-	sha256: string;
-	promptText: string;
-	changelog?: string[];
-}
-
-export interface RegisterPromptResult {
-	id: number;
-	version: number;
-}
-
 export interface PromptRegistryPort {
 	getPrompt(
 		subsystem: string,

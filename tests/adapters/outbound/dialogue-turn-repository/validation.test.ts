@@ -9,8 +9,15 @@ describe("assertValidDialogueTurn", () => {
 		startedAt: new Date("2026-09-29T10:00:00Z"),
 		completedAt: new Date("2026-09-29T10:00:02Z"),
 		messages: [
-			{ id: "m1", userId: "user1", role: "user", content: "What is 5+5?", timestamp: new Date() },
-			{ id: "m2", userId: "user1", role: "assistant", content: "It is 10.", timestamp: new Date() },
+			{
+				id: "m1",
+				userId: 1,
+				replyTo: "15551234567@s.whatsapp.net",
+				role: "user",
+				content: "What is 5+5?",
+				timestamp: new Date(),
+			},
+			{ id: "m2", userId: 1, role: "assistant", content: "It is 10.", timestamp: new Date() },
 		],
 	};
 
@@ -29,8 +36,8 @@ describe("assertValidDialogueTurn", () => {
 		const invalid: DialogueTurn = {
 			...validTurn,
 			messages: [
-				{ id: "m1", userId: "user1", role: "assistant", content: "Hello", timestamp: new Date() },
-				{ id: "m2", userId: "user1", role: "assistant", content: "World", timestamp: new Date() },
+				{ id: "m1", userId: 1, role: "assistant", content: "Hello", timestamp: new Date() },
+				{ id: "m2", userId: 1, role: "assistant", content: "World", timestamp: new Date() },
 			],
 		};
 		expect(() => assertValidDialogueTurn(invalid)).toThrow("first message must be UserMessage");
@@ -43,7 +50,7 @@ describe("assertValidDialogueTurn", () => {
 				validTurn.messages[0],
 				{
 					id: "m2",
-					userId: "user1",
+					userId: 1,
 					role: "tool",
 					toolCallId: "t1",
 					name: "calc",
@@ -64,7 +71,7 @@ describe("assertValidDialogueTurn", () => {
 				validTurn.messages[0],
 				{
 					id: "m2",
-					userId: "user1",
+					userId: 1,
 					role: "assistant",
 					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: {} }],
 					timestamp: new Date(),
