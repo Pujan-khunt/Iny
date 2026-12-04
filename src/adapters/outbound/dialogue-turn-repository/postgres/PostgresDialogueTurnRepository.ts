@@ -1,9 +1,9 @@
 import { eq, desc } from "drizzle-orm";
-import type { PgDatabase } from "drizzle-orm/pg-core";
 import { DialogueTurnRepositoryPort } from "../../../../core/ports/DialogueTurnRepositoryPort";
 import { DialogueTurn } from "../../../../core/entities/DialogueTurn";
 import { Message } from "../../../../core/entities/Message";
 import { LoggerPort } from "../../../../core/ports/LoggerPort";
+import type { Database } from "../../databaseSchemas";
 import { dialogueTurns, DialogueTurnRow } from "./schema";
 import { assertValidDialogueTurn } from "./validation";
 import { extractTurnMetadata } from "./metadata";
@@ -19,8 +19,7 @@ export class PostgresDialogueTurnRepository implements DialogueTurnRepositoryPor
 	 * @param logger Leveled structured logger port.
 	 */
 	constructor(
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		private db: PgDatabase<any, any, any>,
+		private db: Database,
 		private logger: LoggerPort,
 	) {}
 

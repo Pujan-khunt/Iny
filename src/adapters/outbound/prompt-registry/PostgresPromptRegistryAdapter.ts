@@ -1,25 +1,21 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import crypto from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { PromptRegistryPort } from "../../../core/ports/PromptRegistryPort";
+import type { Database } from "../databaseSchemas";
 import { promptVersions } from "./postgres/schema";
 import { scanDiskPrompts } from "./promptDiskScanner";
 import { findExistingPrompt, syncPromptRecord, type SyncedPromptResult } from "./promptSyncHelper";
 
-type PgDb = NodePgDatabase<any> | PostgresJsDatabase<any>;
-
 export class PostgresPromptRegistryAdapter implements PromptRegistryPort {
 	private readonly cache = new Map<string, SyncedPromptResult>();
 
-	constructor(private readonly db: PgDb) {}
+	constructor(private readonly db: Database) {}
 
 	async getPrompt(subsystem: string, name: string): Promise<SyncedPromptResult> {
 		const key = `${subsystem}:${name}`;
 		const hit = this.cache.get(key);
 		if (hit) return hit;
-		const [row] = await (this.db as any)
+		const [row] = await this.db
 			.select()
 			.from(promptVersions)
 			.where(and(eq(promptVersions.subsystem, subsystem), eq(promptVersions.name, name)))
@@ -58,7 +54,7 @@ export class PostgresPromptRegistryAdapter implements PromptRegistryPort {
 		sha256: string,
 		changelog?: string | string[],
 	): Promise<{ id: number; version: number }> {
-		const [latest] = await (this.db as any)
+		const [latest] = await this.db
 			.select({ version: promptVersions.version })
 			.from(promptVersions)
 			.where(and(eq(promptVersions.subsystem, subsystem), eq(promptVersions.name, name)))
@@ -70,7 +66,7 @@ export class PostgresPromptRegistryAdapter implements PromptRegistryPort {
 				? changelog
 				: ["initial version"]
 			: [changelog ?? "initial version"];
-		const [inserted] = await (this.db as any)
+		const [inserted] = await this.db
 			.insert(promptVersions)
 			.values({ subsystem, name, version, sha256, content: promptText, changelog: cl })
 			.returning({ id: promptVersions.id, version: promptVersions.version });

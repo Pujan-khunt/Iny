@@ -1,5 +1,5 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { and, eq } from "drizzle-orm";
+import type { Database } from "../databaseSchemas";
 import { promptVersions } from "./postgres/schema";
 import type { DiskPromptFile } from "./promptDiskScanner";
 
@@ -11,7 +11,7 @@ export interface SyncedPromptResult {
 }
 
 export async function findExistingPrompt(
-	db: any,
+	db: Database,
 	subsystem: string,
 	name: string,
 	sha256: string,
@@ -30,7 +30,7 @@ export async function findExistingPrompt(
 }
 
 export async function syncPromptRecord(
-	db: any,
+	db: Database,
 	f: DiskPromptFile,
 	onCache: (prompt: SyncedPromptResult) => void,
 ): Promise<void> {

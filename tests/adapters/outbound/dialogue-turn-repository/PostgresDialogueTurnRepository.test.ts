@@ -1,13 +1,12 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { newDb } from "pg-mem";
-import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { PostgresDialogueTurnRepository } from "../../../../src/adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
 import { DialogueTurn } from "../../../../src/core/entities/DialogueTurn";
 import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
+import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
 
 describe("PostgresDialogueTurnRepository", () => {
+	const { db, sqlClient, close } = createPostgresTestDb();
 	let repository: PostgresDialogueTurnRepository;
-	let db: NodePgDatabase;
 	const mockLogger: LoggerPort = {
 		debug: vi.fn(),
 		info: vi.fn(),
@@ -17,53 +16,24 @@ describe("PostgresDialogueTurnRepository", () => {
 		child: vi.fn().mockReturnThis(),
 	};
 
-	it("saves and retrieves turns implementing DialogueTurnRepositoryPort", async () => {
-		const mockDb = { select: vi.fn(), insert: vi.fn() } as any;
-		const repo = new PostgresDialogueTurnRepository(mockDb, mockLogger);
-		expect(repo.getRecentTurns).toBeDefined();
-		expect(repo.saveTurn).toBeDefined();
+	it("implements DialogueTurnRepositoryPort methods", () => {
+		expect(repository.getRecentTurns).toBeDefined();
+		expect(repository.saveTurn).toBeDefined();
+		expect(repository.clearHistory).toBeDefined();
 	});
 
 	beforeEach(async () => {
 		vi.clearAllMocks();
-
-		const memDb = newDb();
-		memDb.public.none(`
-      CREATE TABLE dialogue_turns (
-        id UUID PRIMARY KEY,
-        user_id VARCHAR(128) NOT NULL,
-        user_query TEXT NOT NULL,
-        assistant_response TEXT NOT NULL,
-        tool_names TEXT[] NOT NULL DEFAULT '{}',
-        reasoning TEXT[] NOT NULL DEFAULT '{}',
-        started_at TIMESTAMPTZ NOT NULL,
-        completed_at TIMESTAMPTZ NOT NULL,
-        duration_ms INTEGER,
-        messages JSONB NOT NULL
-      );
-    `);
-
-		const { Pool } = memDb.adapters.createPg();
-		const pool = new Pool();
-		const origQuery = pool.query.bind(pool);
-		pool.query = async function (queryTextOrConfig: any, values: any, callback: any) {
-			let isRowModeArray = false;
-			if (typeof queryTextOrConfig === "object" && queryTextOrConfig !== null) {
-				if (queryTextOrConfig.rowMode === "array") {
-					isRowModeArray = true;
-					delete queryTextOrConfig.rowMode;
-				}
-				delete queryTextOrConfig.types;
-			}
-			const result = await origQuery(queryTextOrConfig, values, callback);
-			if (isRowModeArray && result && Array.isArray(result.rows)) {
-				result.rows = result.rows.map((row: any) => Object.values(row));
-			}
-			return result;
-		};
-
-		db = drizzle(pool);
+		await sqlClient`TRUNCATE TABLE dialogue_turns RESTART IDENTITY CASCADE`;
 		repository = new PostgresDialogueTurnRepository(db, mockLogger);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	afterAll(async () => {
+		await close();
 	});
 
 	const createSampleTurn = (id: string, userId: string, dateStr: string): DialogueTurn => {
@@ -186,7 +156,7 @@ describe("PostgresDialogueTurnRepository", () => {
 	});
 
 	it("should reject invalid turns before writing to database", async () => {
-		const badTurn: any = {
+		const badTurn: DialogueTurn = {
 			id: "00000000-0000-0000-0000-000000000001",
 			userId: "user1",
 			startedAt: new Date(),
@@ -256,19 +226,16 @@ describe("PostgresDialogueTurnRepository", () => {
 	});
 
 	it("should log error and rethrow when saveTurn fails on database error", async () => {
-		const errorDb = {
-			insert: vi.fn().mockReturnValue({
-				values: vi.fn().mockRejectedValue(new Error("DB insert failure")),
-			}),
-		};
-		const failRepo = new PostgresDialogueTurnRepository(errorDb as any, mockLogger);
+		vi.spyOn(db, "insert").mockImplementationOnce(() => {
+			throw new Error("DB insert failure");
+		});
 		const turn = createSampleTurn(
 			"00000000-0000-0000-0000-000000000001",
 			"user1",
 			"2026-09-29T10:00:00Z",
 		);
 
-		await expect(failRepo.saveTurn(turn)).rejects.toThrow("DB insert failure");
+		await expect(repository.saveTurn(turn)).rejects.toThrow("DB insert failure");
 		expect(mockLogger.error).toHaveBeenCalledWith(
 			"Failed to save dialogue turn to PostgreSQL",
 			expect.any(Error),
@@ -277,20 +244,11 @@ describe("PostgresDialogueTurnRepository", () => {
 	});
 
 	it("should log error and rethrow when getRecentTurns fails on database error", async () => {
-		const errorDb = {
-			select: vi.fn().mockReturnValue({
-				from: vi.fn().mockReturnValue({
-					where: vi.fn().mockReturnValue({
-						orderBy: vi.fn().mockReturnValue({
-							limit: vi.fn().mockRejectedValue(new Error("DB select failure")),
-						}),
-					}),
-				}),
-			}),
-		};
-		const failRepo = new PostgresDialogueTurnRepository(errorDb as any, mockLogger);
+		vi.spyOn(db, "select").mockImplementationOnce(() => {
+			throw new Error("DB select failure");
+		});
 
-		await expect(failRepo.getRecentTurns("user1", 5)).rejects.toThrow("DB select failure");
+		await expect(repository.getRecentTurns("user1", 5)).rejects.toThrow("DB select failure");
 		expect(mockLogger.error).toHaveBeenCalledWith(
 			"Failed to retrieve dialogue turns from PostgreSQL",
 			expect.any(Error),
@@ -299,14 +257,11 @@ describe("PostgresDialogueTurnRepository", () => {
 	});
 
 	it("should log error and rethrow when clearHistory fails on database error", async () => {
-		const errorDb = {
-			delete: vi.fn().mockReturnValue({
-				where: vi.fn().mockRejectedValue(new Error("DB delete failure")),
-			}),
-		};
-		const failRepo = new PostgresDialogueTurnRepository(errorDb as any, mockLogger);
+		vi.spyOn(db, "delete").mockImplementationOnce(() => {
+			throw new Error("DB delete failure");
+		});
 
-		await expect(failRepo.clearHistory("user1")).rejects.toThrow("DB delete failure");
+		await expect(repository.clearHistory("user1")).rejects.toThrow("DB delete failure");
 		expect(mockLogger.error).toHaveBeenCalledWith(
 			"Failed to clear dialogue history in PostgreSQL",
 			expect.any(Error),

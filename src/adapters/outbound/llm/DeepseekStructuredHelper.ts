@@ -33,6 +33,38 @@ export function parseJsonContent<T>(content: string | null | undefined): T | und
 	}
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/**
+ * Inspects image buffer magic bytes to determine its MIME type for base64 data URLs.
+ * Supports PNG, JPEG, WebP, and GIF signatures, falling back to `image/png`.
+ */
+export function detectImageMimeType(img: Buffer): string {
+	if (img.length >= 3 && img[0] === 0xff && img[1] === 0xd8 && img[2] === 0xff) {
+		return "image/jpeg";
+	}
+	if (
+		img.length >= PNG_SIGNATURE.length &&
+		img.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+	) {
+		return "image/png";
+	}
+	if (
+		img.length >= 12 &&
+		img.subarray(0, 4).toString("ascii") === "RIFF" &&
+		img.subarray(8, 12).toString("ascii") === "WEBP"
+	) {
+		return "image/webp";
+	}
+	if (img.length >= 6) {
+		const gifHeader = img.subarray(0, 6).toString("ascii");
+		if (gifHeader === "GIF87a" || gifHeader === "GIF89a") {
+			return "image/gif";
+		}
+	}
+	return "image/png";
+}
+
 export function buildStructuredMessages(
 	systemPrompt: string,
 	prompt: string,
@@ -49,9 +81,10 @@ export function buildStructuredMessages(
 		{ type: "text", text: prompt },
 	];
 	for (const img of images) {
+		const mimeType = detectImageMimeType(img);
 		parts.push({
 			type: "image_url",
-			image_url: { url: `data:image/png;base64,${img.toString("base64")}` },
+			image_url: { url: `data:${mimeType};base64,${img.toString("base64")}` },
 		});
 	}
 	messages.push({ role: "user", content: parts });

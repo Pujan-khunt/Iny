@@ -1,9 +1,9 @@
 import { eq, and, inArray, sql } from "drizzle-orm";
-import type { PgDatabase } from "drizzle-orm/pg-core";
 import {
 	AuthenticationState,
 	AuthenticationCreds,
 	SignalKeyStore,
+	SignalDataSet,
 	SignalDataTypeMap,
 	BufferJSON,
 	initAuthCreds,
@@ -12,6 +12,7 @@ import {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
+import type { Database } from "../databaseSchemas";
 import { whatsappAuth } from "./postgres/schema";
 
 export interface BaileysSession {
@@ -30,20 +31,23 @@ export interface BaileysSessionManagerPort {
  */
 export class PostgresBaileysSessionManager implements BaileysSessionManagerPort {
 	constructor(
-		private db: PgDatabase<any, any, any>,
+		private db: Database,
 		private logger: LoggerPort,
 		private sessionId: string = "default",
 	) {}
 
 	async initSession(): Promise<BaileysSession> {
-		const credsData = await this.readData("creds");
+		const credsData = await this.readData<AuthenticationCreds>("creds");
 		const creds: AuthenticationCreds = credsData || initAuthCreds();
 
 		const rawKeyStore: SignalKeyStore = {
-			get: async (type: string, ids: string[]) => {
-				const data: { [id: string]: any } = {};
+			get: async <T extends keyof SignalDataTypeMap>(
+				type: T,
+				ids: string[],
+			): Promise<{ [id: string]: SignalDataTypeMap[T] }> => {
+				const data: Record<string, SignalDataTypeMap[T] | null> = {};
 				if (ids.length === 0) {
-					return data;
+					return data as { [id: string]: SignalDataTypeMap[T] };
 				}
 
 				const dbKeys = ids.map((id) => `${type}-${id}`);
@@ -55,13 +59,15 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 							and(eq(whatsappAuth.sessionId, this.sessionId), inArray(whatsappAuth.key, dbKeys)),
 						);
 
-					const rowMap = new Map<string, any>();
+					const rowMap = new Map<string, SignalDataTypeMap[T]>();
 					for (const row of rows) {
-						let revived = JSON.parse(JSON.stringify(row.value), BufferJSON.reviver);
+						let revived: unknown = JSON.parse(JSON.stringify(row.value), BufferJSON.reviver);
 						if (type === "app-state-sync-key" && revived) {
-							revived = proto.Message.AppStateSyncKeyData.fromObject(revived);
+							revived = proto.Message.AppStateSyncKeyData.fromObject(
+								revived as proto.Message.IAppStateSyncKeyData,
+							);
 						}
-						rowMap.set(row.key, revived);
+						rowMap.set(row.key, revived as SignalDataTypeMap[T]);
 					}
 
 					for (const id of ids) {
@@ -79,19 +85,20 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 						data[id] = null;
 					}
 				}
-				return data;
+				return data as { [id: string]: SignalDataTypeMap[T] };
 			},
 
-			set: async (data: any) => {
-				const toUpsert: Array<{ sessionId: string; key: string; value: any; updatedAt: Date }> = [];
+			set: async (data: SignalDataSet) => {
+				const toUpsert: Array<{ sessionId: string; key: string; value: unknown; updatedAt: Date }> =
+					[];
 				const toDelete: string[] = [];
 
-				for (const category in data) {
-					for (const id in data[category]) {
-						const value = data[category][id];
+				for (const [category, entries] of Object.entries(data)) {
+					if (!entries) continue;
+					for (const [id, value] of Object.entries(entries)) {
 						const dbKey = `${category}-${id}`;
 						if (value !== null && value !== undefined) {
-							const serialized = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
+							const serialized: unknown = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
 							toUpsert.push({
 								sessionId: this.sessionId,
 								key: dbKey,
@@ -186,7 +193,7 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 		}
 	}
 
-	private async readData(key: string): Promise<any> {
+	private async readData<T = unknown>(key: string): Promise<T | null> {
 		try {
 			const rows = await this.db
 				.select({ value: whatsappAuth.value })
@@ -198,7 +205,7 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 				return null;
 			}
 
-			return JSON.parse(JSON.stringify(rows[0].value), BufferJSON.reviver);
+			return JSON.parse(JSON.stringify(rows[0].value), BufferJSON.reviver) as T;
 		} catch (err) {
 			this.logger.error("Failed to read WhatsApp auth data from PostgreSQL", err, {
 				key,
@@ -208,8 +215,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 		}
 	}
 
-	private async writeData(key: string, data: any): Promise<void> {
-		const serialized = JSON.parse(JSON.stringify(data, BufferJSON.replacer));
+	private async writeData(key: string, data: unknown): Promise<void> {
+		const serialized: unknown = JSON.parse(JSON.stringify(data, BufferJSON.replacer));
 		try {
 			await this.db
 				.insert(whatsappAuth)

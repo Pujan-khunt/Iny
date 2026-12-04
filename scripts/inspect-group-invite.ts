@@ -5,7 +5,7 @@ import { PinoLoggerAdapter } from "../src/adapters/outbound/logger/PinoLoggerAda
 import { PostgresBaileysSessionManager } from "../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
 import { BaileysPairingManager } from "../src/adapters/outbound/whatsapp/BaileysPairingManager";
 import { BaileysConnectionManager } from "../src/adapters/outbound/whatsapp/BaileysConnectionManager";
-import * as whatsappSchema from "../src/adapters/outbound/whatsapp/postgres/schema";
+import { applicationSchema } from "../src/adapters/outbound/databaseSchemas";
 import { LoggerPort } from "../src/core/ports/LoggerPort";
 
 // ============================================================================
@@ -53,7 +53,7 @@ async function main(): Promise<void> {
 		connect_timeout: 10,
 	});
 
-	const db = drizzle(sqlClient, { schema: whatsappSchema });
+	const db = drizzle(sqlClient, { schema: applicationSchema });
 
 	const sessionManager = new PostgresBaileysSessionManager(db, baseLogger, "default");
 	const pairingManager = new BaileysPairingManager(pairingLogger);

@@ -37,6 +37,11 @@ export type BaileysEventHandler<T extends keyof BaileysEventMap> = (
 	data: BaileysEventMap[T],
 ) => Promise<void> | void;
 
+interface SubscriberEntry {
+	original: unknown;
+	invoke: (data: unknown) => Promise<void> | void;
+}
+
 /**
  * Coordinates Baileys WebSocket lifecycle, phone pairing, event dispatching,
  * and disconnect error recovery policies.
@@ -45,7 +50,7 @@ export class BaileysConnectionManager {
 	private socket: WASocket | null = null;
 	private isShuttingDown = false;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-	private subscribers = new Map<keyof BaileysEventMap, Array<BaileysEventHandler<any>>>();
+	private subscribers = new Map<keyof BaileysEventMap, SubscriberEntry[]>();
 
 	/**
 	 * @param logger Leveled structured logger port.
@@ -107,14 +112,17 @@ export class BaileysConnectionManager {
 		handler: BaileysEventHandler<T>,
 	): () => void {
 		const current = this.subscribers.get(event) ?? [];
-		current.push(handler);
+		current.push({
+			original: handler,
+			invoke: (data: unknown) => handler(data as BaileysEventMap[T]),
+		});
 		this.subscribers.set(event, current);
 
 		return () => {
 			const handlers = this.subscribers.get(event) ?? [];
 			this.subscribers.set(
 				event,
-				handlers.filter((h) => h !== handler),
+				handlers.filter((h) => h.original !== handler),
 			);
 		};
 	}
@@ -177,7 +185,7 @@ export class BaileysConnectionManager {
 		const sock = makeWASocket({
 			version,
 			auth: options.session.state,
-			logger: pino({ level: "silent" }) as any,
+			logger: pino({ level: "silent" }),
 		});
 
 		this.setSocket(sock);
@@ -221,7 +229,7 @@ export class BaileysConnectionManager {
 				const eventData = events[eventName];
 				if (eventData && handlers.length > 0) {
 					const results = await Promise.allSettled(
-						handlers.map(async (handler) => handler(eventData)),
+						handlers.map(async (entry) => entry.invoke(eventData)),
 					);
 
 					for (const result of results) {

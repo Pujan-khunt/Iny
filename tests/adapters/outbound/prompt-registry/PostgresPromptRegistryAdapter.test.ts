@@ -1,54 +1,20 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { newDb } from "pg-mem";
-import { drizzle } from "drizzle-orm/node-postgres";
+import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
 import { eq } from "drizzle-orm";
 import { PostgresPromptRegistryAdapter } from "../../../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { promptVersions } from "../../../../src/adapters/outbound/prompt-registry/postgres/schema";
+import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
 
 describe("PostgresPromptRegistryAdapter", () => {
-	let db: any;
+	const { db, sqlClient, close } = createPostgresTestDb();
 	let adapter: PostgresPromptRegistryAdapter;
 	let tempDir: string;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "prompts-registry-test-"));
-		const memDb = newDb();
-		memDb.public.none(`
-			CREATE TABLE prompt_versions (
-				id SERIAL PRIMARY KEY,
-				subsystem VARCHAR(64) NOT NULL,
-				name VARCHAR(64) NOT NULL,
-				version INTEGER NOT NULL,
-				sha256 VARCHAR(64) NOT NULL,
-				content TEXT NOT NULL,
-				changelog TEXT[] NOT NULL,
-				created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-			);
-		`);
-
-		const { Pool } = memDb.adapters.createPg();
-		const pool = new Pool();
-		const origQuery = pool.query.bind(pool);
-		pool.query = async function (queryTextOrConfig: any, values: any, callback: any) {
-			let isRowModeArray = false;
-			if (typeof queryTextOrConfig === "object" && queryTextOrConfig !== null) {
-				if (queryTextOrConfig.rowMode === "array") {
-					isRowModeArray = true;
-					delete queryTextOrConfig.rowMode;
-				}
-				delete queryTextOrConfig.types;
-			}
-			const result = await origQuery(queryTextOrConfig, values, callback);
-			if (isRowModeArray && result && Array.isArray(result.rows)) {
-				result.rows = result.rows.map((row: any) => Object.values(row));
-			}
-			return result;
-		};
-
-		db = drizzle(pool);
+		await sqlClient`TRUNCATE TABLE prompt_versions RESTART IDENTITY CASCADE`;
 		adapter = new PostgresPromptRegistryAdapter(db);
 	});
 
@@ -56,6 +22,10 @@ describe("PostgresPromptRegistryAdapter", () => {
 		if (tempDir && fs.existsSync(tempDir)) {
 			fs.rmSync(tempDir, { recursive: true, force: true });
 		}
+	});
+
+	afterAll(async () => {
+		await close();
 	});
 
 	describe("registerPrompt", () => {

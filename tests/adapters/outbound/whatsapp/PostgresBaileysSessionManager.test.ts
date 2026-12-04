@@ -1,14 +1,13 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { newDb } from "pg-mem";
-import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { PostgresBaileysSessionManager } from "../../../../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
 import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 import { proto } from "@whiskeysockets/baileys";
 import { eq, and, inArray } from "drizzle-orm";
 import { whatsappAuth } from "../../../../src/adapters/outbound/whatsapp/postgres/schema";
+import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
 
 describe("PostgresBaileysSessionManager", () => {
-	let db: NodePgDatabase;
+	const { db, sqlClient, close } = createPostgresTestDb();
 	let manager: PostgresBaileysSessionManager;
 	const mockLogger: LoggerPort = {
 		debug: vi.fn(),
@@ -19,41 +18,18 @@ describe("PostgresBaileysSessionManager", () => {
 		child: vi.fn().mockReturnThis(),
 	};
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks();
-
-		const memDb = newDb();
-		memDb.public.none(`
-      CREATE TABLE whatsapp_auth (
-        session_id VARCHAR(128) NOT NULL DEFAULT 'default',
-        key VARCHAR(255) NOT NULL,
-        value JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        CONSTRAINT whatsapp_auth_session_id_key_pk PRIMARY KEY (session_id, key)
-      );
-    `);
-
-		const { Pool } = memDb.adapters.createPg();
-		const pool = new Pool();
-		const origQuery = pool.query.bind(pool);
-		pool.query = async function (queryTextOrConfig: any, values: any, callback: any) {
-			let isRowModeArray = false;
-			if (typeof queryTextOrConfig === "object" && queryTextOrConfig !== null) {
-				if (queryTextOrConfig.rowMode === "array") {
-					isRowModeArray = true;
-					delete queryTextOrConfig.rowMode;
-				}
-				delete queryTextOrConfig.types;
-			}
-			const result = await origQuery(queryTextOrConfig, values, callback);
-			if (isRowModeArray && result && Array.isArray(result.rows)) {
-				result.rows = result.rows.map((row: any) => Object.values(row));
-			}
-			return result;
-		};
-
-		db = drizzle(pool);
+		await sqlClient`TRUNCATE TABLE whatsapp_auth RESTART IDENTITY CASCADE`;
 		manager = new PostgresBaileysSessionManager(db, mockLogger, "default");
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	afterAll(async () => {
+		await close();
 	});
 
 	describe("Session Initialization & Creds Persistence", () => {
