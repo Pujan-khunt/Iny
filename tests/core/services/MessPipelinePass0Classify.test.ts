@@ -102,6 +102,29 @@ describe("MessPipelinePass0Classify", () => {
 		expect(ctx.accumulator.getTotalCostUsd()).toBe(steps[0].costUsd);
 	});
 
+	it("prefers result.reasoning (model CoT) over JSON output.reasoning when present", async () => {
+		const llm = createMockLlm({
+			reasoning: "Full chain of thought from model",
+			data: {
+				classification: "menu",
+				reasoning: "Short JSON summary",
+			},
+			rawContent: JSON.stringify({
+				classification: "menu",
+				reasoning: "Short JSON summary",
+			}),
+		});
+		const promptRegistry = createMockPromptRegistry();
+		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
+		const ctx = new PipelineContext(createJob());
+
+		await pass0.execute(ctx);
+
+		expect(ctx.accumulator.getSteps()[0]?.reasoningContent).toBe(
+			"Full chain of thought from model",
+		);
+	});
+
 	it("classifies menu messages and records telemetry in accumulator", async () => {
 		const llm = createMockLlm({
 			data: {

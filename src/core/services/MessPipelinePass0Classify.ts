@@ -70,7 +70,7 @@ export class MessPipelinePass0Classify {
 			result,
 			startedAt,
 			finishedAt,
-			reasoningContent: output.reasoning ?? null,
+			reasoningContent: result.reasoning ?? output.reasoning ?? null,
 		});
 	}
 }

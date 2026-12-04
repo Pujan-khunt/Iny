@@ -23,6 +23,13 @@ export class ModalityPreparer {
 				const render = await this.rasterizer.renderFirstPage(job.mediaBuffer, 300, signal);
 				signal?.throwIfAborted();
 				ctx.rasterizedPages = [Buffer.from(render.pngBytes)];
+				if (this.rasterizer.extractFirstPageText) {
+					ctx.extractedPdfText = await this.rasterizer.extractFirstPageText(
+						job.mediaBuffer,
+						signal,
+					);
+					signal?.throwIfAborted();
+				}
 			} else if (job.mediaMimeType?.startsWith("image/")) {
 				ctx.rasterizedPages = [job.mediaBuffer];
 			}

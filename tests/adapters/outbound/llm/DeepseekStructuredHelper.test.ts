@@ -185,6 +185,80 @@ describe("DeepseekStructuredHelper", () => {
 			});
 		});
 
+		it("extracts reasoning_content or reasoning fallback and omits empty reasoning", () => {
+			const withReasoningContent = {
+				id: "cmp-rc",
+				object: "chat.completion",
+				created: 1700000000,
+				model: "deepseek-reasoner",
+				choices: [
+					{
+						index: 0,
+						finish_reason: "stop",
+						logprobs: null,
+						message: {
+							role: "assistant",
+							content: '{"status":"ok"}',
+							reasoning_content: "Step-by-step verification CoT",
+							refusal: null,
+						},
+					},
+				],
+			} as unknown as OpenAI.Chat.Completions.ChatCompletion;
+
+			expect(parseStructuredChoice<{ status: string }>(withReasoningContent).reasoning).toBe(
+				"Step-by-step verification CoT",
+			);
+
+			const withReasoningFallback = {
+				id: "cmp-rf",
+				object: "chat.completion",
+				created: 1700000000,
+				model: "deepseek-reasoner",
+				choices: [
+					{
+						index: 0,
+						finish_reason: "stop",
+						logprobs: null,
+						message: {
+							role: "assistant",
+							content: '{"status":"ok"}',
+							reasoning: "Alt gateway reasoning field",
+							refusal: null,
+						},
+					},
+				],
+			} as unknown as OpenAI.Chat.Completions.ChatCompletion;
+
+			expect(parseStructuredChoice<{ status: string }>(withReasoningFallback).reasoning).toBe(
+				"Alt gateway reasoning field",
+			);
+
+			const withWhitespaceReasoning = {
+				id: "cmp-rw",
+				object: "chat.completion",
+				created: 1700000000,
+				model: "deepseek-reasoner",
+				choices: [
+					{
+						index: 0,
+						finish_reason: "stop",
+						logprobs: null,
+						message: {
+							role: "assistant",
+							content: '{"status":"ok"}',
+							reasoning_content: "   \n  ",
+							refusal: null,
+						},
+					},
+				],
+			} as unknown as OpenAI.Chat.Completions.ChatCompletion;
+
+			expect(
+				parseStructuredChoice<{ status: string }>(withWhitespaceReasoning).reasoning,
+			).toBeUndefined();
+		});
+
 		it("handles missing choices safely", () => {
 			const completion = {
 				id: "cmp-2",

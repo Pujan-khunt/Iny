@@ -68,7 +68,7 @@ export function resolveRawContent(res: StructuredLLMResponse<unknown>): string {
 }
 
 export function resolveReasoningContent(res: StructuredLLMResponse<unknown>): string | null {
-	return (res.data as { reasoning?: string } | undefined)?.reasoning ?? null;
+	return res.reasoning ?? (res.data as { reasoning?: string } | undefined)?.reasoning ?? null;
 }
 
 export function formatPipelineSourceText(ctx: PipelineContext, includeSentAt: boolean): string {
@@ -79,6 +79,11 @@ export function formatPipelineSourceText(ctx: PipelineContext, includeSentAt: bo
 	if (ctx.normalizedTextBody) {
 		parts.push(`Text Body: ${ctx.normalizedTextBody}`);
 	}
+	if (ctx.extractedPdfText) {
+		parts.push(
+			`PDF Embedded Text (Page 1, spelling reference only — use image for table layout):\n${ctx.extractedPdfText}`,
+		);
+	}
 	return parts.join("\n\n");
 }
 
@@ -86,6 +91,9 @@ export function buildSourceMetadata(ctx: PipelineContext): Record<string, unknow
 	const source: Record<string, unknown> = { sentAt: ctx.job.sentAt.toISOString() };
 	if (ctx.normalizedTextBody) {
 		source.textBody = ctx.normalizedTextBody;
+	}
+	if (ctx.extractedPdfText) {
+		source.pdfEmbeddedText = ctx.extractedPdfText;
 	}
 	return source;
 }

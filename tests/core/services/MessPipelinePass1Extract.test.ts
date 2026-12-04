@@ -75,7 +75,10 @@ describe("MessPipelinePass1Extract", () => {
 				],
 			};
 
-			const llm = createMockLlm({ data: menuData });
+			const llm = createMockLlm({
+				data: menuData,
+				reasoning: "Extracted 2 slots from breakfast and lunch",
+			});
 			const promptRegistry = createMockPromptRegistry();
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
@@ -86,6 +89,7 @@ describe("MessPipelinePass1Extract", () => {
 			const ctx = new PipelineContext(job);
 			ctx.classification = "menu";
 			ctx.rasterizedPages = [Buffer.from("fake-png-page-1")];
+			ctx.extractedPdfText = "LOBIYA MASALA\nDAL METHI";
 
 			await pass1.execute(ctx);
 
@@ -96,6 +100,14 @@ describe("MessPipelinePass1Extract", () => {
 				expect.objectContaining({
 					images: ctx.rasterizedPages,
 				}),
+			);
+			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
+				"Prompt for mess_ingestion:extract_menu",
+				expect.stringContaining("PDF Embedded Text (Page 1, spelling reference only"),
+				expect.any(Object),
+			);
+			expect(ctx.accumulator.getSteps()[0]?.reasoningContent).toBe(
+				"Extracted 2 slots from breakfast and lunch",
 			);
 			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
 				"Prompt for mess_ingestion:extract_menu",

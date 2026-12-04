@@ -33,4 +33,11 @@ export interface PdfRasterizationPort {
 	 * @throws On invalid input/DPI, failed rendering, resource limits, timeout, or cancellation.
 	 */
 	renderFirstPage(pdf: Uint8Array, dpi?: number, signal?: AbortSignal): Promise<PdfPageRender>;
+	/**
+	 * Extracts embedded text from the first page (best-effort spelling reference).
+	 * @param pdf Complete original PDF bytes.
+	 * @param signal Optional invocation cancellation context.
+	 * @returns Normalized first-page text, or `null` if unavailable or empty.
+	 */
+	extractFirstPageText?(pdf: Uint8Array, signal?: AbortSignal): Promise<string | null>;
 }

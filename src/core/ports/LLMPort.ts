@@ -66,6 +66,7 @@ export interface LLMTokenUsage {
 export interface StructuredLLMResponse<T = unknown> {
 	rawContent: string;
 	data?: T;
+	reasoning?: string;
 	usage: LLMTokenUsage;
 	finishReason?: string;
 	model?: string;

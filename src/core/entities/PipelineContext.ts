@@ -62,6 +62,7 @@ export class PipelineContext {
 	public normalizedTextBody: string | null;
 	public classification: MessClassification | null = null;
 	public rasterizedPages: Buffer[] = [];
+	public extractedPdfText: string | null = null;
 	public extractedMenu: Pass1MenuExtractionOutput | null = null;
 	public extractedAnnouncements: Pass1AnnouncementExtractionOutput | null = null;
 	public verificationStatus: VerificationStatus | null = null;

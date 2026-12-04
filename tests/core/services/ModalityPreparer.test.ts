@@ -193,6 +193,27 @@ describe("ModalityPreparer", () => {
 
 		expect(ctx.normalizedTextBody).toBe("Voice note caption");
 		expect(ctx.rasterizedPages).toEqual([]);
+		expect(ctx.extractedPdfText).toBeNull();
 		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+	});
+
+	it("populates extractedPdfText for PDF media when extractFirstPageText is supported", async () => {
+		const rasterizer = createMockRasterizer({
+			extractFirstPageText: vi.fn().mockResolvedValue("LOBIYA MASALA\nDAL METHI"),
+		});
+		const preparer = new ModalityPreparer(rasterizer);
+		const job = createJob({
+			messageType: "media",
+			mediaMimeType: "application/pdf",
+			mediaBuffer: Buffer.from("%PDF-1.4"),
+			textBody: "Weekly menu",
+		});
+		const ctx = new PipelineContext(job);
+
+		await preparer.prepare(ctx);
+
+		expect(ctx.rasterizedPages).toHaveLength(1);
+		expect(ctx.extractedPdfText).toBe("LOBIYA MASALA\nDAL METHI");
+		expect(rasterizer.extractFirstPageText).toHaveBeenCalledWith(job.mediaBuffer, undefined);
 	});
 });

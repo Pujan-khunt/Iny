@@ -300,4 +300,33 @@ trailer << /Size 5 /Root 1 0 R >>
 		expect(Buffer.from(result.pngBytes).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
 		await expect(rasterizer.inspect(Buffer.from("%PDF corrupt"))).rejects.toThrow();
 	});
+
+	it("extracts normalized Page-1 text via pdftotext, truncates at 16000 chars, and handles empty/errors", async () => {
+		const calls: { command: string; args: readonly string[] }[] = [];
+		const okRasterizer = new PdfRasterizer(async (command, args) => {
+			calls.push({ command, args });
+			expect(command).toBe("pdftotext");
+			expect(args.slice(0, 5)).toEqual(["-f", "1", "-l", "1", "-layout"]);
+			expect(args.at(-1)).toBe("-");
+			return { stdout: "LOBIYA MASALA\r\nDAL METHI  \r\n", stderr: "" };
+		});
+		const extracted = await okRasterizer.extractFirstPageText(minimalValidPdf);
+		expect(extracted).toBe("LOBIYA MASALA\nDAL METHI");
+		expect(await fs.stat(path.dirname(calls[0].args.at(-2)!)).catch(() => null)).toBeNull();
+
+		const blankRasterizer = new PdfRasterizer(async () => ({ stdout: "  \r\n ", stderr: "" }));
+		await expect(blankRasterizer.extractFirstPageText(minimalValidPdf)).resolves.toBeNull();
+
+		const longRasterizer = new PdfRasterizer(async () => ({
+			stdout: "A".repeat(20_000),
+			stderr: "",
+		}));
+		const truncated = await longRasterizer.extractFirstPageText(minimalValidPdf);
+		expect(truncated?.length).toBe(16_000);
+
+		const failingRasterizer = new PdfRasterizer(async () => {
+			throw new Error("pdftotext failed");
+		});
+		await expect(failingRasterizer.extractFirstPageText(minimalValidPdf)).resolves.toBeNull();
+	});
 });

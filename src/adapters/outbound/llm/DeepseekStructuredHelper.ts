@@ -105,9 +105,14 @@ export function parseStructuredChoice<T>(
 ): StructuredLLMResponse<T> {
 	const choice = res.choices[0];
 	const rawContent = choice?.message?.content ?? "";
+	const msgRecord = choice?.message as unknown as Record<string, unknown> | undefined;
+	const rawReasoning = msgRecord?.reasoning_content ?? msgRecord?.reasoning;
+	const reasoning =
+		typeof rawReasoning === "string" && rawReasoning.trim().length > 0 ? rawReasoning : undefined;
 	return {
 		rawContent,
 		data: parseJsonContent<T>(rawContent),
+		...(reasoning !== undefined ? { reasoning } : {}),
 		usage: extractUsage(res.usage),
 		finishReason: choice?.finish_reason ?? "stop",
 		model: res.model,

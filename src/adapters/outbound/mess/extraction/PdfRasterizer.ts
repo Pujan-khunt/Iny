@@ -16,6 +16,7 @@ export type CommandRunner = (
 ) => Promise<{ stdout: string | Buffer; stderr: string | Buffer }>;
 const BYTE_LIMIT = 32 * 1024 * 1024;
 const PIXEL_LIMIT = 50_000_000;
+const MAX_EXTRACTED_TEXT_CHARS = 16_000;
 /** Inspects and renders complete first PDF pages with native Poppler resource limits. */
 export class PdfRasterizer implements PdfRasterizationPort {
 	/** @param runner Native command executor honoring timeout and abort options. */
@@ -51,6 +52,34 @@ export class PdfRasterizer implements PdfRasterizationPort {
 			return { pngBytes, widthPixels, heightPixels, dpi, elapsedMs: performance.now() - started };
 		});
 	}
+	/**
+	 * Extracts embedded text from the first PDF page via `pdftotext` as a best-effort spelling reference.
+	 * Returns `null` for image-only/scanned PDFs or non-fatal extraction errors.
+	 */
+	async extractFirstPageText(pdf: Uint8Array, signal?: AbortSignal): Promise<string | null> {
+		return this.withPdf(pdf, signal, async (pdfPath) => {
+			try {
+				const raw = await this.run(
+					"pdftotext",
+					["-f", "1", "-l", "1", "-layout", pdfPath, "-"],
+					signal,
+					128 * 1024,
+				);
+				const normalized = raw.replace(/\r\n/g, "\n").trim();
+				if (normalized.length === 0) {
+					return null;
+				}
+				return normalized.length > MAX_EXTRACTED_TEXT_CHARS
+					? normalized.slice(0, MAX_EXTRACTED_TEXT_CHARS)
+					: normalized;
+			} catch (error) {
+				if (signal?.aborted) {
+					throw error;
+				}
+				return null;
+			}
+		});
+	}
 	private async withPdf<T>(
 		pdf: Uint8Array,
 		signal: AbortSignal | undefined,
@@ -69,13 +98,18 @@ export class PdfRasterizer implements PdfRasterizationPort {
 			await fs.rm(directory, { recursive: true, force: true });
 		}
 	}
-	private async run(file: string, args: readonly string[], signal?: AbortSignal): Promise<string> {
+	private async run(
+		file: string,
+		args: readonly string[],
+		signal?: AbortSignal,
+		maxBuffer = 64 * 1024,
+	): Promise<string> {
 		signal?.throwIfAborted();
 		try {
 			const result = await this.runner(file, args, {
 				timeout: 30_000,
 				signal,
-				maxBuffer: 64 * 1024,
+				maxBuffer,
 				killSignal: "SIGKILL",
 				env: { ...process.env, LC_ALL: "C" },
 			});
