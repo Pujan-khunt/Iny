@@ -13,6 +13,7 @@ export default defineConfig({
 		"./src/adapters/outbound/whatsapp/postgres/schema.ts",
 		"./src/adapters/outbound/prompt-registry/postgres/schema.ts",
 		"./src/adapters/outbound/mess/postgres/schema.ts",
+		"./src/adapters/outbound/views.ts",
 	],
 	out: "./drizzle/migrations",
 	dialect: "postgresql",
