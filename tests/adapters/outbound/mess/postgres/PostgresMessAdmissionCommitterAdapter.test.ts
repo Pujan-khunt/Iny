@@ -9,8 +9,8 @@ import {
 	messInbox,
 	messMeals,
 } from "../../../../../src/adapters/outbound/mess/postgres/schema";
-import { MessInboxJob } from "../../../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../../../src/core/entities/PipelineContext";
+import type { MessInboxJob } from "../../../../../src/core/entities/MessInboxJob";
+import { createPipelineContext } from "../../../../../src/core/services/PipelineContext";
 import { createPostgresTestDb } from "../../../../helpers/postgresTestDb";
 
 describe("PostgresMessAdmissionCommitterAdapter", () => {
@@ -40,29 +40,27 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 
 	function createJob(props: {
 		id: string;
-		status?: "queued" | "processing" | "completed" | "failed";
 		attemptCount?: number;
 		textBody?: string;
 	}): MessInboxJob {
-		return new MessInboxJob({
+		return {
 			id: props.id,
-			senderJid: "admin@s.whatsapp.net",
 			messageType: "text",
 			textBody: props.textBody ?? "Menu update",
-			mediaBuffer: null,
-			mediaMimeType: null,
 			sentAt: new Date("2026-11-20T10:00:00.000Z"),
 			attemptCount: props.attemptCount ?? 1,
-			status: props.status ?? "processing",
-		});
+		};
 	}
 
-	async function insertInboxRow(job: MessInboxJob): Promise<void> {
+	async function insertInboxRow(
+		job: MessInboxJob,
+		status: "queued" | "processing" | "completed" | "failed" = "processing",
+	): Promise<void> {
 		await db.insert(messInbox).values({
 			id: job.id,
-			sender: job.senderJid,
+			sender: "admin@s.whatsapp.net",
 			sentAt: job.sentAt,
-			status: job.status,
+			status,
 			attemptCount: job.attemptCount,
 			messageType: job.messageType,
 			textBody: job.textBody,
@@ -72,12 +70,12 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 	describe("commitAdmission", () => {
 		it("atomically commits menu: pre-purges old rows, supersedes active slots, inserts active slots, audits, and completes inbox", async () => {
 			const targetWamid = "wamid_menu_test";
-			const job = createJob({ id: targetWamid, status: "processing" });
+			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
 			// Insert previous active slot that should be superseded
 			const baselineWamid = "wamid_baseline";
-			await insertInboxRow(createJob({ id: baselineWamid, status: "completed" }));
+			await insertInboxRow(createJob({ id: baselineWamid }), "completed");
 			await db.insert(messMeals).values({
 				messageId: baselineWamid,
 				mealDate: "2026-11-21",
@@ -97,7 +95,7 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 				status: "active",
 			});
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -183,7 +181,7 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 
 		it("atomically commits operational announcements including reciprocal swap rows", async () => {
 			const targetWamid = "wamid_ann_test";
-			const job = createJob({ id: targetWamid, status: "processing" });
+			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
 			// Insert old announcement to verify pre-purge
@@ -196,7 +194,7 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 				details: { changeType: "addition", addedItem: "Gulab Jamun" },
 			});
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -205,14 +203,22 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 						mealDate: "2026-11-22",
 						mealSlot: "dinner",
 						vendor: null,
-						details: { peerDate: "2026-11-23", peerSlot: "dinner", reason: "Chhath Puja" },
+						details: {
+							swappedWithDate: "2026-11-23",
+							swappedWithSlot: "dinner",
+							reason: "Chhath Puja",
+						},
 					},
 					{
 						announcementType: "meal_swap",
 						mealDate: "2026-11-23",
 						mealSlot: "dinner",
 						vendor: null,
-						details: { peerDate: "2026-11-22", peerSlot: "dinner", reason: "Chhath Puja" },
+						details: {
+							swappedWithDate: "2026-11-22",
+							swappedWithSlot: "dinner",
+							reason: "Chhath Puja",
+						},
 					},
 				],
 			};
@@ -237,12 +243,11 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 			const targetWamid = "wamid_unslotted_dish_update";
 			const job = createJob({
 				id: targetWamid,
-				status: "processing",
 				textBody: "Cheftalk Students: Sevai Kheer will be served instead of Carrot Halwa today.",
 			});
 			await insertInboxRow(job);
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -275,10 +280,10 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 	describe("commitRejection", () => {
 		it("commits fast-exit noise rejection: audit outcome rejected and inbox completed", async () => {
 			const targetWamid = "wamid_noise_test";
-			const job = createJob({ id: targetWamid, status: "processing" });
+			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "unsupported";
 			ctx.accumulator.recordStep({
 				stepNumber: 1,
@@ -322,10 +327,10 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 	describe("commitTerminalFailure", () => {
 		it("commits unfixable terminal failure with terminal_phase = verify and inbox failed", async () => {
 			const targetWamid = "wamid_fail_unfixable";
-			const job = createJob({ id: targetWamid, status: "processing" });
+			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.verificationStatus = "unfixable";
 
 			await adapter.commitTerminalFailure(ctx, "Unfixable hallucination error");
@@ -346,10 +351,10 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 
 		it("commits gate invariant terminal failure with terminal_phase = gate and inbox failed", async () => {
 			const targetWamid = "wamid_fail_gate";
-			const job = createJob({ id: targetWamid, status: "processing" });
+			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.verificationStatus = null;
 
 			await adapter.commitTerminalFailure(ctx, "Gate validation failed: empty dishes");
@@ -371,10 +376,10 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 	describe("retryJob", () => {
 		it("updates inbox row status to queued and sets attemptCount without writing audits", async () => {
 			const targetWamid = "wamid_retry_test";
-			const job = createJob({ id: targetWamid, status: "processing", attemptCount: 2 });
+			const job = createJob({ id: targetWamid, attemptCount: 2 });
 			await insertInboxRow(job);
 
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 
 			await adapter.retryJob(ctx);
 

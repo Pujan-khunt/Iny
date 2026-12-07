@@ -3,7 +3,7 @@
  * rows inside a `PostgresMessAdmissionCommitterAdapter` database transaction.
  */
 
-import type { PipelineContext } from "../../../../core/entities/PipelineContext";
+import type { PipelineContext } from "../../../../core/services/PipelineContext";
 import type { DatabaseTransaction } from "../../databaseSchemas";
 import { messAudits, messAuditSteps } from "./schema";
 

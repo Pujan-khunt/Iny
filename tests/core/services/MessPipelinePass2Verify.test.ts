@@ -1,24 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { MessPipelinePass2Verify } from "../../../src/core/services/MessPipelinePass2Verify";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type { MediaMessInboxJob, MessInboxJob } from "../../../src/core/entities/MessInboxJob";
+import { createPipelineContext } from "../../../src/core/services/PipelineContext";
 import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 import type { Pass2VerificationOutput } from "../../../src/core/services/MessPipelinePass2Verify";
 
-function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
-	return new MessInboxJob({
+function createJob(overrides: Partial<MediaMessInboxJob> = {}): MessInboxJob {
+	return {
 		id: "wamid-test-verify-1",
-		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "media",
 		textBody: "Weekly menu attached",
-		mediaBuffer: null,
+		mediaBuffer: Buffer.from("%PDF-1.4"),
 		mediaMimeType: "application/pdf",
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
-		status: "processing",
 		...overrides,
-	});
+	};
 }
 
 function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): PromptRegistryPort {
@@ -74,7 +72,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -87,8 +85,6 @@ describe("MessPipelinePass2Verify", () => {
 			expect(ctx.verificationStatus).toBe("no_issues");
 			expect(ctx.verificationSummary).toBe("Menu extraction perfectly matches source");
 			expect(ctx.discrepancies).toEqual([]);
-			expect(ctx.requiresRepair()).toBe(false);
-			expect(ctx.isUnfixable()).toBe(false);
 
 			const steps = ctx.accumulator.getSteps();
 			expect(steps).toHaveLength(1);
@@ -130,7 +126,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -144,8 +140,6 @@ describe("MessPipelinePass2Verify", () => {
 			expect(ctx.discrepancies).toHaveLength(2);
 			expect(ctx.discrepancies[0].issueType).toBe("omission");
 			expect(ctx.discrepancies[1].issueType).toBe("transcription_error");
-			expect(ctx.requiresRepair()).toBe(true);
-			expect(ctx.isUnfixable()).toBe(false);
 		});
 
 		it("handles unfixable verdict for blurry or illegible media", async () => {
@@ -165,7 +159,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -178,8 +172,6 @@ describe("MessPipelinePass2Verify", () => {
 			expect(ctx.verificationSummary).toBe("Media photo is too blurry to resolve menu items");
 			expect(ctx.discrepancies).toHaveLength(1);
 			expect(ctx.discrepancies[0].issueType).toBe("illegible_source");
-			expect(ctx.requiresRepair()).toBe(false);
-			expect(ctx.isUnfixable()).toBe(true);
 		});
 	});
 
@@ -190,7 +182,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			const page1 = Buffer.from("page-1-bytes");
 			const page2 = Buffer.from("page-2-bytes");
@@ -220,7 +212,7 @@ describe("MessPipelinePass2Verify", () => {
 				textBody: "Special menu for festival",
 				sentAt: new Date("2026-11-20T12:00:00Z"),
 			});
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -255,7 +247,7 @@ describe("MessPipelinePass2Verify", () => {
 				textBody: "Hostel lunch for 2028 batch",
 				sentAt: new Date("2026-11-20T08:00:00Z"),
 			});
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -295,7 +287,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "unsupported";
 
 			await pass2.execute(ctx);
@@ -312,7 +304,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			const controller = new AbortController();
@@ -330,7 +322,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			await expect(pass2.execute(ctx)).rejects.toThrow(
@@ -358,7 +350,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = { vendor: "cheftalk_regular", slots: [] };
 
@@ -376,7 +368,7 @@ describe("MessPipelinePass2Verify", () => {
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.extractedMenu = { vendor: "cheftalk_regular", slots: [] };
 

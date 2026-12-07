@@ -1,49 +1,54 @@
-import { Message } from "./Message";
-
 /**
- * A complete, atomic exchange between a user and the assistant.
- * Pruned and retrieved as an indivisible unit to preserve context boundaries.
+ * Pure domain entity representing a complete, atomic user-assistant exchange.
+ * Stored and retrieved as an indivisible unit so tool-call sequences are never
+ * split across context-window boundaries.
  */
+
+import type { Message } from "./Message";
+
 export interface DialogueTurn {
-	/** Unique identifier for the turn. */
-	id: string;
-	/** The user who participated in this dialogue exchange. */
-	userId: string;
+	readonly id: string;
+	readonly userId: string;
 	/**
 	 * Ordered sequence of messages for this turn.
 	 * Invariant: [UserMessage, ...(AssistantToolCallMessage + ToolResultMessage[])*, AssistantTextMessage]
 	 */
-	messages: Message[];
+	readonly messages: readonly Message[];
 	/** Timestamp when Iny began processing the incoming user message. */
-	startedAt: Date;
+	readonly startedAt: Date;
 	/** Timestamp when the final assistant response was delivered to the user. */
-	completedAt: Date;
+	readonly completedAt: Date;
 }
 
-/**
- * Parameters for creating a DialogueTurn entity.
- */
-export interface CreateDialogueTurnParams {
-	userId: string;
-	messages: Message[];
-	startedAt: Date;
-	completedAt: Date;
-	id?: string;
-}
+/** Validates structural and temporal invariants of a DialogueTurn. */
+export function assertValidDialogueTurn(turn: DialogueTurn): void {
+	const { messages, startedAt, completedAt } = turn;
+	if (messages.length < 2) {
+		throw new Error(`Invalid turn: expected at least 2 messages, got ${messages.length}`);
+	}
 
-/**
- * Factory for creating strongly-typed DialogueTurn domain entities with defaulted IDs.
- */
-export class DialogueTurnFactory {
-	private constructor() {}
+	const first = messages[0];
+	if (first.role !== "user") {
+		throw new Error(`Invalid turn: first message must be UserMessage, got role '${first.role}'`);
+	}
 
-	static create(params: CreateDialogueTurnParams): DialogueTurn {
-		return {
-			id: params.id ?? crypto.randomUUID(),
-			userId: params.userId,
-			messages: params.messages,
-			startedAt: params.startedAt,
-			completedAt: params.completedAt,
-		};
+	const last = messages[messages.length - 1];
+	if (last.role !== "assistant" || last.toolCalls !== undefined) {
+		let got: string;
+		if (last.role === "assistant") {
+			got = "AssistantToolCallMessage";
+		} else {
+			got = `role '${last.role}'`;
+		}
+		throw new Error(`Invalid turn: final message must be AssistantTextMessage, got ${got}`);
+	}
+
+	if (Number.isNaN(startedAt.getTime()) || Number.isNaN(completedAt.getTime())) {
+		throw new Error("Invalid turn: startedAt and completedAt must be valid Dates");
+	}
+	if (completedAt.getTime() < startedAt.getTime()) {
+		throw new Error(
+			`Invalid turn: completedAt cannot precede startedAt (${completedAt.toISOString()} < ${startedAt.toISOString()})`,
+		);
 	}
 }

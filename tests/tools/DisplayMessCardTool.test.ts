@@ -10,28 +10,22 @@ describe("DisplayMessCardTool", () => {
 
 	const sampleMeals: MessMeal[] = [
 		{
-			id: 1,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			vendor: "cheftalk_regular",
 			items: ["Rajma", "Rice", "Roti"],
-			ingestedAt: new Date(),
 		},
 		{
-			id: 2,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			vendor: "cheftalk_jain",
 			items: ["Dal", "Rice", "Roti"],
-			ingestedAt: new Date(),
 		},
 		{
-			id: 3,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			vendor: "tcb",
 			items: ["Chole", "Bhature"],
-			ingestedAt: new Date(),
 		},
 	];
 
@@ -40,12 +34,11 @@ describe("DisplayMessCardTool", () => {
 		mealSlot: "lunch",
 		meals: sampleMeals,
 		locationDetail: {
-			id: 10,
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
 			hostelBatches: [],
 			collegeBatches: ["ALL_BATCHES"],
-			ingestedAt: new Date(),
+			note: null,
 		},
 		timingExtensions: [],
 		mealChanges: [],
@@ -286,21 +279,18 @@ describe("DisplayMessCardTool", () => {
 				mealSlot: "dinner",
 				meals: [
 					{
-						id: 11,
 						mealDate: "2026-10-08",
 						mealSlot: "dinner",
 						vendor: "cheftalk_regular",
 						items: ["Paneer Butter Masala", "Roti", "Jeera Rice"],
-						ingestedAt: new Date(),
 					},
 				],
 				locationDetail: {
-					id: 12,
 					mealDate: "2026-10-08",
 					mealSlot: "dinner",
 					hostelBatches: [],
 					collegeBatches: ["ALL_BATCHES"],
-					ingestedAt: new Date(),
+					note: null,
 				},
 				timingExtensions: [],
 				mealChanges: [],
@@ -335,28 +325,22 @@ describe("DisplayMessCardTool", () => {
 			mealSlot: null,
 			meals: [
 				{
-					id: 13,
 					mealDate: "2026-10-08",
 					mealSlot: "breakfast",
 					vendor: "cheftalk_regular",
 					items: ["Poha", "Tea"],
-					ingestedAt: new Date(),
 				},
 				{
-					id: 14,
 					mealDate: "2026-10-08",
 					mealSlot: "lunch",
 					vendor: "cheftalk_regular",
 					items: ["Rajma", "Rice"],
-					ingestedAt: new Date(),
 				},
 				{
-					id: 15,
 					mealDate: "2026-10-08",
 					mealSlot: "dinner",
 					vendor: "cheftalk_regular",
 					items: ["Paneer", "Roti"],
-					ingestedAt: new Date(),
 				},
 			],
 			locationDetail: null,
@@ -397,12 +381,10 @@ describe("DisplayMessCardTool", () => {
 				...fullDayResolved,
 				meals: [
 					{
-						id: 21,
 						mealDate: "2026-10-08",
 						mealSlot: "breakfast",
 						vendor: "tcb",
 						items: ["Idli"],
-						ingestedAt: new Date(),
 					},
 				],
 			};
@@ -440,12 +422,10 @@ describe("DisplayMessCardTool", () => {
 				...fullDayResolved,
 				meals: [
 					{
-						id: 21,
 						mealDate: "2026-10-08",
 						mealSlot: "breakfast",
 						vendor: "tcb",
 						items: ["Idli"],
-						ingestedAt: new Date(),
 					},
 				],
 			};
@@ -615,24 +595,20 @@ describe("DisplayMessCardTool", () => {
 				timingExtensions: [],
 				mealChanges: [
 					{
-						id: 31,
 						mealDate: "2026-11-01",
 						mealSlot: "lunch",
 						targetVendor: null,
 						changeType: "meal_swap",
 						affectedItem: "Dinner menu from 2026-11-02 (Chhath Puja)",
 						originalItem: "Lunch menu",
-						ingestedAt: new Date("2026-11-01T05:00:00Z"),
 					},
 					{
-						id: 32,
 						mealDate: "2026-11-01",
 						mealSlot: "lunch",
 						targetVendor: "tcb",
 						changeType: "addition",
 						affectedItem: "Sweet Curd",
 						originalItem: null,
-						ingestedAt: new Date("2026-11-01T05:05:00Z"),
 					},
 				],
 			});

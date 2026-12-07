@@ -5,13 +5,15 @@ import { MessRepositoryPort } from "../core/ports/MessRepositoryPort";
 import { MessCardPresenterPort } from "../core/ports/MessCardPresenterPort";
 import { UserIdentityPort } from "../core/ports/UserIdentityPort";
 import {
+	MEAL_SLOTS,
 	MealSlot,
 	MessMealChange,
+	VENDORS,
 	Vendor,
-	determineNextUpcomingSlot,
-	getISTDateString,
+	getNextUpcomingMealSlot,
 	isMealEnded,
 } from "../core/entities/MessMeal";
+import { getISTISODate } from "../core/utils/Temporal";
 
 function filterVendorChanges(
 	changes: readonly MessMealChange[],
@@ -30,13 +32,13 @@ const displayMessCardSchema = z.object({
 		.optional()
 		.describe("Provide ONLY when the user explicitly specifies a calendar date (YYYY-MM-DD)."),
 	mealSlot: z
-		.enum(["breakfast", "lunch", "dinner", "all", "upcoming"])
+		.enum([...MEAL_SLOTS, "all", "upcoming"])
 		.default("upcoming")
 		.describe(
 			'Meal slot: "breakfast", "lunch", or "dinner" for specific meals; "all" when the user asks for a full day menu / all slots; "upcoming" (default) for current/upcoming active meal rollover.',
 		),
 	vendor: z
-		.enum(["cheftalk_regular", "cheftalk_jain", "tcb", "all"])
+		.enum([...VENDORS, "all"])
 		.optional()
 		.describe(
 			'Caterer: "cheftalk_regular", "cheftalk_jain", "tcb" (The Craving Brew / Uniworld), or "all" ONLY when the user explicitly asks to see all vendors/messes. Omit to use the caller\'s default mess.',
@@ -89,7 +91,7 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 		vendor: Vendor,
 		now: Date,
 	): Promise<ToolResult> {
-		const targetDate = date ?? getISTDateString(now);
+		const targetDate = date ?? getISTISODate(now);
 		const res = await this.messRepository.getResolvedMeal({ mealDate: targetDate, vendor });
 		if (res.meals.length === 0 || !res.meals.some((m) => m.vendor === vendor)) {
 			return {
@@ -158,11 +160,11 @@ export class DisplayMessCardTool extends BaseTool<typeof displayMessCardSchema> 
 	): { targetDate: string; targetSlot: MealSlot } {
 		if (args.mealSlot !== "upcoming") {
 			return {
-				targetDate: args.mealDate ?? getISTDateString(now),
+				targetDate: args.mealDate ?? getISTISODate(now),
 				targetSlot: args.mealSlot as MealSlot,
 			};
 		}
-		const upcoming = determineNextUpcomingSlot(now);
+		const upcoming = getNextUpcomingMealSlot(now);
 		const targetDate = args.mealDate ?? upcoming.mealDate;
 		const targetSlot =
 			!args.mealDate || args.mealDate === upcoming.mealDate ? upcoming.mealSlot : "breakfast";

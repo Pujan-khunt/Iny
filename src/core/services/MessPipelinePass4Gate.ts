@@ -1,15 +1,11 @@
-import type {
-	PipelineContext,
-	Pass1MenuSlot,
-	Pass1AnnouncementItem,
-} from "../entities/PipelineContext";
+import type { PipelineContext, Pass1MenuSlot, Pass1AnnouncementItem } from "./PipelineContext";
 import {
 	parseLocationSplitPayload,
 	parseTimingAdjustmentPayload,
 	parseDishUpdatePayload,
 	parseMealSwapPayload,
-} from "../entities/MessAnnouncementEntity";
-import { daysBetweenISODates, getISTDateString, isValidISODate } from "../utils/Temporal";
+} from "../entities/MessAnnouncement";
+import { daysBetweenISODates, getISTISODate, isValidISODate } from "../utils/Temporal";
 import { NON_VEG_REGEX, normalizeDishName } from "./MessPipelineHelpers";
 
 export class MessPipelinePass4Gate {
@@ -22,7 +18,7 @@ export class MessPipelinePass4Gate {
 
 	private validateTemporalBounds(dateStr: string, sentAt: Date): void {
 		if (!isValidISODate(dateStr)) throw new Error(`Invalid ISO date format: ${dateStr}`);
-		const diff = daysBetweenISODates(getISTDateString(new Date(sentAt)), dateStr);
+		const diff = daysBetweenISODates(getISTISODate(new Date(sentAt)), dateStr);
 		if (diff < -7 || diff > 14) {
 			throw new Error(`Date ${dateStr} is outside [-7, +14] days of sentAt`);
 		}
@@ -68,12 +64,12 @@ export class MessPipelinePass4Gate {
 		s.details = d;
 		announcements.push({
 			announcementType: "meal_swap",
-			mealDate: d.peerDate,
-			mealSlot: d.peerSlot ?? s.mealSlot,
+			mealDate: d.swappedWithDate,
+			mealSlot: d.swappedWithSlot ?? s.mealSlot,
 			vendor: s.vendor,
 			details: {
-				peerDate: s.mealDate,
-				peerSlot: s.mealSlot ?? d.peerSlot,
+				swappedWithDate: s.mealDate,
+				swappedWithSlot: s.mealSlot ?? d.swappedWithSlot,
 				reason: d.reason ?? null,
 			},
 		});
@@ -93,7 +89,7 @@ export class MessPipelinePass4Gate {
 				break;
 			case "meal_swap":
 				ann.details = parseMealSwapPayload(ann.details);
-				this.validateTemporalBounds(ann.details.peerDate, sentAt);
+				this.validateTemporalBounds(ann.details.swappedWithDate, sentAt);
 				break;
 			default:
 				throw new Error(`Unsupported announcement type: ${ann.announcementType}`);

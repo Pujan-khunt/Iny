@@ -12,12 +12,10 @@ describe("QueryMessDetailsTool", () => {
 		mealSlot: "lunch",
 		meals: [
 			{
-				id: 1,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch",
 				vendor: "cheftalk_regular",
 				items: ["Paneer Butter Masala", "Jeera Rice"],
-				ingestedAt: new Date(),
 			},
 		],
 		locationDetail: null,

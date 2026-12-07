@@ -13,21 +13,18 @@ import {
 	type MessAnnouncementRecord,
 } from "../../../../core/services/MessOverlayResolver";
 import type {
-	AnnouncementDetails,
 	MealSwapPayload,
-} from "../../../../core/entities/MessAnnouncementEntity";
+	MessAnnouncementPayload,
+} from "../../../../core/entities/MessAnnouncement";
 import type { Database } from "../../databaseSchemas";
 import { messAnnouncements, messMeals } from "./schema";
 
 function mapMealRow(row: typeof messMeals.$inferSelect): MessMeal {
 	return {
-		id: row.id,
 		mealDate: row.mealDate,
 		mealSlot: row.mealSlot,
 		vendor: row.vendor,
 		items: row.items,
-		sourceMessageId: row.messageId,
-		ingestedAt: row.ingestedAt,
 	};
 }
 
@@ -42,7 +39,7 @@ function mapAnnouncementRow(row: typeof messAnnouncements.$inferSelect): MessAnn
 		mealSlot: row.mealSlot,
 		vendor: row.vendor,
 		announcementType: row.announcementType,
-		details: row.details as AnnouncementDetails,
+		details: row.details as MessAnnouncementPayload,
 		ingestedAt: row.ingestedAt,
 	};
 }
@@ -133,14 +130,14 @@ export class PostgresMessRepository implements MessRepositoryPort {
 				continue;
 			}
 			const details = announcement.details as MealSwapPayload;
-			const key = toPeerSlotKey(details.peerDate, details.peerSlot);
+			const key = toPeerSlotKey(details.swappedWithDate, details.swappedWithSlot);
 			if (seenKeys.has(key)) {
 				continue;
 			}
 			seenKeys.add(key);
 			const pairPredicate = and(
-				eq(messMeals.mealDate, details.peerDate),
-				eq(messMeals.mealSlot, details.peerSlot),
+				eq(messMeals.mealDate, details.swappedWithDate),
+				eq(messMeals.mealSlot, details.swappedWithSlot),
 			);
 			if (pairPredicate) {
 				peerConditions.push(pairPredicate);

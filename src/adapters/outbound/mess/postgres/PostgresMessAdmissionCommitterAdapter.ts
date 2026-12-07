@@ -5,7 +5,7 @@
  */
 
 import { and, eq } from "drizzle-orm";
-import type { PipelineContext } from "../../../../core/entities/PipelineContext";
+import type { PipelineContext } from "../../../../core/services/PipelineContext";
 import type { MessAdmissionCommitterPort } from "../../../../core/ports/MessAdmissionCommitterPort";
 import type { Database, DatabaseTransaction } from "../../databaseSchemas";
 import { recordAdmissionAudit, type TerminalPhase } from "./PostgresMessAdmissionAudit";
@@ -41,7 +41,7 @@ export class PostgresMessAdmissionCommitterAdapter implements MessAdmissionCommi
 
 	async commitTerminalFailure(ctx: PipelineContext, errorReason: string): Promise<void> {
 		const id = ctx.job.id;
-		const phase: TerminalPhase = ctx.isUnfixable() ? "verify" : "gate";
+		const phase: TerminalPhase = ctx.verificationStatus === "unfixable" ? "verify" : "gate";
 		await this.db.transaction(async (tx) => {
 			await recordAdmissionAudit(tx, ctx, id, "failed", phase, errorReason);
 			await tx

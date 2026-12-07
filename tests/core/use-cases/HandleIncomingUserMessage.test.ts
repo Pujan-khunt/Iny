@@ -13,7 +13,7 @@ import {
 	LLMInsufficientBalanceError,
 	LLMRateLimitError,
 	LLMServerOverloadedError,
-	LLMServerError,
+	LLMError,
 } from "../../../src/core/errors/LLMErrors";
 
 describe("HandleIncomingUserMessage", () => {
@@ -246,7 +246,7 @@ describe("HandleIncomingUserMessage", () => {
 
 	describe("Phase 2: Reasoning error handling", () => {
 		it("should handle generic reasoning error and send fallback notification", async () => {
-			const reasoningError = new LLMServerError("Service unavailable", { status: 503 });
+			const reasoningError = new LLMError("Service unavailable", { status: 500 });
 			vi.mocked(mockAgentLoop.run).mockRejectedValueOnce(reasoningError);
 
 			const useCase = createUseCase();

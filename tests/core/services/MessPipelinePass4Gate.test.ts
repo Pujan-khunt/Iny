@@ -1,22 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { MessPipelinePass4Gate } from "../../../src/core/services/MessPipelinePass4Gate";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type { MessInboxJob, TextMessInboxJob } from "../../../src/core/entities/MessInboxJob";
+import { createPipelineContext } from "../../../src/core/services/PipelineContext";
 import type { MealSlot } from "../../../src/core/entities/MessMeal";
 
-function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
-	return new MessInboxJob({
+function createJob(overrides: Partial<TextMessInboxJob> = {}): MessInboxJob {
+	return {
 		id: "wamid-test-pass4-1",
-		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "text",
 		textBody: "Mess update",
-		mediaBuffer: null,
-		mediaMimeType: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
-		status: "processing",
 		...overrides,
-	});
+	};
 }
 
 function generateSlots(count: number, baseDateStr = "2026-11-20") {
@@ -42,7 +38,7 @@ describe("MessPipelinePass4Gate", () => {
 
 	describe("Unsupported Classification Fast-Exit", () => {
 		it("fast-exits when classification is unsupported without evaluating or throwing", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "unsupported";
 			ctx.extractedMenu = null;
 			ctx.extractedAnnouncements = null;
@@ -51,7 +47,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws when classification is invalid or missing", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = null;
 
 			expect(() => gate.execute(ctx)).toThrow(/Unsupported or missing classification/);
@@ -61,7 +57,7 @@ describe("MessPipelinePass4Gate", () => {
 	describe("Menu Route Validation", () => {
 		it("admits 1-slot, 3-slot, 9-slot, and 21-slot menus cleanly", () => {
 			for (const count of [1, 3, 9, 21]) {
-				const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+				const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 				ctx.classification = "menu";
 				ctx.extractedMenu = {
 					vendor: "cheftalk_jain",
@@ -75,7 +71,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws error when extractedMenu is missing or null", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "menu";
 			ctx.extractedMenu = null;
 
@@ -83,7 +79,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws error when menu slots array is empty", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "tcb",
@@ -94,7 +90,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws error when a slot contains empty items array", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "tcb",
@@ -111,7 +107,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws error when a dish item is empty or only whitespace", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "tcb",
@@ -128,7 +124,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws error when mealDate is earlier than sentAt - 7 days", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -145,7 +141,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("throws error when mealDate is later than sentAt + 14 days", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -162,7 +158,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("admits boundary dates [-7 days, +14 days] exactly", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -197,7 +193,7 @@ describe("MessPipelinePass4Gate", () => {
 			];
 
 			for (const dish of nonVegDishes) {
-				const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+				const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 				ctx.classification = "menu";
 				ctx.extractedMenu = {
 					vendor: "cheftalk_jain",
@@ -216,7 +212,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("does not override vendor for veg dishes with substrings like eggplant", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_jain",
@@ -234,7 +230,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("preserves tcb vendor when non-veg dishes are present", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "tcb",
@@ -252,7 +248,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("normalizes dish item casing and punctuation spacing into consistent Title Case", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "menu";
 			ctx.extractedMenu = {
 				vendor: "cheftalk_regular",
@@ -286,7 +282,7 @@ describe("MessPipelinePass4Gate", () => {
 
 	describe("Announcement Route Validation", () => {
 		it("throws when extractedAnnouncements is missing or empty", () => {
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = null;
 
@@ -297,7 +293,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("validates location_split announcement", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -319,7 +315,9 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("expands compound batch tokens in location_split and rejects unknown batches", () => {
-			const validCtx = new PipelineContext(createJob({ sentAt: new Date("2026-12-04T10:00:00Z") }));
+			const validCtx = createPipelineContext(
+				createJob({ sentAt: new Date("2026-12-04T10:00:00Z") }),
+			);
 			validCtx.classification = "announcement";
 			validCtx.extractedAnnouncements = {
 				announcements: [
@@ -344,7 +342,7 @@ describe("MessPipelinePass4Gate", () => {
 				note: null,
 			});
 
-			const invalidCtx = new PipelineContext(
+			const invalidCtx = createPipelineContext(
 				createJob({ sentAt: new Date("2026-12-04T10:00:00Z") }),
 			);
 			invalidCtx.classification = "announcement";
@@ -368,7 +366,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("rejects invalid location_split announcement with no batches", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -390,7 +388,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("validates timing_adjustment announcement", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -412,7 +410,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("rejects invalid timing_adjustment when closesAt is earlier than opensAt", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -434,7 +432,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("validates dish_update replacement announcement", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -456,7 +454,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("rejects dish_update replacement when items are identical", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -478,7 +476,7 @@ describe("MessPipelinePass4Gate", () => {
 		});
 
 		it("synthesizes reciprocal row for single meal_swap announcement", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -488,8 +486,8 @@ describe("MessPipelinePass4Gate", () => {
 						mealSlot: "lunch",
 						vendor: "cheftalk_regular",
 						details: {
-							peerDate: "2026-11-22",
-							peerSlot: "lunch",
+							swappedWithDate: "2026-11-22",
+							swappedWithSlot: "lunch",
 							reason: "Special Feast exchange",
 						},
 					},
@@ -504,19 +502,19 @@ describe("MessPipelinePass4Gate", () => {
 			expect(row1?.mealDate).toBe("2026-11-21");
 			expect(row1?.mealSlot).toBe("lunch");
 			expect(row1?.vendor).toBe("cheftalk_regular");
-			expect((row1?.details as { peerDate: string }).peerDate).toBe("2026-11-22");
+			expect((row1?.details as { swappedWithDate: string }).swappedWithDate).toBe("2026-11-22");
 
 			expect(row2?.announcementType).toBe("meal_swap");
 			expect(row2?.mealDate).toBe("2026-11-22");
 			expect(row2?.mealSlot).toBe("lunch");
 			expect(row2?.vendor).toBe("cheftalk_regular");
-			expect((row2?.details as { peerDate: string }).peerDate).toBe("2026-11-21");
-			expect((row2?.details as { peerSlot: string }).peerSlot).toBe("lunch");
+			expect((row2?.details as { swappedWithDate: string }).swappedWithDate).toBe("2026-11-21");
+			expect((row2?.details as { swappedWithSlot: string }).swappedWithSlot).toBe("lunch");
 			expect((row2?.details as { reason: string }).reason).toBe("Special Feast exchange");
 		});
 
 		it("does not synthesize additional row if both reciprocal rows already present", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -526,8 +524,8 @@ describe("MessPipelinePass4Gate", () => {
 						mealSlot: "lunch",
 						vendor: "cheftalk_regular",
 						details: {
-							peerDate: "2026-11-22",
-							peerSlot: "lunch",
+							swappedWithDate: "2026-11-22",
+							swappedWithSlot: "lunch",
 							reason: "Exchange",
 						},
 					},
@@ -537,8 +535,8 @@ describe("MessPipelinePass4Gate", () => {
 						mealSlot: "lunch",
 						vendor: "cheftalk_regular",
 						details: {
-							peerDate: "2026-11-21",
-							peerSlot: "lunch",
+							swappedWithDate: "2026-11-21",
+							swappedWithSlot: "lunch",
 							reason: "Exchange",
 						},
 					},
@@ -549,8 +547,8 @@ describe("MessPipelinePass4Gate", () => {
 			expect(ctx.extractedAnnouncements.announcements).toHaveLength(2);
 		});
 
-		it("throws error if meal_swap peerDate is outside temporal bounds", () => {
-			const ctx = new PipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
+		it("throws error if meal_swap swappedWithDate is outside temporal bounds", () => {
+			const ctx = createPipelineContext(createJob({ sentAt: new Date("2026-11-20T10:00:00Z") }));
 			ctx.classification = "announcement";
 			ctx.extractedAnnouncements = {
 				announcements: [
@@ -560,8 +558,8 @@ describe("MessPipelinePass4Gate", () => {
 						mealSlot: "lunch",
 						vendor: "cheftalk_regular",
 						details: {
-							peerDate: "2026-12-10", // 20 days later (beyond +14)
-							peerSlot: "lunch",
+							swappedWithDate: "2026-12-10", // 20 days later (beyond +14)
+							swappedWithSlot: "lunch",
 							reason: null,
 						},
 					},

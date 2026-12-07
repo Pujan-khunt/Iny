@@ -3,14 +3,14 @@
  * prompt input formatting, JSON parsing, normalizations (date typo, non-veg vendor, batches),
  * and ExecutionAccumulator step telemetry recording.
  */
-import type { LocationSplitPayload, MealSwapPayload } from "../entities/MessAnnouncementEntity";
+import type { LocationSplitPayload, MealSwapPayload } from "../entities/MessAnnouncement";
 import type {
 	Pass1AnnouncementItem,
 	Pass1MenuExtractionOutput,
 	PipelineContext,
-} from "../entities/PipelineContext";
+} from "./PipelineContext";
 import type { StructuredLLMResponse } from "../ports/LLMPort";
-import { expandBatchTokens } from "./BatchTokenNormalizer";
+import { expandBatchTokens } from "../utils/BatchTokens";
 import { calculateStepCostUsd, type StepTelemetry, type StepTokens } from "./ExecutionAccumulator";
 
 export const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
@@ -133,15 +133,25 @@ export function normalizeAnnouncementExtraction(
 ): Pass1AnnouncementItem[] {
 	for (const ann of items) {
 		ann.mealDate = normalizeDateTypo(ann.mealDate, sentYear);
-		const details = ann.details as LocationSplitPayload & MealSwapPayload;
-		if (details?.peerDate) {
-			details.peerDate = normalizeDateTypo(details.peerDate, sentYear);
-		}
-		if (details?.hostelBatches) {
-			details.hostelBatches = expandBatchTokens(details.hostelBatches);
-		}
-		if (details?.collegeBatches) {
-			details.collegeBatches = expandBatchTokens(details.collegeBatches);
+		if (ann.announcementType === "meal_swap") {
+			const details = ann.details as MealSwapPayload;
+			if (details.swappedWithDate) {
+				ann.details = {
+					...details,
+					swappedWithDate: normalizeDateTypo(details.swappedWithDate, sentYear),
+				};
+			}
+		} else if (ann.announcementType === "location_split") {
+			const details = ann.details as LocationSplitPayload;
+			ann.details = {
+				...details,
+				...(details.hostelBatches
+					? { hostelBatches: expandBatchTokens(details.hostelBatches) }
+					: {}),
+				...(details.collegeBatches
+					? { collegeBatches: expandBatchTokens(details.collegeBatches) }
+					: {}),
+			};
 		}
 	}
 	return items;

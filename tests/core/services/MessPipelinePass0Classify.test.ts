@@ -1,23 +1,35 @@
 import { describe, expect, it, vi } from "vitest";
 import { MessPipelinePass0Classify } from "../../../src/core/services/MessPipelinePass0Classify";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type {
+	MediaMessInboxJob,
+	MessInboxJob,
+	TextMessInboxJob,
+} from "../../../src/core/entities/MessInboxJob";
+import { createPipelineContext } from "../../../src/core/services/PipelineContext";
 import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 
-function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
-	return new MessInboxJob({
-		id: "wamid-test-123",
-		senderJid: "919876543210@s.whatsapp.net",
-		messageType: "text",
-		textBody: "Today lunch in hostel for all batches",
-		mediaBuffer: null,
-		mediaMimeType: null,
-		sentAt: new Date("2026-11-20T10:00:00Z"),
-		attemptCount: 1,
-		status: "processing",
-		...overrides,
-	});
+function createJob(
+	overrides: Partial<TextMessInboxJob> | Partial<MediaMessInboxJob> = {},
+): MessInboxJob {
+	const base = {
+		id: overrides.id ?? "wamid-test-123",
+		textBody:
+			overrides.textBody !== undefined
+				? overrides.textBody
+				: "Today lunch in hostel for all batches",
+		sentAt: overrides.sentAt ?? new Date("2026-11-20T10:00:00Z"),
+		attemptCount: overrides.attemptCount ?? 1,
+	};
+	if (overrides.messageType === "media") {
+		return {
+			...base,
+			messageType: "media",
+			mediaBuffer: overrides.mediaBuffer ?? Buffer.from(""),
+			mediaMimeType: overrides.mediaMimeType ?? "image/png",
+		};
+	}
+	return { ...base, messageType: "text" };
 }
 
 function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): PromptRegistryPort {
@@ -77,12 +89,11 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob({ textBody: "Hey guys anyone playing badminton?" });
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await pass0.execute(ctx);
 
 		expect(ctx.classification).toBe("unsupported");
-		expect(ctx.isNoise()).toBe(true);
 
 		const steps = ctx.accumulator.getSteps();
 		expect(steps).toHaveLength(1);
@@ -116,7 +127,7 @@ describe("MessPipelinePass0Classify", () => {
 		});
 		const promptRegistry = createMockPromptRegistry();
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
-		const ctx = new PipelineContext(createJob());
+		const ctx = createPipelineContext(createJob());
 
 		await pass0.execute(ctx);
 
@@ -140,12 +151,11 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob({ textBody: "Weekly Menu: Monday to Sunday" });
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await pass0.execute(ctx);
 
 		expect(ctx.classification).toBe("menu");
-		expect(ctx.isNoise()).toBe(false);
 
 		const steps = ctx.accumulator.getSteps();
 		expect(steps).toHaveLength(1);
@@ -170,12 +180,11 @@ describe("MessPipelinePass0Classify", () => {
 		const job = createJob({
 			textBody: "Notice: Today dinner will start at 8:00 PM instead of 7:30 PM.",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await pass0.execute(ctx);
 
 		expect(ctx.classification).toBe("announcement");
-		expect(ctx.isNoise()).toBe(false);
 	});
 
 	it("forwards rasterizedPages to LLM for multimodal classification", async () => {
@@ -192,7 +201,7 @@ describe("MessPipelinePass0Classify", () => {
 			mediaBuffer: imageBuffer,
 			textBody: null,
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 		ctx.rasterizedPages = [imageBuffer];
 
 		await pass0.execute(ctx);
@@ -214,7 +223,7 @@ describe("MessPipelinePass0Classify", () => {
 		const job = createJob({
 			textBody: "  Special dinner for Diwali  ",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 		ctx.normalizedTextBody = "Special dinner for Diwali";
 
 		await pass0.execute(ctx);
@@ -238,7 +247,7 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob();
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await pass0.execute(ctx);
 
@@ -256,7 +265,7 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob();
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await expect(pass0.execute(ctx)).rejects.toThrow(
 			"Invalid classification received: invalid_category",
@@ -271,7 +280,7 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob();
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await expect(pass0.execute(ctx)).rejects.toThrow(
 			"LLM does not support structured response generation",
@@ -284,7 +293,7 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob();
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		const controller = new AbortController();
 		controller.abort();
@@ -300,7 +309,7 @@ describe("MessPipelinePass0Classify", () => {
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
 
 		const job = createJob();
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		const controller = new AbortController();
 

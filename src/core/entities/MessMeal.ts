@@ -1,68 +1,71 @@
 /**
- * Pure domain entities and time helpers for the mess subsystem.
- * Strictly adheres to Hexagonal purity invariant with zero external runtime dependencies.
+ * Pure domain schemas, types, and IST meal-schedule helpers for the mess subsystem.
+ * Models resolved daily/slot menus, seating splits, timing extensions, and dish changes.
  */
 
-import { getISTDateString, getISTMinutes } from "../utils/Temporal";
+import { z } from "zod";
+import {
+	getISTISODate,
+	getISTMinutesSinceMidnight,
+	isValidISODate,
+	shiftISODate,
+} from "../utils/Temporal";
 
-export { getISTDateString };
+export const MEAL_SLOTS = ["breakfast", "lunch", "dinner"] as const;
+export const VENDORS = ["cheftalk_regular", "cheftalk_jain", "tcb"] as const;
 
-export type MealSlot = "breakfast" | "lunch" | "dinner";
-export type Vendor = "cheftalk_regular" | "cheftalk_jain" | "tcb";
+export const mealSlotSchema = z.enum(MEAL_SLOTS);
+export const vendorSchema = z.enum(VENDORS);
+
+export type MealSlot = z.infer<typeof mealSlotSchema>;
+export type Vendor = z.infer<typeof vendorSchema>;
 export type MealChangeType =
 	"replacement" | "addition" | "cancellation" | "full_replacement" | "meal_swap";
 
-/** Base planned meal entity */
+const MEAL_CUTOFF_MINUTES_IST: Readonly<Record<MealSlot, number>> = {
+	breakfast: 9 * 60 + 30, // 09:30 IST
+	lunch: 14 * 60 + 30, // 14:30 IST
+	dinner: 21 * 60 + 30, // 21:30 IST
+};
+
+/** Planned menu items for a single vendor, date, and meal slot. */
 export interface MessMeal {
-	readonly id: number;
 	readonly mealDate: string; // 'YYYY-MM-DD'
 	readonly mealSlot: MealSlot;
 	readonly vendor: Vendor;
 	readonly items: readonly string[];
-	readonly sourceMessageId?: string | null;
-	readonly ingestedAt: Date;
 }
 
-/** Lunch seating allocation */
+/** Batch-to-venue seating allocation (e.g. hostel vs college lunch split). */
 export interface MessMealLocationDetail {
-	readonly id: number;
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot;
 	readonly hostelBatches: readonly string[];
 	readonly collegeBatches: readonly string[];
-	readonly note?: string | null;
-	readonly sourceMessageId?: string | null;
-	readonly ingestedAt: Date;
+	readonly note: string | null;
 }
 
-/** Timing extension */
 export interface MessMealTimingExtension {
-	readonly id: number;
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot;
 	readonly targetVendor: Vendor | null;
 	readonly extendedTimings: string;
-	readonly sourceMessageId?: string | null;
-	readonly ingestedAt: Date;
 }
 
-/** Live dish substitution/addition/cancellation */
+/** Live dish substitution, addition, cancellation, full replacement, or meal swap. */
 export interface MessMealChange {
-	readonly id: number;
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot | null;
 	readonly targetVendor: Vendor | null;
 	readonly changeType: MealChangeType;
 	readonly affectedItem: string;
 	readonly originalItem: string | null;
-	readonly sourceMessageId?: string | null;
-	readonly ingestedAt: Date;
 }
 
-/** Composite aggregate returned by MessRepositoryPort */
+/** Composite aggregate returned by MessRepositoryPort after applying announcement overlays. */
 export interface ResolvedMealInfo {
 	readonly mealDate: string;
-	readonly mealSlot: MealSlot | null; // Null if full-day multi-slot query
+	readonly mealSlot: MealSlot | null; // Null for full-day multi-slot queries
 	readonly meals: readonly MessMeal[];
 	readonly locationDetail: MessMealLocationDetail | null;
 	readonly timingExtensions: readonly MessMealTimingExtension[];
@@ -70,46 +73,44 @@ export interface ResolvedMealInfo {
 }
 
 /**
- * Evaluates whether a requested meal slot has already concluded relative to now (IST).
- * Cutoffs: Breakfast 09:30 AM (570m), Lunch 02:30 PM (870m), Dinner 09:30 PM (1290m).
+ * Evaluates whether a requested meal slot has already concluded relative to `now` (IST).
+ * Exact cutoff minutes (09:30, 14:30, 21:30 IST) are treated as still active.
  */
 export function isMealEnded(mealDate: string, mealSlot: MealSlot, now: Date): boolean {
-	const istDate = getISTDateString(now);
-	if (mealDate < istDate) return true;
-	if (mealDate > istDate) return false;
-
-	const currentMinutes = getISTMinutes(now);
-	switch (mealSlot) {
-		case "breakfast":
-			return currentMinutes > 570; // Past 09:30 AM
-		case "lunch":
-			return currentMinutes > 870; // Past 02:30 PM
-		case "dinner":
-			return currentMinutes > 1290; // Past 09:30 PM
+	if (!isValidISODate(mealDate)) {
+		throw new RangeError("Expected a valid ISO mealDate.");
 	}
+	const todayIST = getISTISODate(now);
+	if (mealDate < todayIST) {
+		return true;
+	}
+	if (mealDate > todayIST) {
+		return false;
+	}
+
+	const currentMinutes = getISTMinutesSinceMidnight(now);
+	return currentMinutes > MEAL_CUTOFF_MINUTES_IST[mealSlot];
 }
 
 /**
  * Resolves the active upcoming meal slot deterministically against standard closing hours.
- * Post 21:30 IST rolls over to tomorrow's breakfast.
+ * After 21:30 IST, rolls over to tomorrow's breakfast.
  */
-export function determineNextUpcomingSlot(now: Date): {
-	mealDate: string;
-	mealSlot: MealSlot;
+export function getNextUpcomingMealSlot(now: Date): {
+	readonly mealDate: string;
+	readonly mealSlot: MealSlot;
 } {
-	const currentMinutes = getISTMinutes(now);
-	const todayIST = getISTDateString(now);
+	const currentMinutes = getISTMinutesSinceMidnight(now);
+	const todayIST = getISTISODate(now);
 
-	if (currentMinutes <= 570) {
+	if (currentMinutes <= MEAL_CUTOFF_MINUTES_IST.breakfast) {
 		return { mealDate: todayIST, mealSlot: "breakfast" };
 	}
-	if (currentMinutes <= 870) {
+	if (currentMinutes <= MEAL_CUTOFF_MINUTES_IST.lunch) {
 		return { mealDate: todayIST, mealSlot: "lunch" };
 	}
-	if (currentMinutes <= 1290) {
+	if (currentMinutes <= MEAL_CUTOFF_MINUTES_IST.dinner) {
 		return { mealDate: todayIST, mealSlot: "dinner" };
 	}
-	// Post 21:30 IST rolls over to tomorrow breakfast
-	const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-	return { mealDate: getISTDateString(tomorrow), mealSlot: "breakfast" };
+	return { mealDate: shiftISODate(todayIST, 1), mealSlot: "breakfast" };
 }

@@ -32,7 +32,7 @@ export const dialogueTurns = pgTable(
 		durationMs: integer("duration_ms").generatedAlwaysAs(
 			sql`ROUND(EXTRACT(EPOCH FROM (completed_at - started_at)) * 1000)::integer`,
 		),
-		messages: jsonb("messages").$type<Message[]>().notNull(),
+		messages: jsonb("messages").$type<readonly Message[]>().notNull(),
 	},
 	(table) => [
 		index("idx_dialogue_turns_user_completed").on(table.userId, table.completedAt.desc()),

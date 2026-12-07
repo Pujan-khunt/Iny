@@ -3,7 +3,7 @@
  * onto PipelineContext without mutating the source MessInboxJob.
  */
 import type { PdfRasterizationPort } from "../ports/PdfRasterizationPort";
-import type { PipelineContext } from "../entities/PipelineContext";
+import type { PipelineContext } from "./PipelineContext";
 
 function normalizeText(text: string): string {
 	return text.trim().replace(/\r\n/g, "\n");
@@ -18,7 +18,7 @@ export class ModalityPreparer {
 		const job = ctx.job;
 		ctx.normalizedTextBody = job.textBody === null ? null : normalizeText(job.textBody);
 
-		if (job.messageType === "media" && job.mediaBuffer) {
+		if (job.messageType === "media") {
 			if (job.mediaMimeType === "application/pdf") {
 				const render = await this.rasterizer.renderFirstPage(job.mediaBuffer, 300, signal);
 				signal?.throwIfAborted();
@@ -30,7 +30,7 @@ export class ModalityPreparer {
 					);
 					signal?.throwIfAborted();
 				}
-			} else if (job.mediaMimeType?.startsWith("image/")) {
+			} else if (job.mediaMimeType.startsWith("image/")) {
 				ctx.rasterizedPages = [job.mediaBuffer];
 			}
 		}

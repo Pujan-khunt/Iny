@@ -8,7 +8,7 @@
 
 ## 2. Architectural Boundaries
 
-- **Domain Core (`src/core/`)**: Pure TypeScript with zero external runtime dependencies.
+- **Domain Core (`src/core/`)**: Pure TypeScript with zero I/O or infrastructure dependencies; `zod` is the sole permitted runtime library for schema validation.
 - **Adapters (`src/adapters/`)**: Inbound drivers in `src/adapters/inbound/`, outbound port implementations in `src/adapters/outbound/`.
 - **Tools (`src/tools/`)**: Depend only on `src/core/ports/` and `BaseTool`.
 - **Composition Root (`src/index.ts`)**: Wire runtime adapters and dependencies cleanly without `any` shortcuts.

@@ -12,8 +12,8 @@ import { defaultMessCardPresenter } from "../../src/adapters/outbound/mess/forma
 import { PostgresMessRepository } from "../../src/adapters/outbound/mess/postgres/PostgresMessRepository";
 import { messInbox, messMeals } from "../../src/adapters/outbound/mess/postgres/schema";
 import { InMemoryToolRegistry } from "../../src/adapters/outbound/tool-registry/InMemoryToolRegistry";
-import { DialogueTurnFactory } from "../../src/core/entities/DialogueTurn";
-import { MessageFactory } from "../../src/core/entities/Message";
+import type { DialogueTurn } from "../../src/core/entities/DialogueTurn";
+import type { UserMessage } from "../../src/core/entities/Message";
 import type { MealSlot, Vendor } from "../../src/core/entities/MessMeal";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
 import type { MessageFeedbackPort } from "../../src/core/ports/MessageFeedbackPort";
@@ -169,31 +169,39 @@ describe("Production Dialogue Quality Regression Replay", () => {
 				ingestedAt: new Date("2026-10-31T06:00:00Z"),
 			});
 
-			const fridayTurn = DialogueTurnFactory.create({
+			const fridayTurn: DialogueTurn = {
+				id: crypto.randomUUID(),
 				userId: "45",
 				messages: [
-					MessageFactory.createUser({
+					{
+						id: crypto.randomUUID(),
 						userId: 45,
 						replyTo: "919876543245@s.whatsapp.net",
+						role: "user",
 						content: "What is for lunch?",
 						timestamp: new Date("2026-10-30T07:19:00.000Z"),
-					}),
-					MessageFactory.createAssistantText({
+					},
+					{
+						id: crypto.randomUUID(),
 						userId: 45,
+						role: "assistant",
 						content: "🍽️ Lunch Menu: Aloo Gobi, Dal Tadka, Roti, Rice",
-					}),
+						timestamp: new Date("2026-10-30T07:19:00.000Z"),
+					},
 				],
 				startedAt: new Date("2026-10-30T07:18:55.000Z"),
 				completedAt: new Date("2026-10-30T07:19:00.000Z"),
-			});
+			};
 			await chatRepo.saveTurn(fridayTurn);
 
-			const incomingMsg = MessageFactory.createUser({
+			const incomingMsg: UserMessage = {
+				id: crypto.randomUUID(),
 				userId: 45,
 				replyTo: "919876543245@s.whatsapp.net",
+				role: "user",
 				content: "Today's lunch",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"),
-			});
+			};
 
 			mockCreate.mockImplementation(async (request) => {
 				const msgs = request.messages;
@@ -262,12 +270,14 @@ describe("Production Dialogue Quality Regression Replay", () => {
 		});
 
 		it("replays T50: delivers missing menu notice via early termination with zero follow-up hallucination", async () => {
-			const userMsg = MessageFactory.createUser({
+			const userMsg: UserMessage = {
+				id: crypto.randomUUID(),
 				userId: 50,
 				replyTo: "919876543250@s.whatsapp.net",
+				role: "user",
 				content: "Breakfast menu for tomorrow",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"),
-			});
+			};
 
 			mockCreate.mockResolvedValueOnce({
 				choices: [
@@ -309,17 +319,22 @@ describe("Production Dialogue Quality Regression Replay", () => {
 	describe("T15 / T16 - Vendor Preference Retention and Dialogue Persistence", () => {
 		it("replays T15 / T16: retains user vendor preference across turns while pruning raw tool bloat", async () => {
 			const priorTurnTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
-			const priorTurn = DialogueTurnFactory.create({
+			const priorTurn: DialogueTurn = {
+				id: crypto.randomUUID(),
 				userId: "15",
 				messages: [
-					MessageFactory.createUser({
+					{
+						id: crypto.randomUUID(),
 						userId: 15,
 						replyTo: "919876543215@s.whatsapp.net",
+						role: "user",
 						content: "I am subscribed to cheftalk this month",
 						timestamp: priorTurnTime,
-					}),
-					MessageFactory.createAssistantToolCall({
+					},
+					{
+						id: crypto.randomUUID(),
 						userId: 15,
+						role: "assistant",
 						toolCalls: [
 							{
 								id: "call_pref_1",
@@ -328,21 +343,28 @@ describe("Production Dialogue Quality Regression Replay", () => {
 								arguments: { query: "cheftalk" },
 							},
 						],
-					}),
-					MessageFactory.createToolResult({
+						timestamp: priorTurnTime,
+					},
+					{
+						id: crypto.randomUUID(),
 						userId: 15,
+						role: "tool",
 						toolCallId: "call_pref_1",
 						name: "query_mess_details",
 						content: JSON.stringify({ rawDebugData: "extensive database json dump", items: [] }),
-					}),
-					MessageFactory.createAssistantText({
+						timestamp: priorTurnTime,
+					},
+					{
+						id: crypto.randomUUID(),
 						userId: 15,
+						role: "assistant",
 						content: "Got it! I will remember you are subscribed to Cheftalk.",
-					}),
+						timestamp: priorTurnTime,
+					},
 				],
 				startedAt: new Date(priorTurnTime.getTime() - 5000),
 				completedAt: priorTurnTime,
-			});
+			};
 			await chatRepo.saveTurn(priorTurn);
 
 			const retrievedContext = await contextRetrieval.retrieveContext("15");
@@ -364,12 +386,14 @@ describe("Production Dialogue Quality Regression Replay", () => {
 				ingestedAt: new Date(),
 			});
 
-			const activeMsg = MessageFactory.createUser({
+			const activeMsg: UserMessage = {
+				id: crypto.randomUUID(),
 				userId: 15,
 				replyTo: "919876543215@s.whatsapp.net",
+				role: "user",
 				content: "menu",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"),
-			});
+			};
 
 			mockCreate.mockImplementation(async (request) => {
 				const msgs = request.messages;

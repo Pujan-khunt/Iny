@@ -5,7 +5,7 @@ This living document captures the universal principles guiding our manual refact
 ## 1. First-Principles, Block-by-Block Collaboration
 
 - Work one subsystem and one small block at a time.
-- Before walking through any file's lines or blocks, first explain what the file does, why it exists separately, and its boundaries from first principles.
+- Before walking through any file's lines or blocks, first explain what the file does, why it exists separately, its boundaries, and its end-to-end control/data flow (producers, propagation, and consumers) from first principles and fundamentals.
 - Explain both how the higher-level module behaves as a single unit and how each line works from first principles, assuming zero hidden prerequisite magic.
 - Once code shapes, helper names, and comments are agreed upon in chat, implement that exact design without silently compressing or deviating from it.
 - **Discuss → finalize → apply → next block (no silent helpers):** Discuss proposed edits and any new helper or utility files (along with their alternatives) before creating them; once a block is finalized, apply the edit immediately so it can be inspected live before moving on.
@@ -15,6 +15,7 @@ This living document captures the universal principles guiding our manual refact
 - Step back before refining syntax and ask whether the underlying data model, boundary, or abstraction itself is flawed.
 - **Audit for split-brain & overlapping abstractions first:** Before polishing individual files, check across ports, schemas, and sibling modules for contradictory or duplicate abstractions and collapse to a single model.
 - **Run an adversarial verification pass even when a design looks finished:** Before locking a schema, port, or flow that already feels clean, cross-check every field against the whole codebase, stress-test edge cases, and verify third-party library or protocol behavior directly before writing defensive code.
+- **Fresh-eyes final review (merit over sunk cost):** After finishing a subsystem refactor, re-audit every file, line, name, comment, and test from scratch—ignoring earlier decisions—so every choice stands purely on merit.
 - **Strict YAGNI grounded in evidence:** Keep only fields, methods, and defensive helpers justified by a real caller or empirically verified edge case today.
 - Breaking changes are welcome when they replace awkward legacy workarounds with a cleaner representation.
 - Delete dead code, obsolete configuration, and unnecessary pass-through wrapper files that only forward callbacks or erase types.
@@ -31,26 +32,32 @@ This living document captures the universal principles guiding our manual refact
 - **Keep constructors inert:** Constructors should only wire dependencies in memory; start live I/O, network sockets, and background loops explicitly in lifecycle methods.
 - **Logging ownership:** Each layer logs only the facts it owns (e.g., lifecycle logs boot/shutdown transitions and failures; subsystems log their own domain metrics) to avoid duplicate logs and tight coupling.
 - **Return `null` for expected "not found" states; reserve `throw` for unexpected failures:** Lookup and targeted-update ports should return `T | null` when no record matches so TypeScript forces callers to handle missing states explicitly instead of hiding them behind untyped `try/catch` blocks.
+- **Introduce domain error classes only when core branches on failure kinds:** Keep transient recovery (retries, reconnects) inside adapters and let opaque crashes bubble up; define domain error subclasses only when core makes different operational or product decisions based on _which_ failure occurred.
 - **Define shared cross-cutting types once:** Export shared infrastructure or contract types from a single canonical module (e.g., `Database`) instead of repeating generic boilerplate or `any` unions across adapters.
+- **Model mutually exclusive states as discriminated unions, not nullable bags:** Whenever fields only apply to specific variants (e.g., `Message` roles, `ToolCallRequest` valid/malformed, `MessInboxJob` text/media), use a discriminated union so TypeScript makes impossible states unrepresentable instead of forcing callers to guard nullable fields.
+- **Match determinism to actual callers:** Inspect all callers before accepting locale-dependent or non-deterministic behavior (such as `toLocaleString`); user-facing outputs (e.g., WhatsApp cards) must be 100% deterministic, while locale formatting is acceptable only for internal prose (e.g., LLM prompt grounding) with a "why" comment.
 
 ## 5. Readability, Naming & Documentation
 
-- **Strict naming consistency:** Maintain uniform naming conventions across boolean flags, types, state variables, and methods (never mix styles like `started` alongside `isShuttingDown`).
+- **Strict naming consistency:** Maintain uniform naming conventions across boolean flags, types, state variables, function verb prefixes, and equivalent parameter names across sibling functions (e.g., `get*` for canonical values vs `format*` for human-readable output—never break a module's convention for a one-off exception).
 - **Prefer literal, self-describing names over abstract jargon:** Choose names that literally state what an operation does (e.g., `findOrCreateUser` over `resolveAndEnrollUser`) so readers understand the behavior without opening the implementation.
+- **Extract repeated logic uniformly; eliminate unnecessary single-use helpers:** When a check, guard, or transformation repeats across multiple sites, extract a single shared helper and use it everywhere consistently. Inline single-use helpers that only add indirection; keep a single-use helper only when it isolates a self-contained sub-problem that keeps the caller readable.
+- **Hoist fixed lookup tables to module-top `readonly` constants:** Declare static arrays and maps at the top of the file as `readonly` instead of scattering mutable mid-file constants or re-allocating them per call.
 - Prefer named `function` declarations, explicit `if`/`else` control flow, and explicit comparisons over terse arrow chains, nested ternaries, or truthiness shortcuts.
 - Prefer plain, self-explanatory predicates over cryptic regular expressions when both achieve the same validation.
 - **Top-of-file purpose headers (Single Source of Truth):** Give each refactored file a concise 3–6 line header explaining its purpose and boundary, and avoid maintaining duplicate per-file markdown catalogs that rot out of sync.
 - **Months-later forgettability benchmark:** If a behavior, pattern, or indirect test assertion is subtle or hidden enough that you would forget how or why it works months later, either simplify it or document it explicitly.
-- Write "why" comments explaining non-obvious invariants, domain standards, and library quirks so a reader months later understands the reasoning immediately.
+- Write "why" comments explaining non-obvious invariants, domain standards, and library quirks behind the current implementation—never post-mortems of bugs already fixed or alternatives you chose not to write.
+- **Document non-obvious asymmetries:** Whenever sibling fields or operations are handled asymmetrically (e.g., validating bounds on year while only padding month/day because the runtime already guarantees their ranges), add a 1-line "why" comment explaining why the asymmetry is intentional.
 - Keep parsing and transformation functions pure without hidden side effects; carry full diagnostic context in returned values or thrown errors.
 - Treat file and function lengths as smell indicators, never as excuses to squeeze comments, break agreed formatting, or invent pass-through wrappers.
 
 ## 6. Testing Iny's Own Behavior
 
-- **Test Iny's logic, not third-party libraries or database defaults:** Never write tests just to verify that installed dependencies (such as Zod, Drizzle, or Node built-ins) or database defaults (such as `DEFAULT now()` or identity sequences) behave as documented.
+- **Test Iny's logic, not third-party libraries or database defaults:** Never write tests just to verify that installed dependencies (such as Zod, Drizzle, or Node built-ins) or database defaults (such as `DEFAULT now()` or identity sequences) behave as documented. If a test appears to check a built-in only because it guards against a specific runtime quirk (e.g., `Date.UTC` mapping years `0–99` to `1900–1999`), add a 1-line comment stating the quirk.
 - **Prefer real boundaries over brittle fakes for integration adapters:** When testing persistence or external-boundary adapters, run against an isolated real boundary (such as a dedicated `*_test` PostgreSQL database) rather than incomplete in-memory emulators (like `pg-mem`).
 - Focus unit tests strictly on our own custom parsing, validation predicates, cross-field rules, state transitions, and regression-prone edge cases so tests prove Iny behaves the way we understand it to behave.
-- **Cover every branch of our logic:** Ensure tests exercise every branch, line, and function we wrote (for example, both sides of an `||` condition).
+- **Cover every branch of our logic:** Ensure tests exercise every branch, line, and function we wrote (for example, both sides of an `||` condition). Treat coverage as a missing-branch detector in our own `src/` code, never as a reason to pad tests with built-in or empty-subclass checks.
 - **Use co-located table-driven tests (`it.each`) for repetitive cases:** When testing multiple input/output or rejection variations against the same behavior, define the test-case array directly above its `it.each(...)` call (instead of separating table and assertion) so data and assertions stay readable together.
 
 ## 7. Pre-Decided Scope & Comprehension Gate

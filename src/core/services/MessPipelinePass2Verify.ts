@@ -2,11 +2,7 @@
  * Pipeline Pass 2: independently audits extracted menu/announcements against the source
  * message and emits a 3-state verdict (no_issues | repair_required | unfixable).
  */
-import type {
-	Pass2Discrepancy,
-	PipelineContext,
-	VerificationStatus,
-} from "../entities/PipelineContext";
+import type { Pass2Discrepancy, PipelineContext, VerificationStatus } from "./PipelineContext";
 import type { LLMPort } from "../ports/LLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {

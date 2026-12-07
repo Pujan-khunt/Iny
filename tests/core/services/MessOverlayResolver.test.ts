@@ -4,9 +4,9 @@
 import { describe, expect, it } from "vitest";
 import type { MealSlot, MessMeal, Vendor } from "../../../src/core/entities/MessMeal";
 import type {
-	AnnouncementDetails,
+	MessAnnouncementPayload,
 	MessAnnouncementType,
-} from "../../../src/core/entities/MessAnnouncementEntity";
+} from "../../../src/core/entities/MessAnnouncement";
 import {
 	findMatchingDishIndex,
 	formatTimingAdjustment,
@@ -20,13 +20,10 @@ const BASE_TIME = new Date("2026-10-28T06:00:00Z");
 
 function makeMeal(overrides: Partial<MessMeal> = {}): MessMeal {
 	return {
-		id: 1,
 		mealDate: "2026-10-28",
 		mealSlot: "lunch",
 		vendor: "cheftalk_regular",
 		items: ["Steamed Rice", "Dal Fry", "Aloo Jeera", "Roti"],
-		sourceMessageId: "msg-menu-1",
-		ingestedAt: BASE_TIME,
 		...overrides,
 	};
 }
@@ -34,7 +31,7 @@ function makeMeal(overrides: Partial<MessMeal> = {}): MessMeal {
 function makeAnnouncement(
 	id: number,
 	announcementType: MessAnnouncementType,
-	details: AnnouncementDetails,
+	details: MessAnnouncementPayload,
 	overrides: Partial<MessAnnouncementRecord> = {},
 ): MessAnnouncementRecord {
 	return {
@@ -175,7 +172,6 @@ describe("mergeLocationSplits (Option 4B)", () => {
 		expect(merged?.hostelBatches).toEqual(["ALL_OTHER_BATCHES"]);
 		expect(merged?.collegeBatches).toEqual(["BBA 2025", "MBA 2024"]);
 		expect(merged?.note).toBe("Lab session");
-		expect(merged?.id).toBe(3);
 	});
 
 	it("resets prior state cleanly on a full split and cancels split on partial ALL_BATCHES override", () => {
@@ -287,7 +283,6 @@ describe("resolveMealOverlays", () => {
 
 	it("resolves meal_swap from peer slot and applies subsequent dish_update overlays", () => {
 		const peerMeal = makeMeal({
-			id: 99,
 			mealDate: "2026-10-29",
 			mealSlot: "dinner",
 			items: ["Chapati", "Chole", "Jeera Rice"],
@@ -305,7 +300,7 @@ describe("resolveMealOverlays", () => {
 				makeAnnouncement(
 					1,
 					"meal_swap",
-					{ peerDate: "2026-10-29", peerSlot: "dinner", reason: "Chhath Puja" },
+					{ swappedWithDate: "2026-10-29", swappedWithSlot: "dinner", reason: "Chhath Puja" },
 					{ vendor: null },
 				),
 				makeAnnouncement(2, "dish_update", {
@@ -331,14 +326,14 @@ describe("resolveMealOverlays", () => {
 			mealSlot: null,
 			vendor: "cheftalk_regular",
 			baseMeals: [
-				makeMeal({ id: 1, mealSlot: "breakfast", items: ["Poha", "Tea"] }),
-				makeMeal({ id: 2, mealSlot: "lunch", items: ["Stale Rice", "Stale Dal"] }),
+				makeMeal({ mealSlot: "breakfast", items: ["Poha", "Tea"] }),
+				makeMeal({ mealSlot: "lunch", items: ["Stale Rice", "Stale Dal"] }),
 			],
 			announcements: [
 				makeAnnouncement(
 					5,
 					"meal_swap",
-					{ peerDate: "2026-10-30", peerSlot: "lunch", reason: "Festival swap" },
+					{ swappedWithDate: "2026-10-30", swappedWithSlot: "lunch", reason: "Festival swap" },
 					{ mealSlot: "lunch", vendor: null },
 				),
 			],

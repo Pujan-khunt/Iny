@@ -1,25 +1,40 @@
 import { describe, expect, it, vi } from "vitest";
 import { ModalityPreparer } from "../../../src/core/services/ModalityPreparer";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type {
+	MediaMessInboxJob,
+	MessInboxJob,
+	TextMessInboxJob,
+} from "../../../src/core/entities/MessInboxJob";
+import { createPipelineContext } from "../../../src/core/services/PipelineContext";
 import type {
 	PdfRasterizationPort,
 	PdfPageRender,
 } from "../../../src/core/ports/PdfRasterizationPort";
 
-function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
-	return new MessInboxJob({
-		id: "wamid-test-123",
-		senderJid: "919876543210@s.whatsapp.net",
+function createJob(
+	overrides: Partial<TextMessInboxJob> | Partial<MediaMessInboxJob> = {},
+): MessInboxJob {
+	const base = {
+		id: overrides.id ?? "wamid-test-123",
+		textBody:
+			overrides.textBody !== undefined
+				? overrides.textBody
+				: "Today lunch in hostel for all batches",
+		sentAt: overrides.sentAt ?? new Date("2026-11-20T10:00:00Z"),
+		attemptCount: overrides.attemptCount ?? 1,
+	};
+	if (overrides.messageType === "media") {
+		return {
+			...base,
+			messageType: "media",
+			mediaBuffer: overrides.mediaBuffer ?? Buffer.from(""),
+			mediaMimeType: overrides.mediaMimeType ?? "application/octet-stream",
+		};
+	}
+	return {
+		...base,
 		messageType: "text",
-		textBody: "Today lunch in hostel for all batches",
-		mediaBuffer: null,
-		mediaMimeType: null,
-		sentAt: new Date("2026-11-20T10:00:00Z"),
-		attemptCount: 1,
-		status: "processing",
-		...overrides,
-	});
+	};
 }
 
 function createMockRasterizer(overrides: Partial<PdfRasterizationPort> = {}): PdfRasterizationPort {
@@ -44,7 +59,7 @@ describe("ModalityPreparer", () => {
 			messageType: "text",
 			textBody: "  Breakfast: Poha \r\n Lunch: Rice and Dal \r\n Dinner: Roti  \r\n",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
@@ -63,7 +78,7 @@ describe("ModalityPreparer", () => {
 			messageType: "text",
 			textBody: null,
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
@@ -83,7 +98,7 @@ describe("ModalityPreparer", () => {
 			mediaBuffer: imageBuffer,
 			textBody: "\r\n Special Dinner Menu  \r\n",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
@@ -103,7 +118,7 @@ describe("ModalityPreparer", () => {
 			mediaBuffer: imageBuffer,
 			textBody: null,
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
@@ -122,7 +137,7 @@ describe("ModalityPreparer", () => {
 			mediaBuffer: pdfBuffer,
 			textBody: "  Weekly mess schedule \r\n",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
@@ -145,7 +160,7 @@ describe("ModalityPreparer", () => {
 			mediaMimeType: "application/pdf",
 			mediaBuffer: Buffer.from("%PDF-1.4"),
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await expect(preparer.prepare(ctx, controller.signal)).rejects.toThrow();
 		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
@@ -172,7 +187,7 @@ describe("ModalityPreparer", () => {
 			mediaMimeType: "application/pdf",
 			mediaBuffer: Buffer.from("%PDF-1.4"),
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await expect(preparer.prepare(ctx, controller.signal)).rejects.toThrow();
 	});
@@ -187,7 +202,7 @@ describe("ModalityPreparer", () => {
 			mediaBuffer: audioBuffer,
 			textBody: "Voice note caption",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
@@ -202,18 +217,19 @@ describe("ModalityPreparer", () => {
 			extractFirstPageText: vi.fn().mockResolvedValue("LOBIYA MASALA\nDAL METHI"),
 		});
 		const preparer = new ModalityPreparer(rasterizer);
+		const pdfBuffer = Buffer.from("%PDF-1.4");
 		const job = createJob({
 			messageType: "media",
 			mediaMimeType: "application/pdf",
-			mediaBuffer: Buffer.from("%PDF-1.4"),
+			mediaBuffer: pdfBuffer,
 			textBody: "Weekly menu",
 		});
-		const ctx = new PipelineContext(job);
+		const ctx = createPipelineContext(job);
 
 		await preparer.prepare(ctx);
 
 		expect(ctx.rasterizedPages).toHaveLength(1);
 		expect(ctx.extractedPdfText).toBe("LOBIYA MASALA\nDAL METHI");
-		expect(rasterizer.extractFirstPageText).toHaveBeenCalledWith(job.mediaBuffer, undefined);
+		expect(rasterizer.extractFirstPageText).toHaveBeenCalledWith(pdfBuffer, undefined);
 	});
 });

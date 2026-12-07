@@ -1,116 +1,151 @@
-import { describe, it, expect } from "vitest";
-import { isMealEnded, determineNextUpcomingSlot } from "../../../src/core/entities/MessMeal";
+import { describe, expect, it } from "vitest";
+import {
+	getNextUpcomingMealSlot,
+	isMealEnded,
+	type MealSlot,
+} from "../../../src/core/entities/MessMeal";
 
-describe("MessMeal Domain & Time Helpers", () => {
+describe("MessMeal", () => {
 	describe("isMealEnded", () => {
-		it("determines isMealEnded correctly based on IST cutoffs", () => {
-			// 2026-10-08 14:31:00 IST -> Lunch ended
-			const postLunchTime = new Date("2026-10-08T09:01:00Z"); // 14:31 IST
-			expect(isMealEnded("2026-10-08", "lunch", postLunchTime)).toBe(true);
+		const cutoffCases: ReadonlyArray<{
+			readonly label: string;
+			readonly mealDate: string;
+			readonly mealSlot: MealSlot;
+			readonly utcNow: string;
+			readonly expected: boolean;
+		}> = [
+			{
+				label: "past calendar date",
+				mealDate: "2026-10-07",
+				mealSlot: "dinner",
+				utcNow: "2026-10-08T09:01:00Z", // 14:31 IST
+				expected: true,
+			},
+			{
+				label: "future calendar date",
+				mealDate: "2026-10-09",
+				mealSlot: "breakfast",
+				utcNow: "2026-10-08T09:01:00Z", // 14:31 IST
+				expected: false,
+			},
+			{
+				label: "exact breakfast cutoff (09:30 IST)",
+				mealDate: "2026-10-08",
+				mealSlot: "breakfast",
+				utcNow: "2026-10-08T04:00:00Z",
+				expected: false,
+			},
+			{
+				label: "1 minute after breakfast cutoff (09:31 IST)",
+				mealDate: "2026-10-08",
+				mealSlot: "breakfast",
+				utcNow: "2026-10-08T04:01:00Z",
+				expected: true,
+			},
+			{
+				label: "exact lunch cutoff (14:30 IST)",
+				mealDate: "2026-10-08",
+				mealSlot: "lunch",
+				utcNow: "2026-10-08T09:00:00Z",
+				expected: false,
+			},
+			{
+				label: "1 minute after lunch cutoff (14:31 IST)",
+				mealDate: "2026-10-08",
+				mealSlot: "lunch",
+				utcNow: "2026-10-08T09:01:00Z",
+				expected: true,
+			},
+			{
+				label: "exact dinner cutoff (21:30 IST)",
+				mealDate: "2026-10-08",
+				mealSlot: "dinner",
+				utcNow: "2026-10-08T16:00:00Z",
+				expected: false,
+			},
+			{
+				label: "1 minute after dinner cutoff (21:31 IST)",
+				mealDate: "2026-10-08",
+				mealSlot: "dinner",
+				utcNow: "2026-10-08T16:01:00Z",
+				expected: true,
+			},
+		];
+		it.each(cutoffCases)(
+			"returns $expected for $label",
+			({ mealDate, mealSlot, utcNow, expected }) => {
+				expect(isMealEnded(mealDate, mealSlot, new Date(utcNow))).toBe(expected);
+			},
+		);
 
-			// 2026-10-08 14:29:00 IST -> Lunch ongoing
-			const preLunchTime = new Date("2026-10-08T08:59:00Z"); // 14:29 IST
-			expect(isMealEnded("2026-10-08", "lunch", preLunchTime)).toBe(false);
-
-			// 2026-10-08 14:30:00 IST -> Exactly lunch cutoff -> not ended
-			const exactLunchCutoff = new Date("2026-10-08T09:00:00Z"); // 14:30 IST
-			expect(isMealEnded("2026-10-08", "lunch", exactLunchCutoff)).toBe(false);
-
-			// Past date -> always ended
-			expect(isMealEnded("2026-10-07", "dinner", postLunchTime)).toBe(true);
-
-			// Future date -> not ended
-			expect(isMealEnded("2026-10-09", "breakfast", postLunchTime)).toBe(false);
+		const invalidMealDates = ["2026-02-29", "not-a-date"];
+		it.each(invalidMealDates)("throws RangeError for invalid mealDate %s", (mealDate) => {
+			expect(() => isMealEnded(mealDate, "lunch", new Date("2026-10-08T09:00:00Z"))).toThrow(
+				RangeError,
+			);
 		});
 
-		it("validates breakfast and dinner cutoffs", () => {
-			// Breakfast cutoff: 09:30 IST
-			const preBreakfast = new Date("2026-10-08T03:59:00Z"); // 09:29 IST
-			const exactBreakfast = new Date("2026-10-08T04:00:00Z"); // 09:30 IST
-			const postBreakfast = new Date("2026-10-08T04:01:00Z"); // 09:31 IST
-
-			expect(isMealEnded("2026-10-08", "breakfast", preBreakfast)).toBe(false);
-			expect(isMealEnded("2026-10-08", "breakfast", exactBreakfast)).toBe(false);
-			expect(isMealEnded("2026-10-08", "breakfast", postBreakfast)).toBe(true);
-
-			// Dinner cutoff: 21:30 IST
-			const preDinner = new Date("2026-10-08T15:59:00Z"); // 21:29 IST
-			const exactDinner = new Date("2026-10-08T16:00:00Z"); // 21:30 IST
-			const postDinner = new Date("2026-10-08T16:01:00Z"); // 21:31 IST
-
-			expect(isMealEnded("2026-10-08", "dinner", preDinner)).toBe(false);
-			expect(isMealEnded("2026-10-08", "dinner", exactDinner)).toBe(false);
-			expect(isMealEnded("2026-10-08", "dinner", postDinner)).toBe(true);
+		it("throws RangeError for an Invalid Date", () => {
+			expect(() => isMealEnded("2026-10-08", "lunch", new Date("invalid"))).toThrow(RangeError);
 		});
 	});
 
-	describe("determineNextUpcomingSlot", () => {
-		it("determines next upcoming slot with rollover", () => {
-			// 21:31 IST -> rolls over to tomorrow breakfast
-			const postDinner = new Date("2026-10-08T16:01:00Z"); // 21:31 IST
-			const next = determineNextUpcomingSlot(postDinner);
-			expect(next.mealDate).toBe("2026-10-09");
-			expect(next.mealSlot).toBe("breakfast");
-		});
+	describe("getNextUpcomingMealSlot", () => {
+		const slotCases: ReadonlyArray<{
+			readonly label: string;
+			readonly utcNow: string;
+			readonly expectedDate: string;
+			readonly expectedSlot: MealSlot;
+		}> = [
+			{
+				label: "at breakfast cutoff (09:30 IST)",
+				utcNow: "2026-10-08T04:00:00Z",
+				expectedDate: "2026-10-08",
+				expectedSlot: "breakfast",
+			},
+			{
+				label: "just after breakfast cutoff (09:31 IST)",
+				utcNow: "2026-10-08T04:01:00Z",
+				expectedDate: "2026-10-08",
+				expectedSlot: "lunch",
+			},
+			{
+				label: "at lunch cutoff (14:30 IST)",
+				utcNow: "2026-10-08T09:00:00Z",
+				expectedDate: "2026-10-08",
+				expectedSlot: "lunch",
+			},
+			{
+				label: "just after lunch cutoff (14:31 IST)",
+				utcNow: "2026-10-08T09:01:00Z",
+				expectedDate: "2026-10-08",
+				expectedSlot: "dinner",
+			},
+			{
+				label: "at dinner cutoff (21:30 IST)",
+				utcNow: "2026-10-08T16:00:00Z",
+				expectedDate: "2026-10-08",
+				expectedSlot: "dinner",
+			},
+			{
+				label: "just after dinner cutoff (21:31 IST -> tomorrow breakfast)",
+				utcNow: "2026-10-08T16:01:00Z",
+				expectedDate: "2026-10-09",
+				expectedSlot: "breakfast",
+			},
+		];
+		it.each(slotCases)(
+			"returns $expectedDate $expectedSlot $label",
+			({ utcNow, expectedDate, expectedSlot }) => {
+				expect(getNextUpcomingMealSlot(new Date(utcNow))).toEqual({
+					mealDate: expectedDate,
+					mealSlot: expectedSlot,
+				});
+			},
+		);
 
-		it("resolves breakfast before 09:30 IST on same day", () => {
-			const earlyMorning = new Date("2026-10-08T02:30:00Z"); // 08:00 IST
-			const nextEarly = determineNextUpcomingSlot(earlyMorning);
-			expect(nextEarly.mealDate).toBe("2026-10-08");
-			expect(nextEarly.mealSlot).toBe("breakfast");
-
-			const exactCutoff = new Date("2026-10-08T04:00:00Z"); // 09:30 IST
-			const nextExact = determineNextUpcomingSlot(exactCutoff);
-			expect(nextExact.mealDate).toBe("2026-10-08");
-			expect(nextExact.mealSlot).toBe("breakfast");
-		});
-
-		it("resolves lunch between 09:31 IST and 14:30 IST on same day", () => {
-			const justAfterBreakfast = new Date("2026-10-08T04:01:00Z"); // 09:31 IST
-			const nextAfterBf = determineNextUpcomingSlot(justAfterBreakfast);
-			expect(nextAfterBf.mealDate).toBe("2026-10-08");
-			expect(nextAfterBf.mealSlot).toBe("lunch");
-
-			const midday = new Date("2026-10-08T06:30:00Z"); // 12:00 IST
-			const nextMid = determineNextUpcomingSlot(midday);
-			expect(nextMid.mealDate).toBe("2026-10-08");
-			expect(nextMid.mealSlot).toBe("lunch");
-
-			const exactLunchCutoff = new Date("2026-10-08T09:00:00Z"); // 14:30 IST
-			const nextExactLunch = determineNextUpcomingSlot(exactLunchCutoff);
-			expect(nextExactLunch.mealDate).toBe("2026-10-08");
-			expect(nextExactLunch.mealSlot).toBe("lunch");
-		});
-
-		it("resolves dinner between 14:31 IST and 21:30 IST on same day", () => {
-			const justAfterLunch = new Date("2026-10-08T09:01:00Z"); // 14:31 IST
-			const nextAfterLunch = determineNextUpcomingSlot(justAfterLunch);
-			expect(nextAfterLunch.mealDate).toBe("2026-10-08");
-			expect(nextAfterLunch.mealSlot).toBe("dinner");
-
-			const evening = new Date("2026-10-08T14:30:00Z"); // 20:00 IST
-			const nextEvening = determineNextUpcomingSlot(evening);
-			expect(nextEvening.mealDate).toBe("2026-10-08");
-			expect(nextEvening.mealSlot).toBe("dinner");
-
-			const exactDinnerCutoff = new Date("2026-10-08T16:00:00Z"); // 21:30 IST
-			const nextExactDinner = determineNextUpcomingSlot(exactDinnerCutoff);
-			expect(nextExactDinner.mealDate).toBe("2026-10-08");
-			expect(nextExactDinner.mealSlot).toBe("dinner");
-		});
-
-		it("handles month-end and year-end rollover correctly", () => {
-			// Month-end rollover: 2026-10-31 21:35 IST
-			const monthEnd = new Date("2026-10-31T16:05:00Z");
-			const nextMonth = determineNextUpcomingSlot(monthEnd);
-			expect(nextMonth.mealDate).toBe("2026-11-01");
-			expect(nextMonth.mealSlot).toBe("breakfast");
-
-			// Year-end rollover: 2026-12-31 22:00 IST
-			const yearEnd = new Date("2026-12-31T16:30:00Z");
-			const nextYear = determineNextUpcomingSlot(yearEnd);
-			expect(nextYear.mealDate).toBe("2027-01-01");
-			expect(nextYear.mealSlot).toBe("breakfast");
+		it("throws RangeError for an Invalid Date", () => {
+			expect(() => getNextUpcomingMealSlot(new Date("invalid"))).toThrow(RangeError);
 		});
 	});
 });

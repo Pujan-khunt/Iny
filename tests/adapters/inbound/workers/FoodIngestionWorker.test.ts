@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FoodIngestionWorker } from "../../../../src/adapters/inbound/workers/FoodIngestionWorker";
-import { MessInboxJob } from "../../../../src/core/entities/MessInboxJob";
+import type { MessInboxJob } from "../../../../src/core/entities/MessInboxJob";
 import type { MessInboxPort } from "../../../../src/core/ports/MessInboxPort";
 import type { IngestMessMessage } from "../../../../src/core/use-cases/IngestMessMessage";
 import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
@@ -14,17 +14,13 @@ describe("FoodIngestionWorker", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 
-		sampleJob = new MessInboxJob({
+		sampleJob = {
 			id: "msg-123",
-			senderJid: "sender@s.whatsapp.net",
 			messageType: "text",
 			textBody: "Today lunch menu",
-			mediaBuffer: null,
-			mediaMimeType: null,
 			sentAt: new Date("2026-11-20T12:00:00Z"),
 			attemptCount: 1,
-			status: "processing",
-		});
+		};
 
 		inbox = {
 			claimNextJob: vi.fn().mockResolvedValue(null),

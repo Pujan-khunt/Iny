@@ -38,4 +38,4 @@ Required `details` schema per `announcementType`:
   - `{ "changeType": "addition", "addedItem": string }`
   - `{ "changeType": "cancellation", "cancelledItem": string }`
   - `{ "changeType": "full_replacement", "items": string[] }`
-- `meal_swap`: `{ "peerDate": "YYYY-MM-DD", "peerSlot": "breakfast" | "lunch" | "dinner", "reason": string | null }`
+- `meal_swap`: `{ "swappedWithDate": "YYYY-MM-DD", "swappedWithSlot": "breakfast" | "lunch" | "dinner", "reason": string | null }`

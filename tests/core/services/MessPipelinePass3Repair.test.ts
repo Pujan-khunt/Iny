@@ -1,24 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { MessPipelinePass3Repair } from "../../../src/core/services/MessPipelinePass3Repair";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type { MediaMessInboxJob, MessInboxJob } from "../../../src/core/entities/MessInboxJob";
+import {
+	createPipelineContext,
+	type Pass1MenuExtractionOutput,
+} from "../../../src/core/services/PipelineContext";
 import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
-import type { Pass1MenuExtractionOutput } from "../../../src/core/entities/PipelineContext";
 
-function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
-	return new MessInboxJob({
+function createJob(overrides: Partial<MediaMessInboxJob> = {}): MessInboxJob {
+	return {
 		id: "wamid-test-repair-1",
-		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "media",
 		textBody: "Weekly menu attached with updates",
-		mediaBuffer: null,
+		mediaBuffer: Buffer.from("%PDF-1.4"),
 		mediaMimeType: "application/pdf",
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
-		status: "processing",
 		...overrides,
-	});
+	};
 }
 
 function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): PromptRegistryPort {
@@ -63,7 +63,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "no_issues";
 			ctx.extractedMenu = {
@@ -85,7 +85,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "unfixable";
 			ctx.discrepancies = [
@@ -109,7 +109,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = null;
 
@@ -138,7 +138,7 @@ describe("MessPipelinePass3Repair", () => {
 				textBody: "Attached schedule with corrected breakfast",
 				sentAt: new Date("2026-11-20T10:00:00Z"),
 			});
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "repair_required";
 			ctx.discrepancies = [
@@ -211,7 +211,7 @@ describe("MessPipelinePass3Repair", () => {
 			const job = createJob({
 				textBody: "Batch 2028 lunch in hostel",
 			});
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 			ctx.verificationStatus = "repair_required";
 			ctx.discrepancies = [
@@ -267,7 +267,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 			ctx.verificationStatus = "repair_required";
 			ctx.discrepancies = [
@@ -291,7 +291,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "repair_required";
 			const page1 = Buffer.from("page-1-bytes");
@@ -317,7 +317,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "repair_required";
 
@@ -336,7 +336,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "repair_required";
 
@@ -364,7 +364,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "repair_required";
 
@@ -388,7 +388,7 @@ describe("MessPipelinePass3Repair", () => {
 			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.verificationStatus = "repair_required";
 
@@ -405,7 +405,7 @@ describe("MessPipelinePass3Repair", () => {
 					slots: [{ mealDate: "2029-11-20", mealSlot: "dinner", items: ["Chicken Curry", "Rice"] }],
 				},
 			});
-			const menuCtx = new PipelineContext(job);
+			const menuCtx = createPipelineContext(job);
 			menuCtx.classification = "menu";
 			menuCtx.verificationStatus = "repair_required";
 			await new MessPipelinePass3Repair(repairedMenuLlm, promptRegistry).execute(menuCtx);
@@ -430,14 +430,16 @@ describe("MessPipelinePass3Repair", () => {
 					],
 				},
 			});
-			const annCtx = new PipelineContext(job);
+			const annCtx = createPipelineContext(job);
 			annCtx.classification = "announcement";
 			annCtx.verificationStatus = "repair_required";
 			await new MessPipelinePass3Repair(repairedAnnLlm, promptRegistry).execute(annCtx);
 
 			const repairedAnn = annCtx.extractedAnnouncements?.announcements[0];
 			expect(repairedAnn?.mealDate).toBe("2026-11-21");
-			expect((repairedAnn?.details as { hostelBatches: string[] }).hostelBatches).toEqual(["2028"]);
+			expect(
+				(repairedAnn?.details as { readonly hostelBatches: readonly string[] }).hostelBatches,
+			).toEqual(["2028"]);
 		});
 	});
 });

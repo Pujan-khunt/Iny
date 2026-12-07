@@ -2,7 +2,7 @@
  * Pipeline Pass 1: extracts structured menu slots or announcements using canonical
  * extract_menu / extract_announcement prompts and applies domain normalizations.
  */
-import type { PipelineContext } from "../entities/PipelineContext";
+import type { PipelineContext } from "./PipelineContext";
 import type { LLMPort } from "../ports/LLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {

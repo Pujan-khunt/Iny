@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { mapDomainMessagesToOpenAI } from "../../../../src/adapters/outbound/llm/DeepseekRequestMapper";
-import {
+import type {
 	Message,
-	MessageFactory,
+	UserMessage,
 	AssistantTextMessage,
+	AssistantToolCallMessage,
 	ToolResultMessage,
 } from "../../../../src/core/entities/Message";
 
@@ -177,22 +178,29 @@ describe("DeepseekRequestMapper", () => {
 		});
 
 		it("prefixes historical UserMessages with [Sent: YYYY-MM-DD HH:mm IST] but leaves the latest UserMessage untouched", () => {
-			const historicalUser = MessageFactory.createUser({
+			const historicalUser: UserMessage = {
+				id: "hist-u1",
 				userId: 1,
 				replyTo: "919876543210@s.whatsapp.net",
+				role: "user",
 				content: "Today's lunch",
 				timestamp: new Date("2026-10-30T07:19:00.000Z"), // 12:49 IST
-			});
-			const assistantReply = MessageFactory.createAssistantText({
+			};
+			const assistantReply: AssistantTextMessage = {
+				id: "hist-a1",
 				userId: 1,
+				role: "assistant",
 				content: "Here is Friday lunch",
-			});
-			const currentUser = MessageFactory.createUser({
+				timestamp: new Date("2026-10-30T07:19:05.000Z"),
+			};
+			const currentUser: UserMessage = {
+				id: "curr-u1",
 				userId: 1,
 				replyTo: "919876543210@s.whatsapp.net",
+				role: "user",
 				content: "Today's lunch",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"), // 12:33 IST
-			});
+			};
 
 			const result = mapDomainMessagesToOpenAI("System Prompt", [
 				historicalUser,
@@ -211,32 +219,45 @@ describe("DeepseekRequestMapper", () => {
 		});
 
 		it("leaves the active UserMessage untouched during multi-turn tool execution when followed by assistant tool calls and tool results", () => {
-			const historicalUser = MessageFactory.createUser({
+			const historicalUser: UserMessage = {
+				id: "hist-u2",
 				userId: 1,
 				replyTo: "919876543210@s.whatsapp.net",
+				role: "user",
 				content: "Yesterday's query",
 				timestamp: new Date("2026-10-30T07:19:00.000Z"),
-			});
-			const historicalReply = MessageFactory.createAssistantText({
+			};
+			const historicalReply: AssistantTextMessage = {
+				id: "hist-a2",
 				userId: 1,
+				role: "assistant",
 				content: "Yesterday's answer",
-			});
-			const activeUser = MessageFactory.createUser({
+				timestamp: new Date("2026-10-30T07:19:05.000Z"),
+			};
+			const activeUser: UserMessage = {
+				id: "act-u2",
 				userId: 1,
 				replyTo: "919876543210@s.whatsapp.net",
+				role: "user",
 				content: "Active query",
 				timestamp: new Date("2026-10-31T07:03:00.000Z"),
-			});
-			const activeToolCall = MessageFactory.createAssistantToolCall({
+			};
+			const activeToolCall: AssistantToolCallMessage = {
+				id: "act-tc2",
 				userId: 1,
+				role: "assistant",
 				toolCalls: [{ type: "valid", id: "call_1", name: "query_mess_details", arguments: {} }],
-			});
-			const activeToolResult = MessageFactory.createToolResult({
+				timestamp: new Date("2026-10-31T07:03:01.000Z"),
+			};
+			const activeToolResult: ToolResultMessage = {
+				id: "act-tr2",
 				userId: 1,
+				role: "tool",
 				toolCallId: "call_1",
 				name: "query_mess_details",
 				content: '{"menu": "test"}',
-			});
+				timestamp: new Date("2026-10-31T07:03:02.000Z"),
+			};
 
 			const result = mapDomainMessagesToOpenAI("System Prompt", [
 				historicalUser,

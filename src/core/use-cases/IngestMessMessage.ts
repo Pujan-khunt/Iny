@@ -1,5 +1,5 @@
-import { InboundMessJob } from "../entities/MessInboxJob";
-import { PipelineContext } from "../entities/PipelineContext";
+import type { MessInboxJob } from "../entities/MessInboxJob";
+import { createPipelineContext, type PipelineContext } from "../services/PipelineContext";
 import type { ModalityPreparer } from "../services/ModalityPreparer";
 import type { MessPipelinePass0Classify } from "../services/MessPipelinePass0Classify";
 import type { MessPipelinePass1Extract } from "../services/MessPipelinePass1Extract";
@@ -32,8 +32,8 @@ export class IngestMessMessage {
 	 * @param job Inbound mess job payload to process.
 	 * @param signal Optional abort signal to cancel in-flight execution.
 	 */
-	async execute(job: InboundMessJob, signal?: AbortSignal): Promise<void> {
-		const ctx = new PipelineContext(job);
+	async execute(job: MessInboxJob, signal?: AbortSignal): Promise<void> {
+		const ctx = createPipelineContext(job);
 		const log = this.logger.child({ messageId: job.id, attempt: job.attemptCount });
 
 		try {

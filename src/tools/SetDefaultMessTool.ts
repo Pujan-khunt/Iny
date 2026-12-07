@@ -2,14 +2,12 @@ import { z } from "zod";
 import { BaseTool } from "./BaseTool";
 import { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort";
 import { UserIdentityPort } from "../core/ports/UserIdentityPort";
-import { Vendor } from "../core/entities/MessMeal";
+import { Vendor, vendorSchema } from "../core/entities/MessMeal";
 
 const setDefaultMessSchema = z.object({
-	vendor: z
-		.enum(["cheftalk_regular", "cheftalk_jain", "tcb"])
-		.describe(
-			'The mess caterer to set as default: "cheftalk_regular", "cheftalk_jain", or "tcb" (The Craving Brew / Uniworld).',
-		),
+	vendor: vendorSchema.describe(
+		'The mess caterer to set as default: "cheftalk_regular", "cheftalk_jain", or "tcb" (The Craving Brew / Uniworld).',
+	),
 });
 
 type SetDefaultMessInput = z.infer<typeof setDefaultMessSchema>;

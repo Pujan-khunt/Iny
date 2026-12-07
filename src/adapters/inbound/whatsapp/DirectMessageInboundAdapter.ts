@@ -4,7 +4,7 @@
  * and hands off a domain `UserMessage` to `HandleIncomingUserMessage`.
  */
 
-import { MessageFactory } from "../../../core/entities/Message";
+import type { UserMessage } from "../../../core/entities/Message";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
 import { UserIdentityPort } from "../../../core/ports/UserIdentityPort";
 import { HandleIncomingUserMessage } from "../../../core/use-cases/HandleIncomingUserMessage";
@@ -53,13 +53,14 @@ export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 			name: message.pushName ?? null,
 		});
 
-		const userMessage = MessageFactory.createUser({
+		const userMessage: UserMessage = {
 			id: message.messageId,
 			userId,
 			replyTo: WhatsAppJid.normalize(message.chatJid) ?? message.chatJid,
+			role: "user",
 			content: message.content.text ?? "",
 			timestamp: new Date(message.timestamp),
-		});
+		};
 
 		await this.useCase.execute(userMessage);
 	}

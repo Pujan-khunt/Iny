@@ -3,11 +3,7 @@ import { DialogueTurnContextRetrievalAdapter } from "../../../../src/adapters/ou
 import { DialogueTurnRepositoryPort } from "../../../../src/core/ports/DialogueTurnRepositoryPort";
 import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 import { DialogueTurn } from "../../../../src/core/entities/DialogueTurn";
-import {
-	UserMessage,
-	AssistantTextMessage,
-	MessageFactory,
-} from "../../../../src/core/entities/Message";
+import type { UserMessage, AssistantTextMessage } from "../../../../src/core/entities/Message";
 
 describe("DialogueTurnContextRetrievalAdapter", () => {
 	let mockTurnRepository: DialogueTurnRepositoryPort;
@@ -132,25 +128,37 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 			startedAt: new Date("2026-10-30T07:00:00Z"),
 			completedAt: new Date("2026-10-30T07:01:00Z"),
 			messages: [
-				MessageFactory.createUser({
+				{
+					id: "u-prune-1",
 					userId: 1,
 					replyTo: "919876543210@s.whatsapp.net",
+					role: "user",
 					content: "menu",
-				}),
-				MessageFactory.createAssistantToolCall({
+					timestamp: new Date("2026-10-30T07:00:00Z"),
+				},
+				{
+					id: "atc-prune-1",
 					userId: 1,
+					role: "assistant",
 					toolCalls: [{ id: "call-1", name: "display_mess_card", type: "valid", arguments: {} }],
-				}),
-				MessageFactory.createToolResult({
+					timestamp: new Date("2026-10-30T07:00:10Z"),
+				},
+				{
+					id: "tr-prune-1",
 					userId: 1,
+					role: "tool",
 					toolCallId: "call-1",
 					name: "display_mess_card",
 					content: "🍽️ Lunch Menu (Fri, 30 Oct)",
-				}),
-				MessageFactory.createAssistantText({
+					timestamp: new Date("2026-10-30T07:00:20Z"),
+				},
+				{
+					id: "at-prune-1",
 					userId: 1,
+					role: "assistant",
 					content: "🍽️ Lunch Menu (Fri, 30 Oct)",
-				}),
+					timestamp: new Date("2026-10-30T07:01:00Z"),
+				},
 			],
 		};
 

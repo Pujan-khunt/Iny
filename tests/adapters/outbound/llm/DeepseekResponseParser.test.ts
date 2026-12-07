@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseOpenAIResponse } from "../../../../src/adapters/outbound/llm/DeepseekResponseParser";
-import { LLMResponseError } from "../../../../src/core/errors/LLMErrors";
+import { LLMError } from "../../../../src/core/errors/LLMErrors";
 
 describe("DeepseekResponseParser", () => {
 	it("should parse text response with reasoning_content reasoning", () => {
@@ -207,8 +207,8 @@ describe("DeepseekResponseParser", () => {
 		}
 	});
 
-	it("should throw LLMResponseError if choices array is empty or message is missing", () => {
-		expect(() => parseOpenAIResponse({ choices: [] } as any)).toThrow(LLMResponseError);
-		expect(() => parseOpenAIResponse({} as any)).toThrow(LLMResponseError);
+	it("should throw LLMError if choices array is empty or message is missing", () => {
+		expect(() => parseOpenAIResponse({ choices: [] } as any)).toThrow(LLMError);
+		expect(() => parseOpenAIResponse({} as any)).toThrow(LLMError);
 	});
 });

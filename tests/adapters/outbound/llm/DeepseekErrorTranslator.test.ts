@@ -4,9 +4,7 @@ import {
 	LLMAuthenticationError,
 	LLMInsufficientBalanceError,
 	LLMRateLimitError,
-	LLMServerError,
 	LLMServerOverloadedError,
-	LLMInvalidRequestError,
 	LLMError,
 } from "../../../../src/core/errors/LLMErrors";
 
@@ -29,25 +27,22 @@ describe("DeepseekErrorTranslator", () => {
 		).toThrow(LLMRateLimitError);
 	});
 
-	it("should translate 500 to LLMServerError and 503 to LLMServerOverloadedError", () => {
-		expect(() => translateAndThrowDeepseekError({ status: 500, message: "Server err" })).toThrow(
-			LLMServerError,
-		);
+	it("should translate 503 to LLMServerOverloadedError", () => {
 		expect(() => translateAndThrowDeepseekError({ status: 503, message: "Overloaded" })).toThrow(
 			LLMServerOverloadedError,
 		);
 	});
 
-	it("should translate 400 or 422 to LLMInvalidRequestError", () => {
+	it("should translate other HTTP statuses and generic errors to base LLMError", () => {
 		expect(() => translateAndThrowDeepseekError({ status: 400, message: "Bad request" })).toThrow(
-			LLMInvalidRequestError,
+			LLMError,
 		);
 		expect(() => translateAndThrowDeepseekError({ status: 422, message: "Unprocessable" })).toThrow(
-			LLMInvalidRequestError,
+			LLMError,
 		);
-	});
-
-	it("should translate unexpected status or generic error to base LLMError", () => {
+		expect(() => translateAndThrowDeepseekError({ status: 500, message: "Server err" })).toThrow(
+			LLMError,
+		);
 		expect(() => translateAndThrowDeepseekError({ status: 502, message: "Bad Gateway" })).toThrow(
 			LLMError,
 		);

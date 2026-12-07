@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { IngestMessMessage } from "../../../src/core/use-cases/IngestMessMessage";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import type { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type { MessInboxJob, TextMessInboxJob } from "../../../src/core/entities/MessInboxJob";
+import type { PipelineContext } from "../../../src/core/services/PipelineContext";
 import type { ModalityPreparer } from "../../../src/core/services/ModalityPreparer";
 import type { MessPipelinePass0Classify } from "../../../src/core/services/MessPipelinePass0Classify";
 import type { MessPipelinePass1Extract } from "../../../src/core/services/MessPipelinePass1Extract";
@@ -11,21 +11,15 @@ import type { MessPipelinePass4Gate } from "../../../src/core/services/MessPipel
 import type { MessAdmissionCommitterPort } from "../../../src/core/ports/MessAdmissionCommitterPort";
 import type { LoggerPort } from "../../../src/core/ports/LoggerPort";
 
-function createJob(
-	overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {},
-): MessInboxJob {
-	return new MessInboxJob({
+function createJob(overrides: Partial<TextMessInboxJob> = {}): MessInboxJob {
+	return {
 		id: "wamid-test-123",
-		senderJid: "919876543210@s.whatsapp.net",
 		messageType: "text",
 		textBody: "Mess update text",
-		mediaBuffer: null,
-		mediaMimeType: null,
 		sentAt: new Date("2026-11-20T10:00:00Z"),
 		attemptCount: 1,
-		status: "processing",
 		...overrides,
-	});
+	};
 }
 
 describe("IngestMessMessage", () => {

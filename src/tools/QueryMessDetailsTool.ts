@@ -4,11 +4,13 @@ import { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort
 import { MessRepositoryPort } from "../core/ports/MessRepositoryPort";
 import { UserIdentityPort } from "../core/ports/UserIdentityPort";
 import {
+	MEAL_SLOTS,
 	MealSlot,
 	Vendor,
-	determineNextUpcomingSlot,
-	getISTDateString,
+	getNextUpcomingMealSlot,
+	vendorSchema,
 } from "../core/entities/MessMeal";
+import { getISTISODate } from "../core/utils/Temporal";
 
 const queryMessDetailsSchema = z.object({
 	mealDate: z
@@ -19,13 +21,12 @@ const queryMessDetailsSchema = z.object({
 			"ISO calendar date in YYYY-MM-DD format. Omit to query current or upcoming meal date.",
 		),
 	mealSlot: z
-		.enum(["breakfast", "lunch", "dinner", "all", "upcoming"])
+		.enum([...MEAL_SLOTS, "all", "upcoming"])
 		.default("all")
 		.describe(
 			'Meal slot: "breakfast", "lunch", or "dinner" for specific meals; "all" (default) to inspect dishes across all slots of the day; "upcoming" for the current/upcoming active meal.',
 		),
-	vendor: z
-		.enum(["cheftalk_regular", "cheftalk_jain", "tcb"])
+	vendor: vendorSchema
 		.optional()
 		.describe(
 			'Optional vendor caterer: "cheftalk_regular", "cheftalk_jain", or "tcb". Omit to query across all vendors.',
@@ -93,7 +94,7 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 		now: Date,
 	): { targetDate: string; targetSlot?: MealSlot } {
 		if (args.mealSlot === "upcoming") {
-			const upcoming = determineNextUpcomingSlot(now);
+			const upcoming = getNextUpcomingMealSlot(now);
 			const targetDate = args.mealDate ?? upcoming.mealDate;
 			const targetSlot =
 				!args.mealDate || args.mealDate === upcoming.mealDate ? upcoming.mealSlot : "breakfast";
@@ -101,12 +102,12 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 		}
 		if (args.mealSlot === "all") {
 			return {
-				targetDate: args.mealDate ?? getISTDateString(now),
+				targetDate: args.mealDate ?? getISTISODate(now),
 				targetSlot: undefined,
 			};
 		}
 		return {
-			targetDate: args.mealDate ?? getISTDateString(now),
+			targetDate: args.mealDate ?? getISTISODate(now),
 			targetSlot: args.mealSlot,
 		};
 	}

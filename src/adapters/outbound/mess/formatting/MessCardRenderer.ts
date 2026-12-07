@@ -7,11 +7,7 @@ import {
 	ResolvedMealInfo,
 	isMealEnded,
 } from "../../../../core/entities/MessMeal";
-import {
-	getISTDateString,
-	shiftISODate,
-	formatDateISTNatural,
-} from "../../../../core/utils/Temporal";
+import { getISTISODate, shiftISODate, formatNaturalDate } from "../../../../core/utils/Temporal";
 import { MessCardPresenterPort } from "../../../../core/ports/MessCardPresenterPort";
 
 export const VENDOR_DISPLAY_NAMES: Record<Vendor, string> = {
@@ -93,7 +89,7 @@ export function formatDateIST(dateStr: string, now: Date = new Date()): string {
 	const month = months[date.getUTCMonth()];
 	const day = date.getUTCDate();
 
-	const todayIST = getISTDateString(now);
+	const todayIST = getISTISODate(now);
 	const tomorrowIST = shiftISODate(todayIST, 1);
 	const yesterdayIST = shiftISODate(todayIST, -1);
 
@@ -133,7 +129,7 @@ export function renderActiveUpdatesBanner(changes: readonly MessMealChange[]): s
 
 	const formatSingleChange = (change: MessMealChange): string => {
 		const rawAffected = change.affectedItem.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (match) =>
-			formatDateISTNatural(match, null),
+			formatNaturalDate(match),
 		);
 		const affected = sanitizeWhatsAppText(rawAffected);
 		const vendorName = change.targetVendor
@@ -386,7 +382,7 @@ export function renderEmptyNotice(
 ): string {
 	const vendorLabel = vendor ? (VENDOR_DISPLAY_NAMES[vendor] ?? vendor) : "the mess";
 	const slotLabel = slot ? ` ${slot}` : "";
-	const formattedDate = formatDateISTNatural(date, now);
+	const formattedDate = formatNaturalDate(date, now);
 	const notice = `ℹ️ No menu data is currently loaded for ${vendorLabel}${slotLabel} on ${formattedDate}.`;
 	const banner = activeUpdates ? renderActiveUpdatesBanner(activeUpdates) : null;
 	return banner ? `${notice}\n\n${banner}` : notice;

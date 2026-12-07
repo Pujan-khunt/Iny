@@ -2,7 +2,7 @@
  * Pipeline Pass 0: classifies inbound messages into menu, announcement, or unsupported noise
  * and records step telemetry in PipelineContext.
  */
-import type { MessClassification, PipelineContext } from "../entities/PipelineContext";
+import type { MessClassification, PipelineContext } from "./PipelineContext";
 import type { LLMPort } from "../ports/LLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {

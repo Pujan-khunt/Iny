@@ -3,9 +3,9 @@
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-	AnnouncementDetails,
+	MessAnnouncementPayload,
 	MessAnnouncementType,
-} from "../../../../../src/core/entities/MessAnnouncementEntity";
+} from "../../../../../src/core/entities/MessAnnouncement";
 import type { MealSlot, Vendor } from "../../../../../src/core/entities/MessMeal";
 import type { LoggerPort } from "../../../../../src/core/ports/LoggerPort";
 import { PostgresMessRepository } from "../../../../../src/adapters/outbound/mess/postgres/PostgresMessRepository";
@@ -80,7 +80,7 @@ describe("PostgresMessRepository", () => {
 		mealSlot: MealSlot | null;
 		vendor: Vendor | null;
 		announcementType: MessAnnouncementType;
-		details: AnnouncementDetails;
+		details: MessAnnouncementPayload;
 		ingestedAt: Date;
 	}): Promise<number> {
 		const messageId = await seedInboxMessage(params.ingestedAt);
@@ -138,7 +138,7 @@ describe("PostgresMessRepository", () => {
 			supersededAt,
 			supersededBy: supersedingMessageId,
 		});
-		const activeId = await seedMeal({
+		await seedMeal({
 			mealDate: "2026-10-28",
 			mealSlot: "lunch",
 			vendor: "cheftalk_regular",
@@ -155,7 +155,6 @@ describe("PostgresMessRepository", () => {
 		});
 
 		expect(res.meals).toHaveLength(1);
-		expect(res.meals[0]?.id).toBe(activeId);
 		expect(res.meals[0]?.items).toEqual(["Paneer Kadai", "Jeera Rice", "Roti"]);
 	});
 
@@ -244,7 +243,7 @@ describe("PostgresMessRepository", () => {
 			mealSlot: "lunch",
 			vendor: null,
 			announcementType: "meal_swap",
-			details: { peerDate: "2026-10-29", peerSlot: "dinner", reason: "Chhath Puja" },
+			details: { swappedWithDate: "2026-10-29", swappedWithSlot: "dinner", reason: "Chhath Puja" },
 			ingestedAt: new Date("2026-10-28T08:00:00Z"),
 		});
 
@@ -267,7 +266,11 @@ describe("PostgresMessRepository", () => {
 			mealSlot: "dinner",
 			vendor: "cheftalk_regular",
 			announcementType: "meal_swap",
-			details: { peerDate: "2026-11-05", peerSlot: "lunch", reason: "Future festival" },
+			details: {
+				swappedWithDate: "2026-11-05",
+				swappedWithSlot: "lunch",
+				reason: "Future festival",
+			},
 			ingestedAt: new Date("2026-10-30T08:00:00Z"),
 		});
 

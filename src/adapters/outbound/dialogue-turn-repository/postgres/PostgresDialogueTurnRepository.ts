@@ -1,11 +1,10 @@
 import { eq, desc } from "drizzle-orm";
 import { DialogueTurnRepositoryPort } from "../../../../core/ports/DialogueTurnRepositoryPort";
-import { DialogueTurn } from "../../../../core/entities/DialogueTurn";
+import { assertValidDialogueTurn, type DialogueTurn } from "../../../../core/entities/DialogueTurn";
 import { Message } from "../../../../core/entities/Message";
 import { LoggerPort } from "../../../../core/ports/LoggerPort";
 import type { Database } from "../../databaseSchemas";
 import { dialogueTurns, DialogueTurnRow } from "./schema";
-import { assertValidDialogueTurn } from "./validation";
 import { extractTurnMetadata } from "./metadata";
 
 /**

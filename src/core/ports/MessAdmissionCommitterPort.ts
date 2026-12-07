@@ -3,7 +3,7 @@
  * (meals, operational announcements, audit telemetry, and inbox status transitions).
  */
 
-import { PipelineContext } from "../entities/PipelineContext";
+import type { PipelineContext } from "../services/PipelineContext";
 
 /** Outbound transactional committer for accepted, rejected, failed, and retried jobs. */
 export interface MessAdmissionCommitterPort {

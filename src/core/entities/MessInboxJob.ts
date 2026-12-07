@@ -1,45 +1,23 @@
 /**
- * Pure domain entity representing a queued WhatsApp food announcement or menu job
- * captured in `mess_inbox` for asynchronous pipeline processing.
+ * Pure domain entity representing a claimed WhatsApp food announcement or menu job
+ * from `mess_inbox` for asynchronous pipeline processing.
  */
 
-export type MessInboxStatus = "queued" | "processing" | "completed" | "failed";
-export type MessInboxMessageType = "text" | "media";
-
-export interface MessInboxJobProps {
-	id: string;
-	senderJid: string;
-	messageType: MessInboxMessageType;
-	textBody: string | null;
-	mediaBuffer: Buffer | null;
-	mediaMimeType: string | null;
-	sentAt: Date;
-	attemptCount: number;
-	status: MessInboxStatus;
+interface BaseMessInboxJob {
+	readonly id: string;
+	readonly textBody: string | null;
+	readonly sentAt: Date;
+	readonly attemptCount: number;
 }
 
-export class MessInboxJob {
-	public readonly id: string;
-	public readonly senderJid: string;
-	public readonly messageType: MessInboxMessageType;
-	public readonly textBody: string | null;
-	public readonly mediaBuffer: Buffer | null;
-	public readonly mediaMimeType: string | null;
-	public readonly sentAt: Date;
-	public readonly attemptCount: number;
-	public readonly status: MessInboxStatus;
-
-	constructor(props: MessInboxJobProps) {
-		this.id = props.id;
-		this.senderJid = props.senderJid;
-		this.messageType = props.messageType;
-		this.textBody = props.textBody;
-		this.mediaBuffer = props.mediaBuffer;
-		this.mediaMimeType = props.mediaMimeType;
-		this.sentAt = props.sentAt;
-		this.attemptCount = props.attemptCount;
-		this.status = props.status;
-	}
+export interface TextMessInboxJob extends BaseMessInboxJob {
+	readonly messageType: "text";
 }
 
-export type InboundMessJob = MessInboxJob;
+export interface MediaMessInboxJob extends BaseMessInboxJob {
+	readonly messageType: "media";
+	readonly mediaBuffer: Buffer;
+	readonly mediaMimeType: string;
+}
+
+export type MessInboxJob = TextMessInboxJob | MediaMessInboxJob;

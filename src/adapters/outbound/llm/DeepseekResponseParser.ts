@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import { LLMResponse, LLMResponseFactory } from "../../../core/ports/LLMPort";
-import { LLMResponseError } from "../../../core/errors/LLMErrors";
+import { LLMError } from "../../../core/errors/LLMErrors";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
 import { parseToolCalls, FunctionToolCall } from "./DeepseekToolCallParser";
 
@@ -55,7 +55,7 @@ function createTextResponse(
  * @param response Raw OpenAI ChatCompletion response.
  * @param logger Optional logger for recording response details.
  * @returns Parsed domain LLMResponse (either tool_calls or text).
- * @throws LLMResponseError if the response contains no choices or message.
+ * @throws LLMError if the response contains no choices or message.
  */
 export function parseOpenAIResponse(
 	response: OpenAI.Chat.ChatCompletion,
@@ -65,7 +65,7 @@ export function parseOpenAIResponse(
 	const responseMessage = choice?.message as DeepseekChatCompletionMessage | undefined;
 
 	if (!choice || !responseMessage) {
-		throw new LLMResponseError("No message returned from LLM provider");
+		throw new LLMError("No message returned from LLM provider");
 	}
 
 	const reasoning = responseMessage.reasoning_content || undefined;

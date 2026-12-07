@@ -1,23 +1,35 @@
 import { describe, expect, it, vi } from "vitest";
 import { MessPipelinePass1Extract } from "../../../src/core/services/MessPipelinePass1Extract";
-import { MessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import { PipelineContext } from "../../../src/core/entities/PipelineContext";
+import type {
+	MediaMessInboxJob,
+	MessInboxJob,
+	TextMessInboxJob,
+} from "../../../src/core/entities/MessInboxJob";
+import { createPipelineContext } from "../../../src/core/services/PipelineContext";
 import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 
-function createJob(overrides: Partial<ConstructorParameters<typeof MessInboxJob>[0]> = {}) {
-	return new MessInboxJob({
-		id: "wamid-test-123",
-		senderJid: "919876543210@s.whatsapp.net",
-		messageType: "text",
-		textBody: "Today lunch in hostel for all batches",
-		mediaBuffer: null,
-		mediaMimeType: null,
-		sentAt: new Date("2026-11-20T10:00:00Z"),
-		attemptCount: 1,
-		status: "processing",
-		...overrides,
-	});
+function createJob(
+	overrides: Partial<TextMessInboxJob> | Partial<MediaMessInboxJob> = {},
+): MessInboxJob {
+	const base = {
+		id: overrides.id ?? "wamid-test-123",
+		textBody:
+			overrides.textBody !== undefined
+				? overrides.textBody
+				: "Today lunch in hostel for all batches",
+		sentAt: overrides.sentAt ?? new Date("2026-11-20T10:00:00Z"),
+		attemptCount: overrides.attemptCount ?? 1,
+	};
+	if (overrides.messageType === "media") {
+		return {
+			...base,
+			messageType: "media",
+			mediaBuffer: overrides.mediaBuffer ?? Buffer.from(""),
+			mediaMimeType: overrides.mediaMimeType ?? "application/pdf",
+		};
+	}
+	return { ...base, messageType: "text" };
 }
 
 function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): PromptRegistryPort {
@@ -86,7 +98,7 @@ describe("MessPipelinePass1Extract", () => {
 				messageType: "media",
 				textBody: "Please find attached schedule",
 			});
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 			ctx.rasterizedPages = [Buffer.from("fake-png-page-1")];
 			ctx.extractedPdfText = "LOBIYA MASALA\nDAL METHI";
@@ -159,7 +171,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob({ sentAt: new Date("2026-11-16T08:00:00Z") });
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			await pass1.execute(ctx);
@@ -190,7 +202,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob({ sentAt: new Date("2026-10-26T08:00:00Z") });
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			await pass1.execute(ctx);
@@ -220,7 +232,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			await pass1.execute(ctx);
@@ -245,7 +257,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			await pass1.execute(ctx);
@@ -274,7 +286,7 @@ describe("MessPipelinePass1Extract", () => {
 			const promptRegistry = createMockPromptRegistry();
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
-			const ctx = new PipelineContext(createJob());
+			const ctx = createPipelineContext(createJob());
 			ctx.classification = "menu";
 
 			await pass1.execute(ctx);
@@ -320,7 +332,7 @@ describe("MessPipelinePass1Extract", () => {
 				textBody: "Oct 18: Lunch in hostel for 2024 and 2025 A,C. Lunch extended till 3 PM.",
 				sentAt: new Date("2026-10-17T12:00:00Z"),
 			});
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 
 			await pass1.execute(ctx);
@@ -350,8 +362,8 @@ describe("MessPipelinePass1Extract", () => {
 				mealSlot: "dinner",
 				vendor: "cheftalk_regular",
 				details: {
-					peerDate: "2029-11-21",
-					peerSlot: "dinner",
+					swappedWithDate: "2029-11-21",
+					swappedWithSlot: "dinner",
 					reason: "Admin swap",
 				},
 			};
@@ -361,7 +373,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob({ sentAt: new Date("2026-11-20T09:00:00Z") });
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "announcement";
 
 			await pass1.execute(ctx);
@@ -369,7 +381,7 @@ describe("MessPipelinePass1Extract", () => {
 			expect(ctx.extractedAnnouncements?.announcements).toHaveLength(1);
 			const swap = ctx.extractedAnnouncements?.announcements[0];
 			expect(swap?.mealDate).toBe("2026-11-20");
-			expect((swap?.details as any).peerDate).toBe("2026-11-21");
+			expect((swap?.details as any).swappedWithDate).toBe("2026-11-21");
 		});
 	});
 
@@ -380,7 +392,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "unsupported";
 
 			await pass1.execute(ctx);
@@ -397,7 +409,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			const controller = new AbortController();
@@ -415,7 +427,7 @@ describe("MessPipelinePass1Extract", () => {
 			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
 
 			const job = createJob();
-			const ctx = new PipelineContext(job);
+			const ctx = createPipelineContext(job);
 			ctx.classification = "menu";
 
 			await expect(pass1.execute(ctx)).rejects.toThrow(

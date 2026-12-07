@@ -2,7 +2,7 @@
  * Pipeline Pass 3: repairs candidate extractions flagged by Pass 2 and re-applies
  * Pass 1 domain normalizations (date typos, non-veg vendor, batch tokens) before gating.
  */
-import type { PipelineContext } from "../entities/PipelineContext";
+import type { PipelineContext } from "./PipelineContext";
 import type { LLMPort } from "../ports/LLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {

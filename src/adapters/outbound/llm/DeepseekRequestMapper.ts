@@ -7,7 +7,7 @@ import {
 	AssistantToolCallMessage,
 	ToolResultMessage,
 } from "../../../core/entities/Message";
-import { formatHistoricalMessageTimeIST } from "../../../core/utils/Temporal";
+import { formatISTCompactTimestamp } from "../../../core/utils/Temporal";
 
 export type DeepseekAssistantMessageParam = OpenAI.Chat.ChatCompletionAssistantMessageParam & {
 	reasoning_content?: string | null;
@@ -69,7 +69,7 @@ function mapUserMessage(
 	msg: UserMessage,
 	isLatest: boolean,
 ): OpenAI.Chat.ChatCompletionUserMessageParam {
-	const prefix = isLatest ? "" : `[Sent: ${formatHistoricalMessageTimeIST(msg.timestamp)}] `;
+	const prefix = isLatest ? "" : `[Sent: ${formatISTCompactTimestamp(msg.timestamp)}] `;
 	return {
 		role: "user",
 		content: `${prefix}${msg.content}`,

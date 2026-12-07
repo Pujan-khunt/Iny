@@ -1,5 +1,5 @@
 import { UserMessage } from "../entities/Message";
-import { DialogueTurn, DialogueTurnFactory } from "../entities/DialogueTurn";
+import type { DialogueTurn } from "../entities/DialogueTurn";
 import { MessageSenderPort } from "../ports/MessageSenderPort";
 import { MessageFeedbackPort } from "../ports/MessageFeedbackPort";
 import { DialogueTurnRepositoryPort } from "../ports/DialogueTurnRepositoryPort";
@@ -67,12 +67,13 @@ export class HandleIncomingUserMessage {
 			await this.safeFinalFeedback(message.replyTo, message.id, log);
 		}
 
-		const turn = DialogueTurnFactory.create({
+		const turn: DialogueTurn = {
+			id: crypto.randomUUID(),
 			userId: String(message.userId),
 			messages: loopResult.sessionMessages,
 			startedAt,
 			completedAt,
-		});
+		};
 		await this.safeSaveTurn(turn, log);
 	}
 

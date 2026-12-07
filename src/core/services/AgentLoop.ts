@@ -1,9 +1,9 @@
-import { Message, UserMessage, MessageFactory, ToolResultMessage } from "../entities/Message";
+import { Message, UserMessage, ToolResultMessage } from "../entities/Message";
 import { ToolCallRequest } from "../entities/ToolCallRequest";
 import { LLMPort } from "../ports/LLMPort";
 import { ToolRegistryPort, ToolDefinition, ToolResult } from "../ports/ToolRegistryPort";
 import { LoggerPort } from "../ports/LoggerPort";
-import { buildTemporallyGroundedSystemPrompt } from "../utils/Temporal";
+import { formatISTLocaleTimestamp } from "../utils/Temporal";
 
 /** Configuration options for the iterative agent loop. */
 export interface AgentLoopConfig {
@@ -32,7 +32,14 @@ const toResult = (
 	session: Message[],
 	resReasoning?: string,
 ): AgentLoopResult => {
-	session.push(MessageFactory.createAssistantText({ userId, content, reasoning: resReasoning }));
+	session.push({
+		id: crypto.randomUUID(),
+		userId,
+		role: "assistant",
+		content,
+		reasoning: resReasoning,
+		timestamp: new Date(),
+	});
 	return { finalText: content, reasoning, sessionMessages: session };
 };
 const createToolOutcome = (
@@ -42,7 +49,15 @@ const createToolOutcome = (
 	isError: boolean,
 	res?: ToolResult,
 ): ToolExecutionOutcome => ({
-	message: MessageFactory.createToolResult({ userId, toolCallId: tc.id, name: tc.name, content }),
+	message: {
+		id: crypto.randomUUID(),
+		userId,
+		role: "tool",
+		toolCallId: tc.id,
+		name: tc.name,
+		content,
+		timestamp: new Date(),
+	},
 	toolResult: res ?? { content, isTerminal: false },
 	isError,
 });
@@ -71,7 +86,8 @@ export class AgentLoop {
 		tools: ToolDefinition[],
 		log: LoggerPort,
 	): Promise<AgentLoopResult> {
-		const prompt = buildTemporallyGroundedSystemPrompt(this.prompt, userMessage.timestamp);
+		const currentTime = formatISTLocaleTimestamp(userMessage.timestamp);
+		const prompt = `${this.prompt}\n\n[Current Time (IST): ${currentTime}]`;
 		const session: Message[] = [userMessage];
 		const reasoning: string[] = [];
 		const { userId } = userMessage;
@@ -86,7 +102,15 @@ export class AgentLoop {
 				const text = res.content.trim() || "I apologize, but I was unable to formulate a response.";
 				return toResult(userId, text, reasoning, session, res.reasoning);
 			}
-			session.push(MessageFactory.createAssistantToolCall({ userId, ...res }));
+			session.push({
+				id: crypto.randomUUID(),
+				userId,
+				role: "assistant",
+				toolCalls: res.toolCalls,
+				content: res.content,
+				reasoning: res.reasoning,
+				timestamp: new Date(),
+			});
 			const outcomes = await Promise.all(
 				res.toolCalls.map((tc) => this.executeToolCall(userId, tc, log)),
 			);

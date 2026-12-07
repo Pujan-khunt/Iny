@@ -4,7 +4,7 @@
  */
 
 import { and, asc, eq, gte, lt } from "drizzle-orm";
-import { MessInboxJob } from "../../../../core/entities/MessInboxJob";
+import type { MessInboxJob } from "../../../../core/entities/MessInboxJob";
 import {
 	EnqueueMessJobParams,
 	MessInboxPort,
@@ -96,16 +96,26 @@ export class PostgresMessInboxAdapter implements MessInboxPort {
 	}
 
 	private mapToEntity(row: MessInboxRow): MessInboxJob {
-		return new MessInboxJob({
+		const base = {
 			id: row.id,
-			senderJid: row.sender,
-			messageType: row.messageType,
 			textBody: row.textBody,
-			mediaBuffer: row.mediaBuffer,
-			mediaMimeType: row.mediaMimeType,
 			sentAt: row.sentAt instanceof Date ? row.sentAt : new Date(row.sentAt),
 			attemptCount: row.attemptCount,
-			status: row.status,
-		});
+		};
+		if (row.messageType === "media") {
+			if (row.mediaBuffer === null || row.mediaMimeType === null) {
+				throw new Error(`Corrupt media job ${row.id}: missing mediaBuffer or mediaMimeType`);
+			}
+			return {
+				...base,
+				messageType: "media",
+				mediaBuffer: row.mediaBuffer,
+				mediaMimeType: row.mediaMimeType,
+			};
+		}
+		return {
+			...base,
+			messageType: "text",
+		};
 	}
 }

@@ -2,7 +2,6 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { PostgresMessInboxAdapter } from "../../../../../src/adapters/outbound/mess/postgres/PostgresMessInboxAdapter";
 import { messInbox } from "../../../../../src/adapters/outbound/mess/postgres/schema";
-import { MessInboxJob } from "../../../../../src/core/entities/MessInboxJob";
 import { createPostgresTestDb } from "../../../../helpers/postgresTestDb";
 
 describe("PostgresMessInboxAdapter", () => {
@@ -80,7 +79,7 @@ describe("PostgresMessInboxAdapter", () => {
 			});
 
 			const claimed = await adapter.claimNextJob();
-			expect(claimed?.status).toBe("processing");
+			expect(claimed?.id).toBe("msg_dup_01");
 			expect(claimed?.attemptCount).toBe(1);
 
 			const duplicateId = await adapter.enqueueJob({
@@ -133,14 +132,12 @@ describe("PostgresMessInboxAdapter", () => {
 			});
 
 			const firstClaim = await adapter.claimNextJob();
-			expect(firstClaim).toBeInstanceOf(MessInboxJob);
+			expect(firstClaim).not.toBeNull();
 			expect(firstClaim?.id).toBe("msg_early");
-			expect(firstClaim?.status).toBe("processing");
 			expect(firstClaim?.attemptCount).toBe(1);
 
 			const secondClaim = await adapter.claimNextJob();
 			expect(secondClaim?.id).toBe("msg_late");
-			expect(secondClaim?.status).toBe("processing");
 			expect(secondClaim?.attemptCount).toBe(1);
 
 			const thirdClaim = await adapter.claimNextJob();

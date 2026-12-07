@@ -3,8 +3,7 @@ import { AgentLoop } from "../../../src/core/services/AgentLoop";
 import { ToolRegistryPort } from "../../../src/core/ports/ToolRegistryPort";
 import { LLMPort } from "../../../src/core/ports/LLMPort";
 import { LoggerPort } from "../../../src/core/ports/LoggerPort";
-import { MessageFactory, AssistantTextMessage } from "../../../src/core/entities/Message";
-import { ToolCallRequestFactory } from "../../../src/core/entities/ToolCallRequest";
+import type { AssistantTextMessage, UserMessage } from "../../../src/core/entities/Message";
 
 describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 	const mockLogger: LoggerPort = {
@@ -29,21 +28,25 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			generateResponse: vi.fn().mockResolvedValueOnce({
 				type: "tool_calls",
 				toolCalls: [
-					ToolCallRequestFactory.createValid({
+					{
+						type: "valid",
 						id: "call_1",
 						name: "display_mess_card",
 						arguments: {},
-					}),
+					},
 				],
 			}),
 		};
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
-		const userMessage = MessageFactory.createUser({
+		const userMessage: UserMessage = {
+			id: "user-msg-1",
 			userId: 123,
 			replyTo: "919876543210@s.whatsapp.net",
+			role: "user",
 			content: "what is for lunch",
-		});
+			timestamp: new Date(),
+		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
 		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(1);
@@ -74,26 +77,31 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			generateResponse: vi.fn().mockResolvedValueOnce({
 				type: "tool_calls",
 				toolCalls: [
-					ToolCallRequestFactory.createValid({
+					{
+						type: "valid",
 						id: "call_a",
 						name: "tool_a",
 						arguments: {},
-					}),
-					ToolCallRequestFactory.createValid({
+					},
+					{
+						type: "valid",
 						id: "call_b",
 						name: "tool_b",
 						arguments: {},
-					}),
+					},
 				],
 			}),
 		};
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
-		const userMessage = MessageFactory.createUser({
+		const userMessage: UserMessage = {
+			id: "user-msg-2",
 			userId: 123,
 			replyTo: "919876543210@s.whatsapp.net",
+			role: "user",
 			content: "run both terminal tools",
-		});
+			timestamp: new Date(),
+		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
 		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(1);
@@ -124,16 +132,18 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 				.mockResolvedValueOnce({
 					type: "tool_calls",
 					toolCalls: [
-						ToolCallRequestFactory.createValid({
+						{
+							type: "valid",
 							id: "call_1",
 							name: "terminal_tool",
 							arguments: {},
-						}),
-						ToolCallRequestFactory.createValid({
+						},
+						{
+							type: "valid",
 							id: "call_2",
 							name: "failing_tool",
 							arguments: {},
-						}),
+						},
 					],
 				})
 				.mockResolvedValueOnce({
@@ -143,11 +153,14 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
-		const userMessage = MessageFactory.createUser({
+		const userMessage: UserMessage = {
+			id: "user-msg-3",
 			userId: 123,
 			replyTo: "919876543210@s.whatsapp.net",
+			role: "user",
 			content: "check lunch and details",
-		});
+			timestamp: new Date(),
+		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
 		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(2);
@@ -177,16 +190,18 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 				.mockResolvedValueOnce({
 					type: "tool_calls",
 					toolCalls: [
-						ToolCallRequestFactory.createValid({
+						{
+							type: "valid",
 							id: "call_1",
 							name: "terminal_tool",
 							arguments: {},
-						}),
-						ToolCallRequestFactory.createValid({
+						},
+						{
+							type: "valid",
 							id: "call_2",
 							name: "query_tool",
 							arguments: {},
-						}),
+						},
 					],
 				})
 				.mockResolvedValueOnce({
@@ -196,11 +211,14 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
-		const userMessage = MessageFactory.createUser({
+		const userMessage: UserMessage = {
+			id: "user-msg-4",
 			userId: 123,
 			replyTo: "919876543210@s.whatsapp.net",
+			role: "user",
 			content: "menu and timings",
-		});
+			timestamp: new Date(),
+		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
 		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(2);
@@ -222,17 +240,19 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 				.mockResolvedValueOnce({
 					type: "tool_calls",
 					toolCalls: [
-						ToolCallRequestFactory.createValid({
+						{
+							type: "valid",
 							id: "call_1",
 							name: "terminal_tool",
 							arguments: {},
-						}),
-						ToolCallRequestFactory.createMalformed({
+						},
+						{
+							type: "malformed",
 							id: "call_2",
 							name: "malformed_tool",
 							rawArguments: "{bad_json",
 							parseError: "Unexpected token in JSON",
-						}),
+						},
 					],
 				})
 				.mockResolvedValueOnce({
@@ -242,11 +262,14 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 
 		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
-		const userMessage = MessageFactory.createUser({
+		const userMessage: UserMessage = {
+			id: "user-msg-5",
 			userId: 123,
 			replyTo: "919876543210@s.whatsapp.net",
+			role: "user",
 			content: "trigger malformed tool",
-		});
+			timestamp: new Date(),
+		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
 		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(2);

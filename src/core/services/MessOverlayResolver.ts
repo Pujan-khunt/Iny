@@ -4,13 +4,13 @@
  * without any external runtime dependencies.
  */
 import type {
-	AnnouncementDetails,
 	DishUpdatePayload,
 	LocationSplitPayload,
 	MealSwapPayload,
+	MessAnnouncementPayload,
 	MessAnnouncementType,
 	TimingAdjustmentPayload,
-} from "../entities/MessAnnouncementEntity";
+} from "../entities/MessAnnouncement";
 import type {
 	MealSlot,
 	MessMeal,
@@ -33,7 +33,7 @@ export interface MessAnnouncementRecord {
 	readonly mealSlot: MealSlot | null;
 	readonly vendor: Vendor | null;
 	readonly announcementType: MessAnnouncementType;
-	readonly details: AnnouncementDetails;
+	readonly details: MessAnnouncementPayload;
 	readonly ingestedAt: Date;
 }
 
@@ -47,13 +47,10 @@ export interface OverlayResolutionInput {
 }
 
 interface MutableMessMeal {
-	readonly id: number;
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot;
 	readonly vendor: Vendor;
 	items: string[];
-	readonly sourceMessageId?: string | null;
-	readonly ingestedAt: Date;
 }
 
 export function toPeerSlotKey(mealDate: string, mealSlot: MealSlot): string {
@@ -366,14 +363,11 @@ export function mergeLocationSplits(
 
 	const lastEntry = locationAnnouncements[locationAnnouncements.length - 1];
 	return {
-		id: lastEntry.id,
 		mealDate: lastEntry.mealDate,
 		mealSlot: latestSlot,
 		hostelBatches,
 		collegeBatches,
 		note: latestNote,
-		sourceMessageId: lastEntry.messageId,
-		ingestedAt: lastEntry.ingestedAt,
 	};
 }
 
@@ -419,7 +413,7 @@ function applyMealSwapAnnouncements(
 			continue;
 		}
 
-		const peerKey = toPeerSlotKey(details.peerDate, details.peerSlot);
+		const peerKey = toPeerSlotKey(details.swappedWithDate, details.swappedWithSlot);
 		const peerMeals = input.peerMealsBySlot?.get(peerKey) ?? [];
 		const targetVendors = collectSwapTargetVendors(
 			announcement,
@@ -440,13 +434,10 @@ function applyMealSwapAnnouncements(
 					workingMeals[existingIdx].items = [...peerMeal.items];
 				} else {
 					workingMeals.push({
-						id: peerMeal.id,
 						mealDate: input.mealDate,
 						mealSlot: targetSlot,
 						vendor: targetVendor,
 						items: [...peerMeal.items],
-						sourceMessageId: announcement.messageId ?? peerMeal.sourceMessageId ?? null,
-						ingestedAt: peerMeal.ingestedAt,
 					});
 				}
 			} else if (existingIdx !== -1) {
@@ -457,15 +448,12 @@ function applyMealSwapAnnouncements(
 
 		const reasonSuffix = details.reason ? ` (${details.reason})` : "";
 		mealChanges.push({
-			id: announcement.id,
 			mealDate: announcement.mealDate,
 			mealSlot: announcement.mealSlot,
 			targetVendor: announcement.vendor,
 			changeType: "meal_swap",
-			affectedItem: `${capitalizeSlot(details.peerSlot)} menu from ${details.peerDate}${reasonSuffix}`,
+			affectedItem: `${capitalizeSlot(details.swappedWithSlot)} menu from ${details.swappedWithDate}${reasonSuffix}`,
 			originalItem: `${capitalizeSlot(targetSlot)} menu`,
-			sourceMessageId: announcement.messageId,
-			ingestedAt: announcement.ingestedAt,
 		});
 	}
 }
@@ -490,15 +478,12 @@ function applyDishUpdateAnnouncements(
 					meal.items = [...details.items];
 				}
 				mealChanges.push({
-					id: announcement.id,
 					mealDate: announcement.mealDate,
 					mealSlot: announcement.mealSlot,
 					targetVendor: announcement.vendor,
 					changeType: "full_replacement",
 					affectedItem: details.items.join(", "),
 					originalItem: null,
-					sourceMessageId: announcement.messageId,
-					ingestedAt: announcement.ingestedAt,
 				});
 				break;
 			}
@@ -515,15 +500,12 @@ function applyDishUpdateAnnouncements(
 				// Unslotted replacements only produce a banner when matching the queried slot or when no base menu is loaded
 				if (!isUnslotted || matchedAny || candidates.length === 0) {
 					mealChanges.push({
-						id: announcement.id,
 						mealDate: announcement.mealDate,
 						mealSlot: announcement.mealSlot,
 						targetVendor: announcement.vendor,
 						changeType: "replacement",
 						affectedItem: details.newItem,
 						originalItem: details.originalItem,
-						sourceMessageId: announcement.messageId,
-						ingestedAt: announcement.ingestedAt,
 					});
 				}
 				break;
@@ -540,15 +522,12 @@ function applyDishUpdateAnnouncements(
 				}
 				if (!isUnslotted || matchedAny || candidates.length === 0) {
 					mealChanges.push({
-						id: announcement.id,
 						mealDate: announcement.mealDate,
 						mealSlot: announcement.mealSlot,
 						targetVendor: announcement.vendor,
 						changeType: "cancellation",
 						affectedItem: details.cancelledItem,
 						originalItem: null,
-						sourceMessageId: announcement.messageId,
-						ingestedAt: announcement.ingestedAt,
 					});
 				}
 				break;
@@ -563,15 +542,12 @@ function applyDishUpdateAnnouncements(
 					}
 				}
 				mealChanges.push({
-					id: announcement.id,
 					mealDate: announcement.mealDate,
 					mealSlot: announcement.mealSlot,
 					targetVendor: announcement.vendor,
 					changeType: "addition",
 					affectedItem: details.addedItem,
 					originalItem: null,
-					sourceMessageId: announcement.messageId,
-					ingestedAt: announcement.ingestedAt,
 				});
 				break;
 			}
@@ -614,26 +590,20 @@ export function resolveMealOverlays(input: OverlayResolutionInput): ResolvedMeal
 
 	// Phase C: Project timing adjustments into formatted extensions
 	const timingExtensions: MessMealTimingExtension[] = timingRows.map((row) => ({
-		id: row.id,
 		mealDate: row.mealDate,
 		mealSlot: row.mealSlot ?? input.mealSlot ?? "lunch",
 		targetVendor: row.vendor,
 		extendedTimings: formatTimingAdjustment(row.details as TimingAdjustmentPayload),
-		sourceMessageId: row.messageId,
-		ingestedAt: row.ingestedAt,
 	}));
 
 	// Phase D: Chronologically merge location splits
 	const locationDetail = mergeLocationSplits(relevantAnnouncements);
 
 	const meals: MessMeal[] = workingMeals.map((meal) => ({
-		id: meal.id,
 		mealDate: meal.mealDate,
 		mealSlot: meal.mealSlot,
 		vendor: meal.vendor,
 		items: meal.items,
-		sourceMessageId: meal.sourceMessageId,
-		ingestedAt: meal.ingestedAt,
 	}));
 
 	return {

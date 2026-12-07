@@ -36,12 +36,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 
 		it("renders all in college when hostelBatches is empty", () => {
 			const detail = {
-				id: 1,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: [],
 				collegeBatches: ["ALL_BATCHES"],
-				ingestedAt: new Date(),
+				note: null,
 			};
 			const rendered = renderLocationSection(detail);
 			expect(rendered).toBe("📍 *Location:* College (All batches)");
@@ -49,12 +48,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 
 		it("renders all in hostel when collegeBatches is empty", () => {
 			const detail = {
-				id: 2,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: ["ALL_BATCHES"],
 				collegeBatches: [],
-				ingestedAt: new Date(),
+				note: null,
 			};
 			const rendered = renderLocationSection(detail);
 			expect(rendered).toBe("📍 *Location:* Hostel (All batches)");
@@ -62,12 +60,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 
 		it("renders split seating when both have batches", () => {
 			const detail = {
-				id: 3,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: ["2027", "2028", "2029 A"],
 				collegeBatches: ["ALL_OTHER_BATCHES"],
-				ingestedAt: new Date(),
+				note: null,
 			};
 			const rendered = renderLocationSection(detail);
 			expect(rendered).toBe(
@@ -77,12 +74,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 
 		it("renders cohorts without Batches prefix for sectioned cohorts", () => {
 			const detail = {
-				id: 5,
 				mealDate: "2026-11-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: ["ALL_OTHER_BATCHES"],
 				collegeBatches: ["2029", "2030 C", "2030 D"],
-				ingestedAt: new Date(),
+				note: null,
 			};
 			const rendered = renderLocationSection(detail);
 			expect(rendered).toBe(
@@ -92,12 +88,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 
 		it("renders Lunch Location prefix when isFullDay is true", () => {
 			const detail = {
-				id: 4,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: [],
 				collegeBatches: ["ALL_BATCHES"],
-				ingestedAt: new Date(),
+				note: null,
 			};
 			const rendered = renderLocationSection(detail, true);
 			expect(rendered).toBe("📍 *Lunch Location:* College (All batches)");
@@ -105,26 +100,22 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 
 		it("renders specific single-venue batches instead of All batches", () => {
 			const collegeOnly = {
-				id: 6,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: [],
 				collegeBatches: ["2029", "2030 C"],
 				note: "Lab block",
-				ingestedAt: new Date(),
 			};
 			expect(renderLocationSection(collegeOnly)).toBe(
 				"📍 *Location:* College (2029, 2030 C) — Lab block",
 			);
 
 			const splitWithNote = {
-				id: 7,
 				mealDate: "2026-10-08",
 				mealSlot: "lunch" as const,
 				hostelBatches: ["ALL_OTHER_BATCHES"],
 				collegeBatches: ["BBA 2025"],
 				note: "Basement dining",
-				ingestedAt: new Date(),
 			};
 			expect(renderLocationSection(splitWithNote)).toBe(
 				"📍 *Location:*\n• *Hostel:* All other batches\n• *College:* BBA 2025\n• *Note:* Basement dining",
@@ -140,14 +131,12 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("renders replacement change correctly", () => {
 			const changes = [
 				{
-					id: 1,
 					mealDate: "2026-10-08",
 					mealSlot: "lunch" as const,
 					targetVendor: "cheftalk_regular" as const,
 					changeType: "replacement" as const,
 					affectedItem: "Kadai Paneer",
 					originalItem: "Paneer Butter Masala",
-					ingestedAt: new Date(),
 				},
 			];
 			const banner = renderActiveUpdatesBanner(changes);
@@ -159,14 +148,12 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("renders addition and cancellation changes", () => {
 			const changes = [
 				{
-					id: 2,
 					mealDate: "2026-10-08",
 					mealSlot: "lunch" as const,
 					targetVendor: "tcb" as const,
 					changeType: "addition" as const,
 					affectedItem: "Ice Cream",
 					originalItem: null,
-					ingestedAt: new Date(),
 				},
 			];
 			const banner = renderActiveUpdatesBanner(changes);
@@ -176,14 +163,12 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("formats raw ISO dates inside affectedItem to natural English format", () => {
 			const changes = [
 				{
-					id: 3,
 					mealDate: "2026-10-08",
 					mealSlot: "lunch" as const,
 					targetVendor: "cheftalk_regular" as const,
 					changeType: "replacement" as const,
 					affectedItem: "2026-10-04 breakfast Menu (Poha)",
 					originalItem: null,
-					ingestedAt: new Date(),
 				},
 			];
 			const banner = renderActiveUpdatesBanner(changes);
@@ -195,34 +180,28 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("renders nullable vendor changes, meal_swap, and full_replacement banners", () => {
 			const banner = renderActiveUpdatesBanner([
 				{
-					id: 4,
 					mealDate: "2026-10-28",
 					mealSlot: null,
 					targetVendor: null,
 					changeType: "addition",
 					affectedItem: "Onam Payasam",
 					originalItem: null,
-					ingestedAt: new Date(),
 				},
 				{
-					id: 5,
 					mealDate: "2026-10-28",
 					mealSlot: "lunch",
 					targetVendor: null,
 					changeType: "meal_swap",
 					affectedItem: "Dinner menu from 2026-10-29 (Chhath Puja)",
 					originalItem: "Lunch menu",
-					ingestedAt: new Date(),
 				},
 				{
-					id: 6,
 					mealDate: "2026-10-28",
 					mealSlot: "dinner",
 					targetVendor: "tcb",
 					changeType: "full_replacement",
 					affectedItem: "Veg Biryani, Raita",
 					originalItem: null,
-					ingestedAt: new Date(),
 				},
 			]);
 
@@ -243,12 +222,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("renders global timing extension", () => {
 			const extensions = [
 				{
-					id: 1,
 					mealDate: "2026-10-08",
 					mealSlot: "dinner" as const,
 					targetVendor: null,
 					extendedTimings: "Extended till 11:00 PM (Cultural Fest)",
-					ingestedAt: new Date(),
 				},
 			];
 			const section = renderTimingExtensionsSection(extensions);
@@ -291,28 +268,22 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 	describe("renderMultiVendorSlotDigest (Q1 / Q3)", () => {
 		const mockMeals: MessMeal[] = [
 			{
-				id: 1,
 				mealDate: "2026-10-07",
 				mealSlot: "lunch",
 				vendor: "cheftalk_regular",
 				items: ["Rajma Masala", "Jeera Rice", "Roti", "Boondi Raita"],
-				ingestedAt: new Date(),
 			},
 			{
-				id: 2,
 				mealDate: "2026-10-07",
 				mealSlot: "lunch",
 				vendor: "cheftalk_jain",
 				items: ["Yellow Dal", "Jeera Rice", "Roti", "Cucumber Raita"],
-				ingestedAt: new Date(),
 			},
 			{
-				id: 3,
 				mealDate: "2026-10-07",
 				mealSlot: "lunch",
 				vendor: "tcb",
 				items: ["Chole Bhature", "Veg Pulao", "Gulab Jamun"],
-				ingestedAt: new Date(),
 			},
 		];
 
@@ -351,12 +322,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "lunch",
 				meals: mockMeals,
 				locationDetail: {
-					id: 1,
 					mealDate: "2026-10-07",
 					mealSlot: "lunch",
 					hostelBatches: [],
 					collegeBatches: ["ALL_BATCHES"],
-					ingestedAt: new Date(),
+					note: null,
 				},
 				timingExtensions: [],
 				mealChanges: [],
@@ -389,12 +359,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "dinner",
 				meals: mockMeals,
 				locationDetail: {
-					id: 1,
 					mealDate: "2026-10-07",
 					mealSlot: "lunch",
 					hostelBatches: [],
 					collegeBatches: ["ALL_BATCHES"],
-					ingestedAt: new Date(),
+					note: null,
 				},
 				timingExtensions: [],
 				mealChanges: [],
@@ -413,7 +382,6 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "lunch",
 				meals: [
 					{
-						id: 1,
 						mealDate: "2026-10-07",
 						mealSlot: "lunch",
 						vendor: "cheftalk_regular",
@@ -425,16 +393,14 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 							"Green Salad",
 							"Mixed Pickle",
 						],
-						ingestedAt: new Date(),
 					},
 				],
 				locationDetail: {
-					id: 1,
 					mealDate: "2026-10-07",
 					mealSlot: "lunch",
 					hostelBatches: [],
 					collegeBatches: ["ALL_BATCHES"],
-					ingestedAt: new Date(),
+					note: null,
 				},
 				timingExtensions: [],
 				mealChanges: [],
@@ -465,12 +431,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "lunch",
 				meals: [
 					{
-						id: 1,
 						mealDate: "2026-10-07",
 						mealSlot: "lunch",
 						vendor: "cheftalk_regular",
 						items: ["Rajma Masala"],
-						ingestedAt: new Date(),
 					},
 				],
 				locationDetail: null,
@@ -488,12 +452,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "dinner",
 				meals: [
 					{
-						id: 1,
 						mealDate: "2026-10-07",
 						mealSlot: "dinner",
 						vendor: "tcb",
 						items: ["Chole", "Rice"],
-						ingestedAt: new Date(),
 					},
 				],
 				locationDetail: null,
@@ -513,12 +475,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "dinner",
 				meals: [
 					{
-						id: 1,
 						mealDate: "2026-10-07",
 						mealSlot: "dinner",
 						vendor: "tcb",
 						items: ["Chole", "Rice"],
-						ingestedAt: new Date(),
 					},
 				],
 				locationDetail: null,
@@ -541,26 +501,22 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealSlot: "lunch",
 				meals: [
 					{
-						id: 1,
 						mealDate: "2026-10-07",
 						mealSlot: "lunch",
 						vendor: "tcb",
 						items: ["Rice", "Dal", "Onam Payasam"],
-						ingestedAt: new Date(),
 					},
 				],
 				locationDetail: null,
 				timingExtensions: [],
 				mealChanges: [
 					{
-						id: 10,
 						mealDate: "2026-10-07",
 						mealSlot: null,
 						targetVendor: null,
 						changeType: "addition",
 						affectedItem: "Onam Payasam",
 						originalItem: null,
-						ingestedAt: new Date(),
 					},
 				],
 			};
@@ -576,37 +532,30 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 			mealSlot: null,
 			meals: [
 				{
-					id: 1,
 					mealDate: "2026-10-07",
 					mealSlot: "breakfast",
 					vendor: "tcb",
 					items: ["Poha", "Jalebi", "Mint Chutney", "Tea / Coffee"],
-					ingestedAt: new Date(),
 				},
 				{
-					id: 2,
 					mealDate: "2026-10-07",
 					mealSlot: "lunch",
 					vendor: "tcb",
 					items: ["Chole Bhature", "Veg Pulao", "Curd", "Gulab Jamun"],
-					ingestedAt: new Date(),
 				},
 				{
-					id: 3,
 					mealDate: "2026-10-07",
 					mealSlot: "dinner",
 					vendor: "tcb",
 					items: ["Veg Biryani", "Mirchi Salan", "Raita", "Ice Cream"],
-					ingestedAt: new Date(),
 				},
 			],
 			locationDetail: {
-				id: 1,
 				mealDate: "2026-10-07",
 				mealSlot: "lunch",
 				hostelBatches: [],
 				collegeBatches: ["ALL_BATCHES"],
-				ingestedAt: new Date(),
+				note: null,
 			},
 			timingExtensions: [],
 			mealChanges: [],
@@ -675,14 +624,12 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("appends active updates banner to empty notice when swaps or updates apply", () => {
 			const notice = renderEmptyNotice("2026-11-13", "cheftalk_regular", "lunch", refNow, [
 				{
-					id: 9,
 					mealDate: "2026-11-13",
 					mealSlot: "lunch",
 					targetVendor: null,
 					changeType: "meal_swap",
 					affectedItem: "Dinner menu from 2026-11-14",
 					originalItem: "Lunch menu",
-					ingestedAt: new Date(),
 				},
 			]);
 			expect(notice).toBe(

@@ -1,25 +1,24 @@
-import { ToolCallRequest } from "./ToolCallRequest";
-
 /**
- * Common identity fields shared by all message types in the system.
+ * Pure domain entities representing individual conversation messages.
+ * Models user input, assistant replies, assistant tool requests, and tool
+ * outputs as a discriminated union keyed on `role`.
  */
-export interface BaseMessage {
-	/** Unique identifier for the message. */
-	id: string;
+
+import type { ToolCallRequest } from "./ToolCallRequest";
+
+interface BaseMessage {
+	readonly id: string;
 	/** Canonical numeric identifier of the enrolled user this message belongs to. */
-	userId: number;
-	/** Timestamp when the message was created. */
-	timestamp: Date;
+	readonly userId: number;
+	readonly timestamp: Date;
 }
 
-/**
- * An inbound message sent by the user. Always starts a DialogueTurn.
- */
+/** An inbound message sent by the user. Always starts a DialogueTurn. */
 export interface UserMessage extends BaseMessage {
-	role: "user";
+	readonly role: "user";
 	/** Transport routing address (e.g. WhatsApp JID) for replies and interactive feedback. */
-	replyTo: string;
-	content: string;
+	readonly replyTo: string;
+	readonly content: string;
 }
 
 /**
@@ -27,10 +26,11 @@ export interface UserMessage extends BaseMessage {
  * Always concludes a DialogueTurn.
  */
 export interface AssistantTextMessage extends BaseMessage {
-	role: "assistant";
-	content: string;
-	reasoning?: string;
-	toolCalls?: never;
+	readonly role: "assistant";
+	readonly content: string;
+	readonly reasoning?: string;
+	// Enables narrowing AssistantMessage via `msg.toolCalls !== undefined`.
+	readonly toolCalls?: never;
 }
 
 /**
@@ -38,130 +38,21 @@ export interface AssistantTextMessage extends BaseMessage {
  * Never delivered to the user. Must be followed by ToolResultMessage results.
  */
 export interface AssistantToolCallMessage extends BaseMessage {
-	role: "assistant";
-	content?: string;
-	reasoning?: string;
-	toolCalls: ToolCallRequest[];
+	readonly role: "assistant";
+	readonly content?: string;
+	readonly reasoning?: string;
+	readonly toolCalls: readonly ToolCallRequest[];
 }
 
 export type AssistantMessage = AssistantTextMessage | AssistantToolCallMessage;
 
-/**
- * The output of a tool execution fed back into the model context.
- */
+/** The output of a tool execution fed back into the model context. */
 export interface ToolResultMessage extends BaseMessage {
-	role: "tool";
+	readonly role: "tool";
 	/** Links this execution result to the originating ToolCallRequest id. */
-	toolCallId: string;
-	/** The name of the tool that was executed. */
-	name: string;
-	/** The stringified result or error message. */
-	content: string;
+	readonly toolCallId: string;
+	readonly name: string;
+	readonly content: string;
 }
 
-/**
- * Top-level discriminated union for all conversation messages.
- * Discriminant is the "role" property ('user' | 'assistant' | 'tool').
- */
 export type Message = UserMessage | AssistantMessage | ToolResultMessage;
-
-/**
- * Parameters for creating a UserMessage entity.
- */
-export interface CreateUserMessageParams {
-	userId: number;
-	replyTo: string;
-	content: string;
-	id?: string;
-	timestamp?: Date;
-}
-
-/**
- * Parameters for creating an AssistantTextMessage entity.
- */
-export interface CreateAssistantTextMessageParams {
-	userId: number;
-	content: string;
-	reasoning?: string;
-	id?: string;
-	timestamp?: Date;
-}
-
-/**
- * Parameters for creating an AssistantToolCallMessage entity.
- */
-export interface CreateAssistantToolCallMessageParams {
-	userId: number;
-	toolCalls: ToolCallRequest[];
-	content?: string;
-	reasoning?: string;
-	id?: string;
-	timestamp?: Date;
-}
-
-/**
- * Parameters for creating a ToolResultMessage entity.
- */
-export interface CreateToolResultMessageParams {
-	userId: number;
-	toolCallId: string;
-	name: string;
-	content: string;
-	id?: string;
-	timestamp?: Date;
-}
-
-/**
- * Factory for creating strongly-typed Message domain entities with defaulted IDs and timestamps.
- */
-export class MessageFactory {
-	private constructor() {}
-
-	static createUser(params: CreateUserMessageParams): UserMessage {
-		return {
-			id: params.id ?? crypto.randomUUID(),
-			userId: params.userId,
-			replyTo: params.replyTo,
-			role: "user",
-			content: params.content,
-			timestamp: params.timestamp ?? new Date(),
-		};
-	}
-
-	static createAssistantText(params: CreateAssistantTextMessageParams): AssistantTextMessage {
-		return {
-			id: params.id ?? crypto.randomUUID(),
-			userId: params.userId,
-			role: "assistant",
-			content: params.content,
-			reasoning: params.reasoning,
-			timestamp: params.timestamp ?? new Date(),
-		};
-	}
-
-	static createAssistantToolCall(
-		params: CreateAssistantToolCallMessageParams,
-	): AssistantToolCallMessage {
-		return {
-			id: params.id ?? crypto.randomUUID(),
-			userId: params.userId,
-			role: "assistant",
-			toolCalls: params.toolCalls,
-			content: params.content,
-			reasoning: params.reasoning,
-			timestamp: params.timestamp ?? new Date(),
-		};
-	}
-
-	static createToolResult(params: CreateToolResultMessageParams): ToolResultMessage {
-		return {
-			id: params.id ?? crypto.randomUUID(),
-			userId: params.userId,
-			role: "tool",
-			toolCallId: params.toolCallId,
-			name: params.name,
-			content: params.content,
-			timestamp: params.timestamp ?? new Date(),
-		};
-	}
-}
