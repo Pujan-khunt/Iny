@@ -101,7 +101,8 @@ export class WhatsAppMessageRouter {
 			try {
 				isMatch = handler.matches(normalized);
 			} catch (error) {
-				this.logger.warn("Handler match predicate threw unexpected error", error, {
+				this.logger.warn("Handler match predicate threw unexpected error", {
+					error,
 					handler: handler.name,
 					messageId: normalized.messageId,
 				});
@@ -137,7 +138,8 @@ export class WhatsAppMessageRouter {
 			});
 			return true;
 		} catch (error) {
-			this.logger.error("Handler failed during message processing", error, {
+			this.logger.error("Handler failed during message processing", {
+				error,
 				handler: handler.name,
 				messageId: normalized.messageId,
 			});

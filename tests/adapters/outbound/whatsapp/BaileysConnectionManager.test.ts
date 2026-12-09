@@ -127,8 +127,7 @@ describe("BaileysConnectionManager", () => {
 			expect(result.purgeSession).toBe(false);
 			expect(mockLogger.warn).toHaveBeenCalledWith(
 				"WhatsApp connection closed. Attempting reconnect.",
-				boomError,
-				{ statusCode: DisconnectReason.connectionLost },
+				{ error: boomError, statusCode: DisconnectReason.connectionLost },
 			);
 		});
 
@@ -181,8 +180,7 @@ describe("BaileysConnectionManager", () => {
 			expect(result.purgeSession).toBe(false);
 			expect(mockLogger.warn).toHaveBeenCalledWith(
 				"WhatsApp connection closed. Attempting reconnect.",
-				genericError,
-				undefined,
+				{ error: genericError },
 			);
 		});
 
@@ -198,8 +196,7 @@ describe("BaileysConnectionManager", () => {
 			expect(result.purgeSession).toBe(false);
 			expect(mockLogger.warn).toHaveBeenCalledWith(
 				"WhatsApp connection closed. Attempting reconnect.",
-				undefined,
-				undefined,
+				{ error: undefined },
 			);
 		});
 	});
@@ -490,10 +487,9 @@ describe("BaileysConnectionManager", () => {
 				},
 			});
 
-			expect(mockLogger.error).toHaveBeenCalledWith(
-				"Failed to purge session credentials",
-				purgeError,
-			);
+			expect(mockLogger.error).toHaveBeenCalledWith("Failed to purge session credentials", {
+				error: purgeError,
+			});
 		});
 
 		it("should clear socket and NOT reconnect or purge session on badSession connection close", async () => {
@@ -566,7 +562,6 @@ describe("BaileysConnectionManager", () => {
 				expect(mockLogger.info).toHaveBeenCalledWith("WhatsApp connection closed during shutdown");
 				expect(mockLogger.warn).not.toHaveBeenCalledWith(
 					"WhatsApp connection closed. Attempting reconnect.",
-					expect.anything(),
 					expect.anything(),
 				);
 
@@ -811,11 +806,10 @@ describe("BaileysConnectionManager", () => {
 
 			expect(failingHandler).toHaveBeenCalledTimes(1);
 			expect(succeedingHandler).toHaveBeenCalledTimes(1);
-			expect(mockLogger.error).toHaveBeenCalledWith(
-				'Handler failed for event "messages.upsert"',
+			expect(mockLogger.error).toHaveBeenCalledWith('Handler failed for event "messages.upsert"', {
 				error,
-				{ eventName: "messages.upsert" },
-			);
+				eventName: "messages.upsert",
+			});
 		});
 
 		it("should safely catch synchronous throws from handlers without crashing", async () => {
@@ -854,11 +848,10 @@ describe("BaileysConnectionManager", () => {
 
 			expect(throwingHandler).toHaveBeenCalledTimes(1);
 			expect(siblingHandler).toHaveBeenCalledTimes(1);
-			expect(mockLogger.error).toHaveBeenCalledWith(
-				'Handler failed for event "messages.upsert"',
-				syncError,
-				{ eventName: "messages.upsert" },
-			);
+			expect(mockLogger.error).toHaveBeenCalledWith('Handler failed for event "messages.upsert"', {
+				error: syncError,
+				eventName: "messages.upsert",
+			});
 		});
 	});
 });

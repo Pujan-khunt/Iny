@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { BaseTool } from "../../src/tools/BaseTool";
-import { ToolResult } from "../../src/core/ports/ToolRegistryPort";
+import type { ToolResult } from "../../src/core/ports/ToolRegistryPort";
 
 const testSchema = z.object({
 	query: z.string().min(1),
@@ -11,7 +11,7 @@ const testSchema = z.object({
 class ConcreteTestTool extends BaseTool<typeof testSchema> {
 	readonly name = "test_tool";
 	readonly description = "A test tool implementation";
-	readonly schema = testSchema as typeof testSchema & Record<string, unknown>;
+	protected readonly schema = testSchema;
 
 	constructor(private isTerminal = false) {
 		super();
@@ -40,7 +40,7 @@ describe("BaseTool", () => {
 
 	it("validates arguments and executes abstract run() returning ToolResult", async () => {
 		const tool = new ConcreteTestTool(true);
-		const result = await tool.execute({ query: "hello" });
+		const result = await tool.execute({ query: "hello" }, { userId: 1 });
 
 		expect(result).toEqual({
 			content: "Result for query: hello",
@@ -50,7 +50,7 @@ describe("BaseTool", () => {
 
 	it("returns non-terminal error ToolResult when schema validation fails", async () => {
 		const tool = new ConcreteTestTool();
-		const result = await tool.execute({});
+		const result = await tool.execute({}, { userId: 1 });
 
 		expect(result.isTerminal).toBe(false);
 		expect(result.content).toContain("Error: Invalid tool arguments");

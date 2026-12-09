@@ -1,5 +1,5 @@
-import { MessageFeedbackPort } from "../../../core/ports/MessageFeedbackPort";
-import { LoggerPort } from "../../../core/ports/LoggerPort";
+import type { MessageFeedbackPort, TypingState } from "../../../core/ports/MessageFeedbackPort";
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import { BaileysConnectionManager } from "./BaileysConnectionManager";
 
 /**
@@ -12,56 +12,72 @@ export class BaileysMessageFeedbackAdapter implements MessageFeedbackPort {
 		private readonly logger: LoggerPort,
 	) {}
 
-	async sendReadReceipt(userId: string, messageId: string): Promise<void> {
+	async sendReadReceipt(replyTo: string, messageId: string): Promise<void> {
 		const socket = this.connectionManager.getSocket();
 		if (!socket) {
 			throw new Error("WhatsApp socket is not connected");
 		}
 
 		try {
-			await socket.readMessages([{ remoteJid: userId, id: messageId }]);
+			await socket.readMessages([{ remoteJid: replyTo, id: messageId }]);
 		} catch (err) {
-			this.logger.error("Failed to send WhatsApp read receipt", err, {
-				recipientPnJid: userId,
+			this.logger.error("Failed to send WhatsApp read receipt", {
+				error: err,
+				recipientPnJid: replyTo,
 				messageId,
 			});
 			throw err;
 		}
 	}
 
-	async sendTypingIndicator(userId: string, presence: "composing" | "paused"): Promise<void> {
+	async sendTypingIndicator(replyTo: string, state: TypingState): Promise<void> {
 		const socket = this.connectionManager.getSocket();
 		if (!socket) {
 			throw new Error("WhatsApp socket is not connected");
 		}
 
+		const presence = state === "typing" ? "composing" : "paused";
 		try {
-			await socket.sendPresenceUpdate(presence, userId);
+			await socket.sendPresenceUpdate(presence, replyTo);
 		} catch (err) {
-			this.logger.error("Failed to send WhatsApp presence update", err, {
-				recipientPnJid: userId,
+			this.logger.error("Failed to send WhatsApp presence update", {
+				error: err,
+				recipientPnJid: replyTo,
 				presence,
 			});
 			throw err;
 		}
 	}
 
-	async sendReaction(userId: string, messageId: string, reaction: string): Promise<void> {
+	async sendReaction(replyTo: string, messageId: string, reaction: string): Promise<void> {
+		await this.transmitReaction(replyTo, messageId, reaction);
+	}
+
+	async clearReaction(replyTo: string, messageId: string): Promise<void> {
+		await this.transmitReaction(replyTo, messageId, "");
+	}
+
+	private async transmitReaction(
+		replyTo: string,
+		messageId: string,
+		reaction: string,
+	): Promise<void> {
 		const socket = this.connectionManager.getSocket();
 		if (!socket) {
 			throw new Error("WhatsApp socket is not connected");
 		}
 
 		try {
-			await socket.sendMessage(userId, {
+			await socket.sendMessage(replyTo, {
 				react: {
 					text: reaction,
-					key: { remoteJid: userId, id: messageId },
+					key: { remoteJid: replyTo, id: messageId },
 				},
 			});
 		} catch (err) {
-			this.logger.error("Failed to send WhatsApp reaction", err, {
-				recipientPnJid: userId,
+			this.logger.error("Failed to send WhatsApp reaction", {
+				error: err,
+				recipientPnJid: replyTo,
 				messageId,
 				reaction,
 			});

@@ -38,7 +38,7 @@ export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 	async handle(message: NormalizedWhatsAppMessage): Promise<void> {
 		const lidJid = await this.resolveCanonicalLidJid(message);
 		if (!lidJid) {
-			this.logger.warn("Direct message ignored: unable to resolve sender LID", undefined, {
+			this.logger.warn("Direct message ignored: unable to resolve sender LID", {
 				messageId: message.messageId,
 				senderJid: message.senderJid,
 			});

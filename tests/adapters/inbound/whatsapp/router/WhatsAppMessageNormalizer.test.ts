@@ -257,8 +257,7 @@ describe("WhatsAppMessageNormalizer", () => {
 		expect(failingDownloader).toHaveBeenCalledTimes(3);
 		expect(mockLogger.warn).toHaveBeenCalledWith(
 			"Failed to download media for message",
-			expect.any(Error),
-			expect.any(Object),
+			expect.objectContaining({ error: expect.any(Error) }),
 		);
 	});
 

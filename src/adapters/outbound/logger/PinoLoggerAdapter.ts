@@ -82,40 +82,40 @@ export class PinoLoggerAdapter implements LoggerPort {
 	}
 
 	debug(message: string, context?: LogContext): void {
-		this.emit("debug", message, undefined, context);
+		this.emit("debug", message, context);
 	}
 
 	info(message: string, context?: LogContext): void {
-		this.emit("info", message, undefined, context);
+		this.emit("info", message, context);
 	}
 
-	warn(message: string, error?: unknown, context?: LogContext): void {
-		this.emit("warn", message, error, context);
+	warn(message: string, context?: LogContext): void {
+		this.emit("warn", message, context);
 	}
 
-	error(message: string, error?: unknown, context?: LogContext): void {
-		this.emit("error", message, error, context);
+	error(message: string, context?: LogContext): void {
+		this.emit("error", message, context);
 	}
 
-	fatal(message: string, error?: unknown, context?: LogContext): void {
-		this.emit("fatal", message, error, context);
+	fatal(message: string, context?: LogContext): void {
+		this.emit("fatal", message, context);
 	}
 
 	private emit(
 		level: "debug" | "info" | "warn" | "error" | "fatal",
 		message: string,
-		error?: unknown,
 		context?: LogContext,
 	): void {
-		if (error !== undefined) {
-			this.pino[level]({ ...context, err: error }, message);
+		if (context === undefined) {
+			this.pino[level](message);
 			return;
 		}
-		if (context !== undefined) {
-			this.pino[level](context, message);
+		if (context.error !== undefined) {
+			const { error, ...rest } = context;
+			this.pino[level]({ ...rest, err: error }, message);
 			return;
 		}
-		this.pino[level](message);
+		this.pino[level](context, message);
 	}
 
 	child(bindings: LogContext): LoggerPort {

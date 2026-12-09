@@ -26,7 +26,7 @@ export class SetDefaultMessTool extends BaseTool<typeof setDefaultMessSchema> {
 	readonly description =
 		'Sets the user\'s default mess caterer preference (e.g. "set default to TCB", "make cheftalk my default mess"). ' +
 		"Output is terminal. Call when the user explicitly expresses intent to change their default mess.";
-	readonly schema = setDefaultMessSchema as typeof setDefaultMessSchema & Record<string, unknown>;
+	protected readonly schema = setDefaultMessSchema;
 
 	constructor(private readonly userIdentity: UserIdentityPort) {
 		super();
@@ -34,15 +34,8 @@ export class SetDefaultMessTool extends BaseTool<typeof setDefaultMessSchema> {
 
 	protected async run(
 		args: SetDefaultMessInput,
-		context?: ToolExecutionContext,
+		context: ToolExecutionContext,
 	): Promise<ToolResult> {
-		if (context?.userId === undefined) {
-			return {
-				content: "Error: No user identity found in execution context to update default mess.",
-				isTerminal: true,
-			};
-		}
-
 		const updated = await this.userIdentity.setDefaultVendor(context.userId, args.vendor);
 		if (!updated) {
 			return {

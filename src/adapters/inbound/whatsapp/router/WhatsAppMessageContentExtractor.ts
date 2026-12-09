@@ -80,7 +80,8 @@ export class WhatsAppMessageContentExtractor {
 					await this.waitForRetry(attempt);
 				}
 			}
-			this.logger.warn("Failed to download media for message", lastError, {
+			this.logger.warn("Failed to download media for message", {
+				error: lastError,
 				messageId: raw.key.id,
 				remoteJid: raw.key.remoteJid,
 			});

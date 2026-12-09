@@ -42,8 +42,8 @@ async function main(): Promise<void> {
 			}
 		},
 		warn: (msg, ctx) => baseLogger.warn(msg, ctx),
-		error: (msg, err, ctx) => baseLogger.error(msg, err, ctx),
-		fatal: (msg, err, ctx) => baseLogger.fatal(msg, err, ctx),
+		error: (msg, ctx) => baseLogger.error(msg, ctx),
+		fatal: (msg, ctx) => baseLogger.fatal(msg, ctx),
 		child: () => pairingLogger,
 	};
 

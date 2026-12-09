@@ -55,7 +55,8 @@ describe("BaileysMessageSenderAdapter", () => {
 		await expect(sender.sendMessage("919876543210@s.whatsapp.net", "Hello Iny")).rejects.toThrow(
 			"Transport write failure",
 		);
-		expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp message", sendError, {
+		expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp message", {
+			error: sendError,
 			recipientPnJid: "919876543210@s.whatsapp.net",
 		});
 	});

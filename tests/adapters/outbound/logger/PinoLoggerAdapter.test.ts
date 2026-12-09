@@ -56,10 +56,10 @@ describe("PinoLoggerAdapter", () => {
 
 	it("should emit warn logs with optional error and context", () => {
 		adapter.warn("Simple warning");
-		adapter.warn("Warning with context", undefined, { reason: "slow" });
+		adapter.warn("Warning with context", { reason: "slow" });
 
 		const warnErr = new Error("Disk getting full");
-		adapter.warn("Storage warning", warnErr, { disk: "/dev/sda1" });
+		adapter.warn("Storage warning", { error: warnErr, disk: "/dev/sda1" });
 
 		expect(logs).toHaveLength(3);
 		expect(logs[0].level).toBe(40);
@@ -91,7 +91,7 @@ describe("PinoLoggerAdapter", () => {
 	it("should handle error with Error object and context", () => {
 		const testError = new Error("Database connection failed");
 
-		adapter.error("Operation failed", testError, { attempt: 3 });
+		adapter.error("Operation failed", { error: testError, attempt: 3 });
 
 		expect(logs).toHaveLength(1);
 		expect(logs[0].level).toBe(50); // error
@@ -106,7 +106,7 @@ describe("PinoLoggerAdapter", () => {
 	it("should ensure explicit Error object takes precedence if context contains an err key", () => {
 		const testError = new Error("Explicit failure");
 
-		adapter.error("Operation failed", testError, { err: "shadowed value", attempt: 1 });
+		adapter.error("Operation failed", { error: testError, err: "shadowed value", attempt: 1 });
 
 		expect(logs).toHaveLength(1);
 		expect(logs[0].attempt).toBe(1);
@@ -117,7 +117,7 @@ describe("PinoLoggerAdapter", () => {
 	it("should handle error with only Error object", () => {
 		const testError = new Error("Network timeout");
 
-		adapter.error("Request failed", testError);
+		adapter.error("Request failed", { error: testError });
 
 		expect(logs).toHaveLength(1);
 		expect(logs[0].level).toBe(50);
@@ -139,7 +139,7 @@ describe("PinoLoggerAdapter", () => {
 	it("should handle fatal with Error object and context", () => {
 		const fatalError = new Error("Out of memory");
 
-		adapter.fatal("Process crashing", fatalError, { exitCode: 1 });
+		adapter.fatal("Process crashing", { error: fatalError, exitCode: 1 });
 
 		expect(logs).toHaveLength(1);
 		expect(logs[0].level).toBe(60); // fatal
@@ -153,7 +153,7 @@ describe("PinoLoggerAdapter", () => {
 	it("should handle fatal with only Error object", () => {
 		const fatalError = new Error("Out of memory");
 
-		adapter.fatal("Process crashing", fatalError);
+		adapter.fatal("Process crashing", { error: fatalError });
 
 		expect(logs).toHaveLength(1);
 		expect(logs[0].level).toBe(60);
@@ -210,7 +210,7 @@ describe("PinoLoggerAdapter", () => {
 			});
 
 			multiAdapter.info("test message 1", { component: "auth" });
-			multiAdapter.warn("test warning", new Error("boom"), { component: "db" });
+			multiAdapter.warn("test warning", { error: new Error("boom"), component: "db" });
 
 			await new Promise((r) => setTimeout(r, 100));
 

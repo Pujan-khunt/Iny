@@ -245,7 +245,6 @@ describe("DirectMessageInboundAdapter", () => {
 			expect(mockUseCase.execute).not.toHaveBeenCalled();
 			expect(mockLogger.warn).toHaveBeenCalledWith(
 				"Direct message ignored: unable to resolve sender LID",
-				undefined,
 				{
 					messageId: "dm-unresolved",
 					senderJid: "919999999999@s.whatsapp.net",

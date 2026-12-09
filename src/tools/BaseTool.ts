@@ -1,5 +1,5 @@
 import { z } from "zod";
-import {
+import type {
 	Tool,
 	ToolDefinition,
 	ToolExecutionContext,
@@ -13,7 +13,7 @@ import {
 export abstract class BaseTool<TSchema extends z.ZodType> implements Tool {
 	abstract readonly name: string;
 	abstract readonly description: string;
-	abstract readonly schema: TSchema & Record<string, unknown>;
+	protected abstract readonly schema: TSchema;
 
 	get definition(): ToolDefinition {
 		const jsonSchema = z.toJSONSchema(this.schema) as Record<string, unknown>;
@@ -33,8 +33,8 @@ export abstract class BaseTool<TSchema extends z.ZodType> implements Tool {
 	 * The LLM automatically inspects this feedback to self-correct in the next reasoning iteration.
 	 */
 	async execute(
-		args: Record<string, unknown>,
-		context?: ToolExecutionContext,
+		args: Readonly<Record<string, unknown>>,
+		context: ToolExecutionContext,
 	): Promise<ToolResult> {
 		const parsed = this.schema.safeParse(args);
 		if (!parsed.success) {
@@ -52,6 +52,6 @@ export abstract class BaseTool<TSchema extends z.ZodType> implements Tool {
 	 */
 	protected abstract run(
 		args: z.infer<TSchema>,
-		context?: ToolExecutionContext,
+		context: ToolExecutionContext,
 	): Promise<ToolResult>;
 }

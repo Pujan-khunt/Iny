@@ -1,30 +1,21 @@
+/** Domain-neutral typing indicator state for a direct chat. */
+export type TypingState = "typing" | "paused";
+
 /**
- * Outbound port for transmitting conversational interactive feedback to users
- * over WhatsApp (read receipts, typing presence, and message reactions).
+ * Outbound port for sending best-effort interactive chat feedback
+ * (read receipts, typing indicators, and message reactions),
+ * decoupled from transport-specific presence and reaction protocols.
  */
 export interface MessageFeedbackPort {
-	/**
-	 * Sends a read receipt for a specific incoming message to mark it read on WhatsApp.
-	 *
-	 * @param userId Unique identifier (JID) of the chat sender.
-	 * @param messageId Unique message identifier assigned by WhatsApp.
-	 */
-	sendReadReceipt(userId: string, messageId: string): Promise<void>;
+	/** Marks an incoming message as read in the destination chat. */
+	sendReadReceipt(replyTo: string, messageId: string): Promise<void>;
 
-	/**
-	 * Updates the typing presence state in a direct chat.
-	 *
-	 * @param userId Unique identifier (JID) of the chat recipient.
-	 * @param presence Chat presence status ("composing" or "paused").
-	 */
-	sendTypingIndicator(userId: string, presence: "composing" | "paused"): Promise<void>;
+	/** Updates the typing indicator state in the destination chat. */
+	sendTypingIndicator(replyTo: string, state: TypingState): Promise<void>;
 
-	/**
-	 * Sets or removes an emoji reaction on an incoming message.
-	 *
-	 * @param userId Unique identifier (JID) of the chat recipient.
-	 * @param messageId Unique message identifier of the target message.
-	 * @param reaction Emoji character to react with, or empty string to clear the reaction.
-	 */
-	sendReaction(userId: string, messageId: string, reaction: string): Promise<void>;
+	/** Applies an emoji reaction to a specific incoming message. */
+	sendReaction(replyTo: string, messageId: string, reaction: string): Promise<void>;
+
+	/** Removes the bot's reaction from a specific incoming message. */
+	clearReaction(replyTo: string, messageId: string): Promise<void>;
 }

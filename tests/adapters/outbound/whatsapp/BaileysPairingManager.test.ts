@@ -79,7 +79,9 @@ describe("BaileysPairingManager", () => {
 			};
 
 			await expect(manager.pair(mockSock, "919876543210")).rejects.toThrow("Connection timed out");
-			expect(mockLogger.error).toHaveBeenCalledWith("Failed to pair WhatsApp device", pairingError);
+			expect(mockLogger.error).toHaveBeenCalledWith("Failed to pair WhatsApp device", {
+				error: pairingError,
+			});
 		});
 	});
 });

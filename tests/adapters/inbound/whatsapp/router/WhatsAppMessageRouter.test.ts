@@ -196,8 +196,8 @@ describe("WhatsAppMessageRouter", () => {
 		expect(handler.handle).toHaveBeenCalledTimes(2);
 		expect(mockLogger.error).toHaveBeenCalledWith(
 			"Handler failed during message processing",
-			failingError,
 			expect.objectContaining({
+				error: failingError,
 				handler: "flaky-handler",
 				messageId: "msg-fail",
 			}),
@@ -245,8 +245,8 @@ describe("WhatsAppMessageRouter", () => {
 		expect(buggyHandler.handle).not.toHaveBeenCalled();
 		expect(mockLogger.warn).toHaveBeenCalledWith(
 			"Handler match predicate threw unexpected error",
-			matchError,
 			expect.objectContaining({
+				error: matchError,
 				handler: "buggy-handler",
 				messageId: "msg-predicate-fail",
 			}),

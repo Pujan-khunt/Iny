@@ -1,7 +1,7 @@
 /**
  * Result returned by a tool execution.
- * When isTerminal is true and all batch tools succeeded, the AgentLoop
- * terminates early without further LLM synthesis.
+ * When `isTerminal` is true and all batch tools succeed, the AgentLoop
+ * returns the tool output directly without further LLM synthesis.
  */
 export interface ToolResult {
 	readonly content: string;
@@ -9,63 +9,41 @@ export interface ToolResult {
 }
 
 /**
- * Read-only metadata describing a tool for LLM prompt construction.
+ * Read-only JSON Schema metadata describing a tool for LLM function declarations.
  * Separates schema declaration from tool execution.
  */
 export interface ToolDefinition {
-	/** The unique name of the tool matching the model function declaration. */
 	readonly name: string;
-	/** Human-readable description explaining when and how to use the tool. */
 	readonly description: string;
-	/** JSON Schema specification describing tool parameters and types. */
-	readonly schema: Record<string, unknown>;
+	readonly schema: Readonly<Record<string, unknown>>;
 }
 
-/**
- * Contextual metadata regarding the caller invoking the tool.
- */
+/** Caller execution context passed to every tool invocation. */
 export interface ToolExecutionContext {
 	readonly userId: number;
 }
 
-/**
- * An executable tool implementation.
- * Combines metadata declaration with an asynchronous execution handler.
- */
-export interface Tool extends ToolDefinition {
-	/**
-	 * Executes the tool logic with validated arguments.
-	 *
-	 * @param args Dictionary of arguments supplied by the caller.
-	 * @param context Caller execution context containing user identity.
-	 * @returns Structured tool execution result.
-	 */
-	execute(args: Record<string, unknown>, context?: ToolExecutionContext): Promise<ToolResult>;
+/** Executable tool combining its serialized definition with an async execution handler. */
+export interface Tool {
+	readonly definition: ToolDefinition;
+	execute(
+		args: Readonly<Record<string, unknown>>,
+		context: ToolExecutionContext,
+	): Promise<ToolResult>;
 }
 
 /**
  * Outbound port for tool discovery and execution.
- * Allows the core domain to discover available tools and execute them safely.
+ * Decouples core agent orchestration from concrete tool implementations.
  */
 export interface ToolRegistryPort {
-	/**
-	 * Retrieves read-only definitions for all registered tools.
-	 *
-	 * @returns Array of tool definitions suitable for LLM prompt injection.
-	 */
-	getToolDefinitions(): ToolDefinition[];
+	/** Retrieves read-only JSON Schema definitions for all registered tools. */
+	getToolDefinitions(): readonly ToolDefinition[];
 
-	/**
-	 * Executes a tool by name with the given arguments and execution context.
-	 *
-	 * @param name Unique name of the tool to execute.
-	 * @param args Dictionary of arguments passed to the tool.
-	 * @param context Caller execution context containing user identity.
-	 * @returns Structured result of the tool execution.
-	 */
+	/** Executes a registered tool by name with validated arguments and caller context. */
 	executeTool(
 		name: string,
-		args: Record<string, unknown>,
-		context?: ToolExecutionContext,
+		args: Readonly<Record<string, unknown>>,
+		context: ToolExecutionContext,
 	): Promise<ToolResult>;
 }

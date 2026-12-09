@@ -272,8 +272,12 @@ describe("PostgresBaileysSessionManager", () => {
 			expect(result["err-id"]).toBeUndefined();
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to get Signal keys from PostgreSQL",
-				expect.any(Error),
-				expect.objectContaining({ type: "pre-key", idsCount: 1, sessionId: "default" }),
+				expect.objectContaining({
+					error: expect.any(Error),
+					type: "pre-key",
+					idsCount: 1,
+					sessionId: "default",
+				}),
 			);
 		});
 
@@ -291,8 +295,12 @@ describe("PostgresBaileysSessionManager", () => {
 
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to set Signal keys in PostgreSQL",
-				expect.any(Error),
-				expect.objectContaining({ sessionId: "default", upsertCount: 1, deleteCount: 0 }),
+				expect.objectContaining({
+					error: expect.any(Error),
+					sessionId: "default",
+					upsertCount: 1,
+					deleteCount: 0,
+				}),
 			);
 		});
 
@@ -304,8 +312,7 @@ describe("PostgresBaileysSessionManager", () => {
 			await expect(manager.purgeSession()).rejects.toThrow("Delete failed");
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to purge session credentials from PostgreSQL",
-				expect.any(Error),
-				expect.objectContaining({ sessionId: "default" }),
+				expect.objectContaining({ error: expect.any(Error), sessionId: "default" }),
 			);
 		});
 
@@ -319,8 +326,7 @@ describe("PostgresBaileysSessionManager", () => {
 			expect(session.state.creds).toBeDefined();
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to read WhatsApp auth data from PostgreSQL",
-				expect.any(Error),
-				expect.objectContaining({ key: "creds", sessionId: "default" }),
+				expect.objectContaining({ error: expect.any(Error), key: "creds", sessionId: "default" }),
 			);
 		});
 
@@ -333,8 +339,7 @@ describe("PostgresBaileysSessionManager", () => {
 			await expect(session.saveCreds()).rejects.toThrow("Insert error");
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to write WhatsApp auth data to PostgreSQL",
-				expect.any(Error),
-				expect.objectContaining({ key: "creds", sessionId: "default" }),
+				expect.objectContaining({ error: expect.any(Error), key: "creds", sessionId: "default" }),
 			);
 		});
 	});

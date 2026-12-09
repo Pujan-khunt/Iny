@@ -159,11 +159,10 @@ export class BaileysConnectionManager {
 			return { shouldReconnect: true, purgeSession: false };
 		}
 
-		this.logger.warn(
-			"WhatsApp connection closed. Attempting reconnect.",
-			lastDisconnectError,
-			statusCode !== undefined ? { statusCode } : undefined,
-		);
+		this.logger.warn("WhatsApp connection closed. Attempting reconnect.", {
+			error: lastDisconnectError,
+			...(statusCode !== undefined ? { statusCode } : {}),
+		});
 		return { shouldReconnect: true, purgeSession: false };
 	}
 
@@ -180,7 +179,9 @@ export class BaileysConnectionManager {
 		// with 405 "Connection Failure"; fetch the live revision on every attempt.
 		const { version, isLatest, error } = await fetchLatestWaWebVersion();
 		if (!isLatest) {
-			this.logger.warn("Could not fetch latest WhatsApp Web version; using bundled default", error);
+			this.logger.warn("Could not fetch latest WhatsApp Web version; using bundled default", {
+				error,
+			});
 		}
 		const sock = makeWASocket({
 			version,
@@ -215,7 +216,7 @@ export class BaileysConnectionManager {
 						try {
 							await this.sessionManager.purgeSession();
 						} catch (err) {
-							this.logger.error("Failed to purge session credentials", err);
+							this.logger.error("Failed to purge session credentials", { error: err });
 						}
 					}
 					if (decision.shouldReconnect) {
@@ -234,7 +235,8 @@ export class BaileysConnectionManager {
 
 					for (const result of results) {
 						if (result.status === "rejected") {
-							this.logger.error(`Handler failed for event "${String(eventName)}"`, result.reason, {
+							this.logger.error(`Handler failed for event "${String(eventName)}"`, {
+								error: result.reason,
 								eventName,
 							});
 						}

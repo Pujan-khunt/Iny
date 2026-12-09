@@ -60,7 +60,8 @@ describe("BaileysMessageFeedbackAdapter", () => {
 			await expect(adapter.sendReadReceipt("user1@s.whatsapp.net", "msg-123")).rejects.toThrow(
 				"Transport socket failed",
 			);
-			expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp read receipt", error, {
+			expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp read receipt", {
+				error,
 				recipientPnJid: "user1@s.whatsapp.net",
 				messageId: "msg-123",
 			});
@@ -71,7 +72,7 @@ describe("BaileysMessageFeedbackAdapter", () => {
 		it("should transmit composing presence update to socket", async () => {
 			const adapter = new BaileysMessageFeedbackAdapter(mockConnManager, mockLogger);
 
-			await adapter.sendTypingIndicator("user1@s.whatsapp.net", "composing");
+			await adapter.sendTypingIndicator("user1@s.whatsapp.net", "typing");
 
 			expect(mockSocket.sendPresenceUpdate).toHaveBeenCalledWith(
 				"composing",
@@ -91,9 +92,9 @@ describe("BaileysMessageFeedbackAdapter", () => {
 			vi.mocked(mockConnManager.getSocket).mockReturnValue(null);
 			const adapter = new BaileysMessageFeedbackAdapter(mockConnManager, mockLogger);
 
-			await expect(
-				adapter.sendTypingIndicator("user1@s.whatsapp.net", "composing"),
-			).rejects.toThrow("WhatsApp socket is not connected");
+			await expect(adapter.sendTypingIndicator("user1@s.whatsapp.net", "typing")).rejects.toThrow(
+				"WhatsApp socket is not connected",
+			);
 		});
 
 		it("should log error and rethrow when sendPresenceUpdate fails", async () => {
@@ -101,17 +102,14 @@ describe("BaileysMessageFeedbackAdapter", () => {
 			mockSocket.sendPresenceUpdate.mockRejectedValue(error);
 			const adapter = new BaileysMessageFeedbackAdapter(mockConnManager, mockLogger);
 
-			await expect(
-				adapter.sendTypingIndicator("user1@s.whatsapp.net", "composing"),
-			).rejects.toThrow("Presence transport failed");
-			expect(mockLogger.error).toHaveBeenCalledWith(
-				"Failed to send WhatsApp presence update",
-				error,
-				{
-					recipientPnJid: "user1@s.whatsapp.net",
-					presence: "composing",
-				},
+			await expect(adapter.sendTypingIndicator("user1@s.whatsapp.net", "typing")).rejects.toThrow(
+				"Presence transport failed",
 			);
+			expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp presence update", {
+				error,
+				recipientPnJid: "user1@s.whatsapp.net",
+				presence: "composing",
+			});
 		});
 	});
 
@@ -132,7 +130,7 @@ describe("BaileysMessageFeedbackAdapter", () => {
 		it("should transmit empty reaction to remove emoji from message", async () => {
 			const adapter = new BaileysMessageFeedbackAdapter(mockConnManager, mockLogger);
 
-			await adapter.sendReaction("user1@s.whatsapp.net", "msg-123", "");
+			await adapter.clearReaction("user1@s.whatsapp.net", "msg-123");
 
 			expect(mockSocket.sendMessage).toHaveBeenCalledWith("user1@s.whatsapp.net", {
 				react: {
@@ -159,7 +157,8 @@ describe("BaileysMessageFeedbackAdapter", () => {
 			await expect(adapter.sendReaction("user1@s.whatsapp.net", "msg-123", "👀")).rejects.toThrow(
 				"Reaction transport failed",
 			);
-			expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp reaction", error, {
+			expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp reaction", {
+				error,
 				recipientPnJid: "user1@s.whatsapp.net",
 				messageId: "msg-123",
 				reaction: "👀",

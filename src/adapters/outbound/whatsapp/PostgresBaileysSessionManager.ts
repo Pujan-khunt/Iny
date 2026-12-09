@@ -76,7 +76,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 						data[id] = item !== undefined ? item : null;
 					}
 				} catch (err) {
-					this.logger.error("Failed to get Signal keys from PostgreSQL", err, {
+					this.logger.error("Failed to get Signal keys from PostgreSQL", {
+						error: err,
 						type,
 						idsCount: ids.length,
 						sessionId: this.sessionId,
@@ -141,7 +142,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 						}
 					});
 				} catch (err) {
-					this.logger.error("Failed to set Signal keys in PostgreSQL", err, {
+					this.logger.error("Failed to set Signal keys in PostgreSQL", {
+						error: err,
 						sessionId: this.sessionId,
 						upsertCount: toUpsert.length,
 						deleteCount: toDelete.length,
@@ -186,7 +188,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 				sessionId: this.sessionId,
 			});
 		} catch (err) {
-			this.logger.error("Failed to purge session credentials from PostgreSQL", err, {
+			this.logger.error("Failed to purge session credentials from PostgreSQL", {
+				error: err,
 				sessionId: this.sessionId,
 			});
 			throw err;
@@ -207,7 +210,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 
 			return JSON.parse(JSON.stringify(rows[0].value), BufferJSON.reviver) as T;
 		} catch (err) {
-			this.logger.error("Failed to read WhatsApp auth data from PostgreSQL", err, {
+			this.logger.error("Failed to read WhatsApp auth data from PostgreSQL", {
+				error: err,
 				key,
 				sessionId: this.sessionId,
 			});
@@ -234,7 +238,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 					},
 				});
 		} catch (err) {
-			this.logger.error("Failed to write WhatsApp auth data to PostgreSQL", err, {
+			this.logger.error("Failed to write WhatsApp auth data to PostgreSQL", {
+				error: err,
 				key,
 				sessionId: this.sessionId,
 			});

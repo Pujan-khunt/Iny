@@ -38,15 +38,6 @@ describe("SetDefaultMessTool", () => {
 		},
 	);
 
-	it("returns terminal error message when execution context lacks userId", async () => {
-		const tool = new SetDefaultMessTool(mockUserIdentity);
-		const result = await tool.execute({ vendor: "tcb" });
-
-		expect(result.isTerminal).toBe(true);
-		expect(result.content).toContain("Error: No user identity found");
-		expect(mockUserIdentity.setDefaultVendor).not.toHaveBeenCalled();
-	});
-
 	it("returns terminal error message when user record does not exist", async () => {
 		vi.mocked(mockUserIdentity.setDefaultVendor).mockResolvedValueOnce(null);
 		const tool = new SetDefaultMessTool(mockUserIdentity);

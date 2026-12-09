@@ -37,7 +37,7 @@ export class BaileysPairingManager {
 			);
 			return code;
 		} catch (err) {
-			this.logger.error("Failed to pair WhatsApp device", err);
+			this.logger.error("Failed to pair WhatsApp device", { error: err });
 			throw err;
 		}
 	}
