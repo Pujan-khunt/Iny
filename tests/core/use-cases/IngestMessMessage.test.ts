@@ -8,7 +8,7 @@ import type { MessPipelinePass1Extract } from "../../../src/core/services/MessPi
 import type { MessPipelinePass2Verify } from "../../../src/core/services/MessPipelinePass2Verify";
 import type { MessPipelinePass3Repair } from "../../../src/core/services/MessPipelinePass3Repair";
 import type { MessPipelinePass4Gate } from "../../../src/core/services/MessPipelinePass4Gate";
-import type { MessAdmissionCommitterPort } from "../../../src/core/ports/MessAdmissionCommitterPort";
+import type { MessIngestionRepositoryPort } from "../../../src/core/ports/MessIngestionRepositoryPort";
 import type { LoggerPort } from "../../../src/core/ports/LoggerPort";
 
 function createJob(overrides: Partial<TextMessInboxJob> = {}): MessInboxJob {
@@ -29,7 +29,7 @@ describe("IngestMessMessage", () => {
 	let mockPass2: MessPipelinePass2Verify;
 	let mockPass3: MessPipelinePass3Repair;
 	let mockPass4: MessPipelinePass4Gate;
-	let mockCommitter: MessAdmissionCommitterPort;
+	let mockRepository: MessIngestionRepositoryPort;
 	let mockLogger: LoggerPort;
 	let mockChildLogger: LoggerPort;
 
@@ -45,7 +45,26 @@ describe("IngestMessMessage", () => {
 		} as unknown as MessPipelinePass0Classify;
 
 		mockPass1 = {
-			execute: vi.fn().mockResolvedValue(undefined),
+			execute: vi.fn().mockImplementation(async (ctx: PipelineContext) => {
+				if (ctx.classification === "menu") {
+					ctx.extractedMenu = {
+						vendor: "cheftalk_regular",
+						slots: [{ mealDate: "2026-11-20", mealSlot: "lunch", items: ["Dal", "Rice"] }],
+					};
+				} else if (ctx.classification === "announcement") {
+					ctx.extractedAnnouncements = {
+						announcements: [
+							{
+								announcementType: "dish_update",
+								mealDate: "2026-11-20",
+								mealSlot: "lunch",
+								vendor: null,
+								details: { changeType: "addition", addedItem: "Payasam" },
+							},
+						],
+					};
+				}
+			}),
 		} as unknown as MessPipelinePass1Extract;
 
 		mockPass2 = {
@@ -62,11 +81,8 @@ describe("IngestMessMessage", () => {
 			execute: vi.fn(),
 		} as unknown as MessPipelinePass4Gate;
 
-		mockCommitter = {
-			commitAdmission: vi.fn().mockResolvedValue(undefined),
-			commitRejection: vi.fn().mockResolvedValue(undefined),
-			commitTerminalFailure: vi.fn().mockResolvedValue(undefined),
-			retryJob: vi.fn().mockResolvedValue(undefined),
+		mockRepository = {
+			recordOutcome: vi.fn().mockResolvedValue(undefined),
 		};
 
 		mockChildLogger = {
@@ -96,12 +112,12 @@ describe("IngestMessMessage", () => {
 			mockPass2,
 			mockPass3,
 			mockPass4,
-			mockCommitter,
+			mockRepository,
 			mockLogger,
 		);
 	}
 
-	it("executes happy path menu admission and commits admission", async () => {
+	it("executes happy path menu admission and records accepted_menu outcome", async () => {
 		const useCase = createUseCase();
 		const job = createJob();
 
@@ -113,13 +129,17 @@ describe("IngestMessMessage", () => {
 		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
 		expect(mockPass3.execute).not.toHaveBeenCalled();
 		expect(mockPass4.execute).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitAdmission).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitRejection).not.toHaveBeenCalled();
-		expect(mockCommitter.commitTerminalFailure).not.toHaveBeenCalled();
-		expect(mockCommitter.retryJob).not.toHaveBeenCalled();
+		expect(mockRepository.recordOutcome).toHaveBeenCalledTimes(1);
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "accepted_menu",
+				messageId: "wamid-test-123",
+				meals: [expect.objectContaining({ vendor: "cheftalk_regular" })],
+			}),
+		);
 	});
 
-	it("executes happy path announcement admission and commits admission", async () => {
+	it("executes happy path announcement admission and records accepted_announcements outcome", async () => {
 		vi.mocked(mockPass0.execute).mockImplementation(async (ctx: PipelineContext) => {
 			ctx.classification = "announcement";
 		});
@@ -135,10 +155,16 @@ describe("IngestMessMessage", () => {
 		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
 		expect(mockPass3.execute).not.toHaveBeenCalled();
 		expect(mockPass4.execute).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitAdmission).toHaveBeenCalledTimes(1);
+		expect(mockRepository.recordOutcome).toHaveBeenCalledTimes(1);
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "accepted_announcements",
+				messageId: "wamid-test-123",
+			}),
+		);
 	});
 
-	it("fast-exits and commits rejection when Pass 0 classifies as unsupported noise", async () => {
+	it("fast-exits and records rejected outcome when Pass 0 classifies as unsupported noise", async () => {
 		vi.mocked(mockPass0.execute).mockImplementation(async (ctx: PipelineContext) => {
 			ctx.classification = "unsupported";
 		});
@@ -150,15 +176,18 @@ describe("IngestMessMessage", () => {
 
 		expect(mockPreparer.prepare).toHaveBeenCalledTimes(1);
 		expect(mockPass0.execute).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitRejection).toHaveBeenCalledWith(
-			expect.objectContaining({ classification: "unsupported" }),
-			"non_operational_noise",
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "rejected",
+				messageId: "wamid-test-123",
+				reason: "non_operational_noise",
+				audit: expect.objectContaining({ classification: "unsupported" }),
+			}),
 		);
 		expect(mockPass1.execute).not.toHaveBeenCalled();
 		expect(mockPass2.execute).not.toHaveBeenCalled();
 		expect(mockPass3.execute).not.toHaveBeenCalled();
 		expect(mockPass4.execute).not.toHaveBeenCalled();
-		expect(mockCommitter.commitAdmission).not.toHaveBeenCalled();
 	});
 
 	it("triggers Pass 3 repair when Pass 2 status is repair_required", async () => {
@@ -174,8 +203,9 @@ describe("IngestMessMessage", () => {
 		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
 		expect(mockPass3.execute).toHaveBeenCalledTimes(1);
 		expect(mockPass4.execute).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitAdmission).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitTerminalFailure).not.toHaveBeenCalled();
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "accepted_menu" }),
+		);
 	});
 
 	it("aborts without repair when Pass 2 status is unfixable", async () => {
@@ -192,10 +222,13 @@ describe("IngestMessMessage", () => {
 		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
 		expect(mockPass3.execute).not.toHaveBeenCalled();
 		expect(mockPass4.execute).not.toHaveBeenCalled();
-		expect(mockCommitter.commitAdmission).not.toHaveBeenCalled();
-		expect(mockCommitter.commitTerminalFailure).toHaveBeenCalledWith(
-			expect.objectContaining({ verificationStatus: "unfixable" }),
-			"Illegible source image with corrupted dishes",
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "failed",
+				messageId: "wamid-test-123",
+				terminalPhase: "verify",
+				errorReason: "Illegible source image with corrupted dishes",
+			}),
 		);
 	});
 
@@ -213,16 +246,23 @@ describe("IngestMessMessage", () => {
 
 		expect(mockChildLogger.warn).toHaveBeenCalledWith(
 			"Pipeline execution timed out / aborted; routing to retry/failure handler",
-			abortError,
+			{ error: abortError },
 		);
-		expect(mockCommitter.retryJob).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitAdmission).not.toHaveBeenCalled();
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith({
+			kind: "retry",
+			messageId: "wamid-test-123",
+			attemptCount: 1,
+		});
 
 		vi.mocked(mockPreparer.prepare).mockRejectedValueOnce(abortError);
 		await useCase.execute(createJob({ attemptCount: 3 }), controller.signal);
-		expect(mockCommitter.commitTerminalFailure).toHaveBeenCalledWith(
-			expect.objectContaining({ verificationSummary: "" }),
-			"Aborted",
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "failed",
+				messageId: "wamid-test-123",
+				terminalPhase: "gate",
+				errorReason: "Aborted",
+			}),
 		);
 	});
 
@@ -237,13 +277,16 @@ describe("IngestMessMessage", () => {
 
 		expect(mockChildLogger.error).toHaveBeenCalledWith(
 			"Pipeline execution encountered unexpected error",
-			transientError,
+			{ error: transientError },
 		);
-		expect(mockCommitter.retryJob).toHaveBeenCalledTimes(1);
-		expect(mockCommitter.commitTerminalFailure).not.toHaveBeenCalled();
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith({
+			kind: "retry",
+			messageId: "wamid-test-123",
+			attemptCount: 1,
+		});
 	});
 
-	it("commits terminal failure on error when attemptCount >= 3", async () => {
+	it("records terminal failure on error when attemptCount >= 3", async () => {
 		const fatalError = new Error("Database connection permanently failed");
 		vi.mocked(mockPass1.execute).mockRejectedValue(fatalError);
 
@@ -254,12 +297,15 @@ describe("IngestMessMessage", () => {
 
 		expect(mockChildLogger.error).toHaveBeenCalledWith(
 			"Pipeline execution encountered unexpected error",
-			fatalError,
+			{ error: fatalError },
 		);
-		expect(mockCommitter.commitTerminalFailure).toHaveBeenCalledWith(
-			expect.objectContaining({ job }),
-			"Database connection permanently failed",
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "failed",
+				messageId: "wamid-test-123",
+				terminalPhase: "gate",
+				errorReason: "Database connection permanently failed",
+			}),
 		);
-		expect(mockCommitter.retryJob).not.toHaveBeenCalled();
 	});
 });

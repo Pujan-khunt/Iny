@@ -3,7 +3,6 @@ import { DisplayMessCardTool } from "../../src/tools/DisplayMessCardTool";
 import { MessRepositoryPort } from "../../src/core/ports/MessRepositoryPort";
 import { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
 import { ResolvedMealInfo, MessMeal } from "../../src/core/entities/MessMeal";
-import { defaultMessCardPresenter } from "../../src/adapters/outbound/mess/formatting/MessCardRenderer";
 
 describe("DisplayMessCardTool", () => {
 	let mockMessRepo: MessRepositoryPort;
@@ -51,7 +50,7 @@ describe("DisplayMessCardTool", () => {
 	});
 
 	it("exposes definition with correct name and schema", () => {
-		const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter);
+		const tool = new DisplayMessCardTool(mockMessRepo);
 		expect(tool.name).toBe("display_mess_card");
 		expect(tool.description).toContain("upcoming meal rollover");
 		expect(tool.definition.name).toBe("display_mess_card");
@@ -61,16 +60,19 @@ describe("DisplayMessCardTool", () => {
 		it("executes Q1 when mealSlot is provided and vendor is 'all'", async () => {
 			// 12:00 PM IST on 2026-10-08
 			const noonIST = new Date("2026-10-08T06:30:00Z");
-			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => noonIST);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => noonIST);
 
-			const result = await tool.execute({
-				mealDate: "2026-10-08",
-				mealSlot: "lunch",
-				vendor: "all",
-			});
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					mealSlot: "lunch",
+					vendor: "all",
+				},
+				{ userId: 1 },
+			);
 
 			expect(result.isTerminal).toBe(true);
-			expect(result.content).toContain("🍽️ *Lunch Menu*\n📅 Today, Thu, 8 Oct");
+			expect(result.content).toContain("🍽️ *Lunch Menu*\n📅 Today, Thursday, 8th Oct");
 			expect(result.content).toContain("🍛 *Cheftalk:*\n• Rajma\n• Rice\n• Roti");
 			expect(result.content).toContain("📍 *Location:* College (All batches)");
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -88,12 +90,7 @@ describe("DisplayMessCardTool", () => {
 				setDefaultVendor: vi.fn(),
 			};
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				mockUserIdentity,
-				() => noonIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, mockUserIdentity, () => noonIST);
 
 			const result = await tool.execute(
 				{
@@ -118,17 +115,16 @@ describe("DisplayMessCardTool", () => {
 		it("marks meal as (Ended) when queried after cutoff", async () => {
 			// 03:00 PM IST on 2026-10-08 (lunch ended at 02:30 PM)
 			const postLunchIST = new Date("2026-10-08T09:30:00Z");
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => postLunchIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => postLunchIST);
 
-			const result = await tool.execute({
-				mealDate: "2026-10-08",
-				mealSlot: "lunch",
-				vendor: "all",
-			});
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					mealSlot: "lunch",
+					vendor: "all",
+				},
+				{ userId: 1 },
+			);
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toContain("*(Ended)*");
@@ -144,12 +140,7 @@ describe("DisplayMessCardTool", () => {
 				setDefaultVendor: vi.fn(),
 			};
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				mockUserIdentity,
-				() => noonIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, mockUserIdentity, () => noonIST);
 
 			const result = await tool.execute(
 				{
@@ -160,7 +151,7 @@ describe("DisplayMessCardTool", () => {
 			);
 
 			expect(result.isTerminal).toBe(true);
-			expect(result.content).toContain("🍽️ *TCB Lunch*\n📅 Today, Thu, 8 Oct");
+			expect(result.content).toContain("🍽️ *TCB Lunch*\n📅 Today, Thursday, 8th Oct");
 			expect(result.content).not.toContain("🍛 *Cheftalk:*");
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-08",
@@ -171,16 +162,19 @@ describe("DisplayMessCardTool", () => {
 
 		it("executes Q2 when both mealSlot and vendor are provided", async () => {
 			const noonIST = new Date("2026-10-08T06:30:00Z");
-			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => noonIST);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => noonIST);
 
-			const result = await tool.execute({
-				mealDate: "2026-10-08",
-				mealSlot: "lunch",
-				vendor: "cheftalk_regular",
-			});
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					mealSlot: "lunch",
+					vendor: "cheftalk_regular",
+				},
+				{ userId: 1 },
+			);
 
 			expect(result.isTerminal).toBe(true);
-			expect(result.content).toContain("🍽️ *Cheftalk Lunch*\n📅 Today, Thu, 8 Oct");
+			expect(result.content).toContain("🍽️ *Cheftalk Lunch*\n📅 Today, Thursday, 8th Oct");
 			expect(result.content).toContain("• Rajma\n• Rice\n• Roti");
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-08",
@@ -194,9 +188,9 @@ describe("DisplayMessCardTool", () => {
 		it("resolves active slot to lunch when queried at 10:00 AM IST", async () => {
 			// 10:00 AM IST on 2026-10-08 (breakfast closed at 09:30, resolves to lunch)
 			const tenAmIST = new Date("2026-10-08T04:30:00Z");
-			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => tenAmIST);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => tenAmIST);
 
-			const result = await tool.execute({});
+			const result = await tool.execute({}, { userId: 1 });
 
 			expect(result.isTerminal).toBe(true);
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -209,9 +203,9 @@ describe("DisplayMessCardTool", () => {
 		it("rolls over to next day breakfast when queried at 10:00 PM IST", async () => {
 			// 10:00 PM IST on 2026-10-08 (dinner closed at 09:30 PM, rolls over to tomorrow breakfast)
 			const tenPmIST = new Date("2026-10-08T16:30:00Z");
-			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => tenPmIST);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => tenPmIST);
 
-			await tool.execute({});
+			await tool.execute({}, { userId: 1 });
 
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-09",
@@ -228,12 +222,7 @@ describe("DisplayMessCardTool", () => {
 				setDefaultVendor: vi.fn(),
 			};
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				mockUserIdentity,
-				() => noonIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, mockUserIdentity, () => noonIST);
 
 			const result = await tool.execute({}, { userId: 42 });
 			expect(result.isTerminal).toBe(true);
@@ -253,12 +242,7 @@ describe("DisplayMessCardTool", () => {
 				setDefaultVendor: vi.fn(),
 			};
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				mockUserIdentity,
-				() => noonIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, mockUserIdentity, () => noonIST);
 
 			const result = await tool.execute({}, { userId: 999_999 });
 			expect(result.isTerminal).toBe(true);
@@ -297,18 +281,17 @@ describe("DisplayMessCardTool", () => {
 			};
 			vi.mocked(mockMessRepo.getResolvedMeal).mockResolvedValue(dinnerResolved);
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => afternoonIST,
+			const tool = new DisplayMessCardTool(mockMessRepo, () => afternoonIST);
+			const result = await tool.execute(
+				{
+					vendor: "cheftalk_regular",
+				},
+				{ userId: 1 },
 			);
-			const result = await tool.execute({
-				vendor: "cheftalk_regular",
-			});
 
 			expect(result.isTerminal).toBe(true);
 			// Verifies single vendor slot detail is rendered, NOT full day digest
-			expect(result.content).toContain("🍽️ *Cheftalk Dinner*\n📅 Today, Thu, 8 Oct");
+			expect(result.content).toContain("🍽️ *Cheftalk Dinner*\n📅 Today, Thursday, 8th Oct");
 			expect(result.content).toContain("• Paneer Butter Masala");
 			expect(result.content).not.toContain("Full Day Menu");
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -352,19 +335,18 @@ describe("DisplayMessCardTool", () => {
 			const morningIST = new Date("2026-10-08T02:30:00Z"); // 08:00 AM IST
 			vi.mocked(mockMessRepo.getResolvedMeal).mockResolvedValue(fullDayResolved);
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => morningIST,
+			const tool = new DisplayMessCardTool(mockMessRepo, () => morningIST);
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					vendor: "cheftalk_regular",
+					mealSlot: "all",
+				},
+				{ userId: 1 },
 			);
-			const result = await tool.execute({
-				mealDate: "2026-10-08",
-				vendor: "cheftalk_regular",
-				mealSlot: "all",
-			});
 
 			expect(result.isTerminal).toBe(true);
-			expect(result.content).toContain("🍽️ *Cheftalk Full Day Menu*\n📅 Today, Thu, 8 Oct");
+			expect(result.content).toContain("🍽️ *Cheftalk Full Day Menu*\n📅 Today, Thursday, 8th Oct");
 			expect(result.content).toContain("🌅 *Breakfast:*\n• Poha\n• Tea");
 			expect(result.content).toContain("🍛 *Lunch:*\n• Rajma\n• Rice");
 			expect(result.content).toContain("🌙 *Dinner:*\n• Paneer\n• Roti");
@@ -396,12 +378,7 @@ describe("DisplayMessCardTool", () => {
 				setDefaultVendor: vi.fn(),
 			};
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				mockUserIdentity,
-				() => morningIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, mockUserIdentity, () => morningIST);
 			const result = await tool.execute(
 				{ mealDate: "2026-10-08", mealSlot: "all" },
 				{ userId: 42 },
@@ -437,12 +414,7 @@ describe("DisplayMessCardTool", () => {
 				setDefaultVendor: vi.fn(),
 			};
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				mockUserIdentity,
-				() => morningIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, mockUserIdentity, () => morningIST);
 			const result = await tool.execute(
 				{ mealDate: "2026-10-08", mealSlot: "all", vendor: "all" },
 				{ userId: 42 },
@@ -468,16 +440,15 @@ describe("DisplayMessCardTool", () => {
 				mealChanges: [],
 			});
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => morningIST,
+			const tool = new DisplayMessCardTool(mockMessRepo, () => morningIST);
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					vendor: "cheftalk_regular",
+					mealSlot: "all",
+				},
+				{ userId: 1 },
 			);
-			const result = await tool.execute({
-				mealDate: "2026-10-08",
-				vendor: "cheftalk_regular",
-				mealSlot: "all",
-			});
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toBe(
@@ -498,13 +469,16 @@ describe("DisplayMessCardTool", () => {
 			});
 
 			const noonIST = new Date("2026-10-08T06:30:00Z");
-			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter, () => noonIST);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => noonIST);
 
-			const result = await tool.execute({
-				mealDate: "2026-10-08",
-				mealSlot: "lunch",
-				vendor: "all",
-			});
+			const result = await tool.execute(
+				{
+					mealDate: "2026-10-08",
+					mealSlot: "lunch",
+					vendor: "all",
+				},
+				{ userId: 1 },
+			);
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toBe(
@@ -522,16 +496,15 @@ describe("DisplayMessCardTool", () => {
 				mealChanges: [],
 			});
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => new Date("2026-10-31T17:53:00Z"),
+			const tool = new DisplayMessCardTool(mockMessRepo, () => new Date("2026-10-31T17:53:00Z"));
+			const result = await tool.execute(
+				{
+					mealDate: "2026-11-01",
+					mealSlot: "breakfast",
+					vendor: "cheftalk_regular",
+				},
+				{ userId: 1 },
 			);
-			const result = await tool.execute({
-				mealDate: "2026-11-01",
-				mealSlot: "breakfast",
-				vendor: "cheftalk_regular",
-			});
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toBe(
@@ -549,15 +522,14 @@ describe("DisplayMessCardTool", () => {
 				mealChanges: [],
 			});
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => new Date("2026-10-31T17:53:00Z"),
+			const tool = new DisplayMessCardTool(mockMessRepo, () => new Date("2026-10-31T17:53:00Z"));
+			const result = await tool.execute(
+				{
+					mealDate: "2026-11-01",
+					vendor: "tcb",
+				},
+				{ userId: 1 },
 			);
-			const result = await tool.execute({
-				mealDate: "2026-11-01",
-				vendor: "tcb",
-			});
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toBe(
@@ -568,16 +540,15 @@ describe("DisplayMessCardTool", () => {
 		it("resolves upcoming slot to breakfast when a future date is requested during afternoon/evening", async () => {
 			// 3:00 PM IST on 2026-10-08 -> today's upcoming slot is dinner
 			const afternoonIST = new Date("2026-10-08T09:30:00Z");
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => afternoonIST,
-			);
+			const tool = new DisplayMessCardTool(mockMessRepo, () => afternoonIST);
 
-			await tool.execute({
-				mealDate: "2026-10-09",
-				vendor: "cheftalk_regular",
-			});
+			await tool.execute(
+				{
+					mealDate: "2026-10-09",
+					vendor: "cheftalk_regular",
+				},
+				{ userId: 1 },
+			);
 
 			expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 				mealDate: "2026-10-09",
@@ -613,16 +584,15 @@ describe("DisplayMessCardTool", () => {
 				],
 			});
 
-			const tool = new DisplayMessCardTool(
-				mockMessRepo,
-				defaultMessCardPresenter,
-				() => new Date("2026-10-31T17:53:00Z"),
+			const tool = new DisplayMessCardTool(mockMessRepo, () => new Date("2026-10-31T17:53:00Z"));
+			const result = await tool.execute(
+				{
+					mealDate: "2026-11-01",
+					mealSlot: "lunch",
+					vendor: "cheftalk_regular",
+				},
+				{ userId: 1 },
 			);
-			const result = await tool.execute({
-				mealDate: "2026-11-01",
-				mealSlot: "lunch",
-				vendor: "cheftalk_regular",
-			});
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toBe(
@@ -633,10 +603,13 @@ describe("DisplayMessCardTool", () => {
 		});
 
 		it("returns error when invalid mealDate format is provided", async () => {
-			const tool = new DisplayMessCardTool(mockMessRepo, defaultMessCardPresenter);
-			const result = await tool.execute({
-				mealDate: "08-10-2026",
-			});
+			const tool = new DisplayMessCardTool(mockMessRepo);
+			const result = await tool.execute(
+				{
+					mealDate: "08-10-2026",
+				},
+				{ userId: 1 },
+			);
 
 			expect(result.isTerminal).toBe(false);
 			expect(result.content).toContain("Error: Invalid tool arguments");

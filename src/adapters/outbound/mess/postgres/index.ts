@@ -1,3 +1,3 @@
 export { PostgresMessInboxAdapter } from "./PostgresMessInboxAdapter";
-export { PostgresMessAdmissionCommitterAdapter } from "./PostgresMessAdmissionCommitterAdapter";
+export { PostgresMessIngestionRepository } from "./PostgresMessIngestionRepository";
 export { PostgresMessRepository } from "./PostgresMessRepository";

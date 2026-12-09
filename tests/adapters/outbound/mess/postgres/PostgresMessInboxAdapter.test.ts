@@ -16,16 +16,14 @@ describe("PostgresMessInboxAdapter", () => {
 		await close();
 	});
 
-	describe("enqueueJob", () => {
+	describe("addJob", () => {
 		it("enqueues a text job with null media columns so it satisfies payload constraints", async () => {
 			const sentAt = new Date("2026-11-20T10:00:00.000Z");
-			const id = await adapter.enqueueJob({
+			const id = await adapter.addJob({
 				messageId: "msg_text_01",
 				senderJid: "admin@s.whatsapp.net",
 				messageType: "text",
 				textBody: "Today lunch changed to Paneer Butter Masala",
-				mediaBuffer: Buffer.from("should-be-ignored-for-text"),
-				mediaMimeType: "image/png",
 				sentAt,
 			});
 
@@ -49,7 +47,7 @@ describe("PostgresMessInboxAdapter", () => {
 		it("enqueues a media job with binary buffer and mime type", async () => {
 			const sentAt = new Date("2026-11-20T10:05:00.000Z");
 			const buffer = Buffer.from("pdf-binary-content");
-			const id = await adapter.enqueueJob({
+			const id = await adapter.addJob({
 				messageId: "msg_media_01",
 				senderJid: "caterer@s.whatsapp.net",
 				messageType: "media",
@@ -70,7 +68,7 @@ describe("PostgresMessInboxAdapter", () => {
 
 		it("ignores duplicate messageId deliveries via ON CONFLICT DO NOTHING without mutating existing state", async () => {
 			const sentAt = new Date("2026-11-20T10:00:00.000Z");
-			await adapter.enqueueJob({
+			await adapter.addJob({
 				messageId: "msg_dup_01",
 				senderJid: "admin@s.whatsapp.net",
 				messageType: "text",
@@ -82,7 +80,7 @@ describe("PostgresMessInboxAdapter", () => {
 			expect(claimed?.id).toBe("msg_dup_01");
 			expect(claimed?.attemptCount).toBe(1);
 
-			const duplicateId = await adapter.enqueueJob({
+			const duplicateId = await adapter.addJob({
 				messageId: "msg_dup_01",
 				senderJid: "admin@s.whatsapp.net",
 				messageType: "text",
@@ -115,7 +113,7 @@ describe("PostgresMessInboxAdapter", () => {
 				attemptCount: 1,
 			});
 
-			await adapter.enqueueJob({
+			await adapter.addJob({
 				messageId: "msg_late",
 				senderJid: "admin@s.whatsapp.net",
 				messageType: "text",
@@ -123,7 +121,7 @@ describe("PostgresMessInboxAdapter", () => {
 				sentAt: late,
 			});
 
-			await adapter.enqueueJob({
+			await adapter.addJob({
 				messageId: "msg_early",
 				senderJid: "admin@s.whatsapp.net",
 				messageType: "text",

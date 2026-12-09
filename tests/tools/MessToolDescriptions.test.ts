@@ -2,14 +2,12 @@ import { describe, it, expect } from "vitest";
 import { DisplayMessCardTool } from "../../src/tools/DisplayMessCardTool";
 import { QueryMessDetailsTool } from "../../src/tools/QueryMessDetailsTool";
 import { MessRepositoryPort } from "../../src/core/ports/MessRepositoryPort";
-import { MessCardPresenterPort } from "../../src/core/ports/MessCardPresenterPort";
 
 describe("Mess Tool Descriptions and Schemas", () => {
 	const dummyRepo = {} as MessRepositoryPort;
-	const dummyPresenter = {} as MessCardPresenterPort;
 
 	it("DisplayMessCardTool documents slot and upcoming rollover handling and single-call terminal nature", () => {
-		const tool = new DisplayMessCardTool(dummyRepo, dummyPresenter);
+		const tool = new DisplayMessCardTool(dummyRepo);
 		expect(tool.description).toContain("upcoming meal rollover");
 		expect(tool.description).toContain("(1) Explicit all-vendor slot digest");
 		expect(tool.description).toContain("(2) Single-vendor or default-mess slot");
@@ -20,7 +18,7 @@ describe("Mess Tool Descriptions and Schemas", () => {
 	});
 
 	it("DisplayMessCardTool parameter schemas provide precise 4-quadrant routing guidance", () => {
-		const tool = new DisplayMessCardTool(dummyRepo, dummyPresenter);
+		const tool = new DisplayMessCardTool(dummyRepo);
 		const schema = tool.definition.schema as {
 			properties?: {
 				mealDate?: { description?: string };
@@ -29,8 +27,9 @@ describe("Mess Tool Descriptions and Schemas", () => {
 			};
 		};
 		expect(schema.properties?.mealDate?.description).toContain(
-			"Provide ONLY when the user explicitly specifies a calendar date",
+			"non-today calendar or relative date",
 		);
+		expect(schema.properties?.mealDate?.description).toContain("Omit for 'today'");
 		expect(schema.properties?.mealSlot?.description).toContain("all");
 		expect(schema.properties?.mealSlot?.description).toContain("upcoming");
 		expect(schema.properties?.vendor?.description).toContain("The Craving Brew / Uniworld");
@@ -57,10 +56,11 @@ describe("Mess Tool Descriptions and Schemas", () => {
 			};
 		};
 		expect(schema.properties?.mealDate?.description).toContain(
-			"Omit to query current or upcoming meal date",
+			"Provide only for non-today dates; omit for 'today' or generic queries.",
 		);
 		expect(schema.properties?.mealSlot?.description).toContain("all");
 		expect(schema.properties?.mealSlot?.description).toContain("upcoming");
 		expect(schema.properties?.vendor?.description).toContain("Omit to query across all vendors");
+		expect(schema.properties?.vendor?.description).toContain("my mess");
 	});
 });

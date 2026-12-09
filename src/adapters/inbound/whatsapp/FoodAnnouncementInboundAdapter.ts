@@ -4,7 +4,7 @@
  * Invariant: Never sends outbound replies to the food announcement group.
  */
 import type { LoggerPort } from "../../../core/ports/LoggerPort";
-import type { EnqueueMessJobParams } from "../../../core/ports/MessInboxPort";
+import type { NewMessJob } from "../../../core/ports/MessInboxPort";
 import type { HandleInboundMessNotice } from "../../../core/use-cases/HandleInboundMessNotice";
 import {
 	NormalizedWhatsAppMessage,
@@ -80,7 +80,8 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 			phase = "capture";
 			await this.useCase.onNewMessage(this.buildEnqueueParams(message, mediaBytes));
 		} catch (error) {
-			this.logger.error("Food announcement handling failed", error, {
+			this.logger.error("Food announcement handling failed", {
+				error,
 				messageId: message.messageId,
 				phase,
 			});
@@ -91,21 +92,29 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 	private buildEnqueueParams(
 		message: NormalizedWhatsAppMessage,
 		mediaBytes: Uint8Array | null,
-	): EnqueueMessJobParams {
-		const isText = message.content.type === "text";
-		const mediaBuffer = mediaBytes
-			? Buffer.isBuffer(mediaBytes)
-				? mediaBytes
-				: Buffer.from(mediaBytes)
-			: null;
+	): NewMessJob {
+		const sentAt = new Date(message.originalTimestamp ?? message.timestamp);
+		if (message.content.type === "text") {
+			return {
+				messageId: message.messageId,
+				senderJid: message.senderJid,
+				sentAt,
+				messageType: "text",
+				textBody: message.content.text ?? "",
+			};
+		}
+		if (!mediaBytes) {
+			throw new Error("Food announcement media download returned no content");
+		}
+		const mediaBuffer = Buffer.isBuffer(mediaBytes) ? mediaBytes : Buffer.from(mediaBytes);
 		return {
 			messageId: message.messageId,
 			senderJid: message.senderJid,
-			messageType: isText ? "text" : "media",
+			sentAt,
+			messageType: "media",
 			textBody: message.content.text,
 			mediaBuffer,
-			mediaMimeType: isText ? null : message.content.mimeType,
-			sentAt: new Date(message.originalTimestamp ?? message.timestamp),
+			mediaMimeType: message.content.mimeType ?? "application/octet-stream",
 		};
 	}
 }

@@ -61,7 +61,7 @@ export class FoodIngestionWorker {
 				await this.processJob(job);
 			}
 		} catch (error) {
-			this.logger.error("Food ingestion worker execution failed", error);
+			this.logger.error("Food ingestion worker execution failed", { error });
 		} finally {
 			this.schedule();
 		}

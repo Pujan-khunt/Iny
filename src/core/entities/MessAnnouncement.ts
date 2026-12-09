@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { parseBatchTokens } from "../utils/BatchTokens";
 import { isValidISODate } from "../utils/Temporal";
-import { mealSlotSchema } from "./MessMeal";
+import { mealSlotSchema, type MealSlot, type Vendor } from "./MessMeal";
 
 const TIME_24H_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -106,6 +106,14 @@ export type MessAnnouncementType =
 
 export type MessAnnouncementPayload =
 	LocationSplitPayload | TimingAdjustmentPayload | DishUpdatePayload | MealSwapPayload;
+
+export interface MessAnnouncement {
+	readonly announcementType: MessAnnouncementType;
+	readonly mealDate: string;
+	readonly mealSlot: MealSlot | null;
+	readonly vendor: Vendor | null;
+	readonly details: MessAnnouncementPayload;
+}
 
 /** Validates and normalizes a `location_split` announcement payload. */
 export function parseLocationSplitPayload(raw: unknown): LocationSplitPayload {

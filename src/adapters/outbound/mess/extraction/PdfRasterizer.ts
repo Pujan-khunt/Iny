@@ -3,32 +3,27 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { crc32 } from "node:zlib";
-import type {
-	PdfInspection,
-	PdfPageRender,
-	PdfRasterizationPort,
-} from "../../../../core/ports/PdfRasterizationPort";
+import type { PdfRasterizationPort } from "../../../../core/ports/PdfRasterizationPort";
 /** Injected Poppler execution with bounded duration, output, and invocation cancellation. */
 export type CommandRunner = (
 	file: string,
 	args: readonly string[],
 	options: ExecFileOptions & { timeout: number; signal?: AbortSignal },
 ) => Promise<{ stdout: string | Buffer; stderr: string | Buffer }>;
+interface PdfInspection {
+	readonly widthPoints: number;
+	readonly heightPoints: number;
+}
 const BYTE_LIMIT = 32 * 1024 * 1024;
 const PIXEL_LIMIT = 50_000_000;
 const MAX_EXTRACTED_TEXT_CHARS = 16_000;
-/** Inspects and renders complete first PDF pages with native Poppler resource limits. */
+/** Renders complete first PDF pages and extracts first-page embedded text via native Poppler tools. */
 export class PdfRasterizer implements PdfRasterizationPort {
 	/** @param runner Native command executor honoring timeout and abort options. */
 	constructor(private readonly runner: CommandRunner) {}
-	/** @param pdf Original bytes. @param signal Invocation cancellation. @returns Total pages and full first-page geometry. @throws On invalid input, limits, timeout, or cancellation. */
-	async inspect(pdf: Uint8Array, signal?: AbortSignal): Promise<PdfInspection> {
-		return this.withPdf(pdf, signal, (pdfPath) => this.inspectPath(pdfPath, signal));
-	}
-	/** @param pdf Original bytes. @param dpi Positive finite DPI, default 600. @param signal Invocation cancellation. @returns Bounded PNG and measured metadata. @throws On invalid input/output, limits, timeout, or cancellation. */
-	async renderFirstPage(pdf: Uint8Array, dpi = 600, signal?: AbortSignal): Promise<PdfPageRender> {
+	/** @param pdf Original bytes. @param dpi Positive finite DPI, default 600. @param signal Invocation cancellation. @returns Bounded PNG bytes. @throws On invalid input/output, limits, timeout, or cancellation. */
+	async rasterize(pdf: Uint8Array, dpi = 600, signal?: AbortSignal): Promise<Buffer> {
 		if (!Number.isFinite(dpi) || dpi <= 0) throw new Error("Invalid PDF render DPI");
-		const started = performance.now();
 		return this.withPdf(pdf, signal, async (pdfPath) => {
 			const inspection = await this.inspectPath(pdfPath, signal);
 			// pdfinfo rounds both MediaBox endpoints to 0.01 points, so each extent has ±0.01 uncertainty.
@@ -49,14 +44,14 @@ export class PdfRasterizer implements PdfRasterizationPort {
 			const pixels = [widthPixels, heightPixels];
 			if (pixels.some((value, axis) => value < ranges[axis][0] || value > ranges[axis][1]))
 				throw new Error("PNG geometry mismatch");
-			return { pngBytes, widthPixels, heightPixels, dpi, elapsedMs: performance.now() - started };
+			return pngBytes;
 		});
 	}
 	/**
 	 * Extracts embedded text from the first PDF page via `pdftotext` as a best-effort spelling reference.
 	 * Returns `null` for image-only/scanned PDFs or non-fatal extraction errors.
 	 */
-	async extractFirstPageText(pdf: Uint8Array, signal?: AbortSignal): Promise<string | null> {
+	async extractText(pdf: Uint8Array, signal?: AbortSignal): Promise<string | null> {
 		return this.withPdf(pdf, signal, async (pdfPath) => {
 			try {
 				const raw = await this.run(
@@ -144,7 +139,7 @@ export class PdfRasterizer implements PdfRasterizationPort {
 		const height = box[3] - box[1];
 		if (width <= 0 || height <= 0) throw new Error("Invalid PDF geometry");
 		const [widthPoints, heightPoints] = rotation % 180 ? [height, width] : [width, height];
-		return { pageCount, widthPoints, heightPoints };
+		return { widthPoints, heightPoints };
 	}
 	private checkPixels(width: number, height: number): void {
 		if (

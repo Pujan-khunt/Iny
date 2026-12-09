@@ -9,8 +9,8 @@ import {
 	renderActiveUpdatesBanner,
 	renderTimingExtensionsSection,
 	renderLocationSection,
-} from "../../../../../src/adapters/outbound/mess/formatting/MessCardRenderer";
-import { ResolvedMealInfo, MessMeal } from "../../../../../src/core/entities/MessMeal";
+} from "../../src/tools/MessCardRenderer";
+import { ResolvedMealInfo, MessMeal } from "../../src/core/entities/MessMeal";
 
 describe("MessCardRenderer & WhatsApp Formatting", () => {
 	describe("sanitizeWhatsAppText", () => {
@@ -237,31 +237,31 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("formats today header with Today prefix", () => {
 			const refNow = new Date("2026-10-07T06:30:00Z"); // 2026-10-07 IST
 			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Today, Wed, 7 Oct");
+			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Today, Wednesday, 7th Oct");
 		});
 
 		it("formats ended header with *(Ended)* tag", () => {
 			const refNow = new Date("2026-10-07T06:30:00Z");
 			const header = formatCardHeader("Lunch Menu", "2026-10-07", true, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu* *(Ended)*\n📅 Today, Wed, 7 Oct");
+			expect(header).toBe("🍽️ *Lunch Menu* *(Ended)*\n📅 Today, Wednesday, 7th Oct");
 		});
 
 		it("formats tomorrow header with Tomorrow prefix", () => {
 			const refNow = new Date("2026-10-06T06:30:00Z"); // 2026-10-06 IST
 			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Tomorrow, Wed, 7 Oct");
+			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Tomorrow, Wednesday, 7th Oct");
 		});
 
 		it("formats yesterday header with Yesterday prefix", () => {
 			const refNow = new Date("2026-10-08T06:30:00Z"); // 2026-10-08 IST
 			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Yesterday, Wed, 7 Oct");
+			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Yesterday, Wednesday, 7th Oct");
 		});
 
 		it("formats fallback header without relative prefix when > 1 day away", () => {
 			const refNow = new Date("2026-10-10T06:30:00Z"); // 2026-10-10 IST
 			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Wed, 7 Oct");
+			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Wednesday, 7th Oct");
 		});
 	});
 
@@ -296,7 +296,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				timingExtensions: [],
 				mealChanges: [],
 			};
-			const rendered = renderMultiVendorSlotDigest(mockInfo, false);
+			const rendered = renderMultiVendorSlotDigest({
+				info: mockInfo,
+				now: new Date("2026-10-08T06:30:00Z"),
+			});
 			expect(rendered).not.toContain("Seating:");
 			expect(rendered).not.toContain("Hostel");
 			expect(rendered).not.toContain("College");
@@ -311,7 +314,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				timingExtensions: [],
 				mealChanges: [],
 			};
-			const rendered = renderMultiVendorSlotDigest(mockInfo, true);
+			const rendered = renderMultiVendorSlotDigest({
+				info: mockInfo,
+				now: new Date("2026-10-08T10:00:00Z"),
+			});
 			expect(rendered).toContain("*(Ended)*");
 		});
 
@@ -332,9 +338,9 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealChanges: [],
 			};
 
-			const rendered = renderMultiVendorSlotDigest(mockInfo, false, refNow);
+			const rendered = renderMultiVendorSlotDigest({ info: mockInfo, now: refNow });
 			expect(rendered).toBe(
-				"🍽️ *Lunch Menu*\n📅 Today, Wed, 7 Oct\n\n" +
+				"🍽️ *Lunch Menu*\n📅 Today, Wednesday, 7th Oct\n\n" +
 					"🍛 *Cheftalk:*\n" +
 					"• Rajma Masala\n" +
 					"• Jeera Rice\n" +
@@ -369,7 +375,10 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealChanges: [],
 			};
 
-			const rendered = renderMultiVendorSlotDigest(mockInfo, false);
+			const rendered = renderMultiVendorSlotDigest({
+				info: mockInfo,
+				now: new Date("2026-10-07T06:30:00Z"),
+			});
 			expect(rendered).not.toContain("📍 *Location:*");
 		});
 	});
@@ -406,15 +415,13 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealChanges: [],
 			};
 
-			const rendered = renderSingleVendorSlotDetail(
-				mockInfo,
-				"cheftalk_regular",
-				false,
-				undefined,
-				refNow,
-			);
+			const rendered = renderSingleVendorSlotDetail({
+				info: mockInfo,
+				vendor: "cheftalk_regular",
+				now: refNow,
+			});
 			expect(rendered).toBe(
-				"🍽️ *Cheftalk Lunch*\n📅 Today, Wed, 7 Oct\n\n" +
+				"🍽️ *Cheftalk Lunch*\n📅 Today, Wednesday, 7th Oct\n\n" +
 					"• Rajma Masala\n" +
 					"• Jeera Rice\n" +
 					"• Butter Roti\n" +
@@ -442,7 +449,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealChanges: [],
 			};
 
-			const rendered = renderSingleVendorSlotDetail(mockInfo, "cheftalk_regular", true);
+			const rendered = renderSingleVendorSlotDetail({
+				info: mockInfo,
+				vendor: "cheftalk_regular",
+				now: new Date("2026-10-07T10:00:00Z"),
+			});
 			expect(rendered).toContain("*(Ended)*");
 		});
 
@@ -463,7 +474,12 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				mealChanges: [],
 			};
 
-			const rendered = renderSingleVendorSlotDetail(mockInfo, "tcb", false, "cheftalk_regular");
+			const rendered = renderSingleVendorSlotDetail({
+				info: mockInfo,
+				vendor: "tcb",
+				userDefaultVendor: "cheftalk_regular",
+				now: new Date("2026-10-07T06:30:00Z"),
+			});
 			expect(rendered).toContain(
 				'\n\n_Tip: Say "set default to TCB" to make this your default vendor._',
 			);
@@ -487,11 +503,20 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 			};
 
 			// Same vendor as default
-			const renderedSame = renderSingleVendorSlotDetail(mockInfo, "tcb", false, "tcb");
+			const renderedSame = renderSingleVendorSlotDetail({
+				info: mockInfo,
+				vendor: "tcb",
+				userDefaultVendor: "tcb",
+				now: new Date("2026-10-07T06:30:00Z"),
+			});
 			expect(renderedSame).not.toContain("_Tip: Say");
 
 			// userDefaultVendor omitted
-			const renderedNoDefault = renderSingleVendorSlotDetail(mockInfo, "tcb", false);
+			const renderedNoDefault = renderSingleVendorSlotDetail({
+				info: mockInfo,
+				vendor: "tcb",
+				now: new Date("2026-10-07T06:30:00Z"),
+			});
 			expect(renderedNoDefault).not.toContain("_Tip: Say");
 		});
 
@@ -521,7 +546,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 				],
 			};
 
-			const rendered = renderSingleVendorSlotDetail(info, "tcb", false);
+			const rendered = renderSingleVendorSlotDetail({
+				info,
+				vendor: "tcb",
+				now: new Date("2026-10-07T06:30:00Z"),
+			});
 			expect(rendered).toContain("📢 *Active Updates:* Onam Payasam added");
 		});
 	});
@@ -564,10 +593,14 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("renders single-vendor full day menu with Breakfast, Lunch, Dinner and Lunch Location", () => {
 			// 08:00 AM IST on 2026-10-07 (before breakfast cutoff)
 			const morningIST = new Date("2026-10-07T02:30:00Z");
-			const rendered = renderSingleVendorFullDayDigest(mockInfo, "tcb", morningIST);
+			const rendered = renderSingleVendorFullDayDigest({
+				info: mockInfo,
+				vendor: "tcb",
+				now: morningIST,
+			});
 
 			expect(rendered).toBe(
-				"🍽️ *TCB Full Day Menu*\n📅 Today, Wed, 7 Oct\n\n" +
+				"🍽️ *TCB Full Day Menu*\n📅 Today, Wednesday, 7th Oct\n\n" +
 					"🌅 *Breakfast:*\n• Poha\n• Jalebi\n• Mint Chutney\n• Tea / Coffee\n\n" +
 					"🍛 *Lunch:*\n• Chole Bhature\n• Veg Pulao\n• Curd\n• Gulab Jamun\n\n" +
 					"🌙 *Dinner:*\n• Veg Biryani\n• Mirchi Salan\n• Raita\n• Ice Cream\n\n" +
@@ -578,7 +611,11 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		it("evaluates each slot independently for (Ended) tag", () => {
 			// 01:00 PM IST on 2026-10-07 (breakfast ended, lunch ongoing)
 			const afternoonIST = new Date("2026-10-07T07:30:00Z");
-			const rendered = renderSingleVendorFullDayDigest(mockInfo, "tcb", afternoonIST);
+			const rendered = renderSingleVendorFullDayDigest({
+				info: mockInfo,
+				vendor: "tcb",
+				now: afternoonIST,
+			});
 
 			expect(rendered).toContain(
 				"🌅 *Breakfast* *(Ended):*\n• Poha\n• Jalebi\n• Mint Chutney\n• Tea / Coffee",
@@ -596,42 +633,57 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 		const refNow = new Date("2026-11-08T12:00:00.000Z");
 
 		it("formats empty notice for general mess query when vendor and slot are omitted", () => {
-			const notice = renderEmptyNotice("2026-11-08", undefined, undefined, refNow);
+			const notice = renderEmptyNotice({ mealDate: "2026-11-08", now: refNow });
 			expect(notice).toBe(
 				"ℹ️ No menu data is currently loaded for the mess on Today, Sunday, 8th Nov.",
 			);
 		});
 
 		it("formats empty notice with vendor and slot when both are provided", () => {
-			const notice = renderEmptyNotice("2026-11-08", "tcb", "lunch", refNow);
+			const notice = renderEmptyNotice({
+				mealDate: "2026-11-08",
+				vendor: "tcb",
+				mealSlot: "lunch",
+				now: refNow,
+			});
 			expect(notice).toBe(
 				"ℹ️ No menu data is currently loaded for TCB lunch on Today, Sunday, 8th Nov.",
 			);
 		});
 
 		it("formats empty notice with vendor only when slot is omitted", () => {
-			const notice = renderEmptyNotice("2026-11-08", "cheftalk_regular", undefined, refNow);
+			const notice = renderEmptyNotice({
+				mealDate: "2026-11-08",
+				vendor: "cheftalk_regular",
+				now: refNow,
+			});
 			expect(notice).toBe(
 				"ℹ️ No menu data is currently loaded for Cheftalk on Today, Sunday, 8th Nov.",
 			);
 		});
 
 		it("formats empty notice for distant dates without relative prefix", () => {
-			const notice = renderEmptyNotice("2026-11-13", undefined, undefined, refNow);
+			const notice = renderEmptyNotice({ mealDate: "2026-11-13", now: refNow });
 			expect(notice).toBe("ℹ️ No menu data is currently loaded for the mess on Friday, 13th Nov.");
 		});
 
 		it("appends active updates banner to empty notice when swaps or updates apply", () => {
-			const notice = renderEmptyNotice("2026-11-13", "cheftalk_regular", "lunch", refNow, [
-				{
-					mealDate: "2026-11-13",
-					mealSlot: "lunch",
-					targetVendor: null,
-					changeType: "meal_swap",
-					affectedItem: "Dinner menu from 2026-11-14",
-					originalItem: "Lunch menu",
-				},
-			]);
+			const notice = renderEmptyNotice({
+				mealDate: "2026-11-13",
+				vendor: "cheftalk_regular",
+				mealSlot: "lunch",
+				now: refNow,
+				activeUpdates: [
+					{
+						mealDate: "2026-11-13",
+						mealSlot: "lunch",
+						targetVendor: null,
+						changeType: "meal_swap",
+						affectedItem: "Dinner menu from 2026-11-14",
+						originalItem: "Lunch menu",
+					},
+				],
+			});
 			expect(notice).toBe(
 				"ℹ️ No menu data is currently loaded for Cheftalk lunch on Friday, 13th Nov.\n\n" +
 					"📢 *Active Updates:* Swapped with Dinner menu from Saturday, 14th Nov",

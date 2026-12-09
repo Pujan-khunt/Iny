@@ -47,6 +47,7 @@ export interface ApplicationLifecycleOptions {
 	readonly startupSteps: readonly StartupStep[];
 	readonly shutdownSteps: readonly ShutdownStep[];
 	readonly exit: (code: number) => void;
+	readonly flushLogs?: () => Promise<void>;
 	readonly shutdownSignals?: readonly NodeJS.Signals[];
 	readonly fatalEvents?: readonly FatalProcessEvent[];
 	readonly processEmitter?: ProcessEmitter;
@@ -73,6 +74,7 @@ export class ApplicationLifecycle {
 	private readonly startupSteps: readonly StartupStep[];
 	private readonly shutdownSteps: readonly ShutdownStep[];
 	private readonly exit: (code: number) => void;
+	private readonly flushLogs?: () => Promise<void>;
 	private readonly shutdownSignals: readonly NodeJS.Signals[];
 	private readonly fatalEvents: readonly FatalProcessEvent[];
 	/** `EventEmitter` for `process` used to subscribe and detach signal/fatal handlers. */
@@ -87,6 +89,7 @@ export class ApplicationLifecycle {
 		this.startupSteps = options.startupSteps;
 		this.shutdownSteps = options.shutdownSteps;
 		this.exit = options.exit;
+		this.flushLogs = options.flushLogs;
 		this.shutdownSignals = options.shutdownSignals ?? DEFAULT_SHUTDOWN_SIGNALS;
 		this.fatalEvents = options.fatalEvents ?? DEFAULT_FATAL_EVENTS;
 		this.processEmitter = options.processEmitter ?? process;
@@ -133,12 +136,12 @@ export class ApplicationLifecycle {
 			try {
 				await step.run();
 			} catch (error) {
-				this.logger.error(`Shutdown step failed: ${step.name}`, error);
+				this.logger.error(`Shutdown step failed: ${step.name}`, { error });
 			}
 		}
 
 		try {
-			await this.logger.flush?.();
+			await this.flushLogs?.();
 		} catch {
 			// Ignore flush failures so process exit is never blocked.
 		}
@@ -158,7 +161,7 @@ export class ApplicationLifecycle {
 	 */
 	async fatal(reason: string, error: unknown): Promise<void> {
 		const normalizedError = error instanceof Error ? error : new Error(String(error));
-		this.logger.fatal(`Fatal error (${reason})`, normalizedError);
+		this.logger.fatal(`Fatal error (${reason})`, { error: normalizedError });
 		await this.shutdown(reason, 1);
 	}
 

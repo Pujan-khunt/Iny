@@ -78,13 +78,15 @@ async function cleaned(calls: ReturnType<typeof fake>["calls"]): Promise<void> {
 }
 afterEach(() => vi.useRealTimers());
 
+function pngDims(bytes: Buffer): { widthPixels: number; heightPixels: number } {
+	return { widthPixels: bytes.readUInt32BE(16), heightPixels: bytes.readUInt32BE(20) };
+}
+
 describe("PdfRasterizer", () => {
 	it("renders the complete first page at 600 DPI after inspection and cleans all files", async () => {
 		const { rasterizer, calls } = fake();
-		const result = await rasterizer.renderFirstPage(minimalValidPdf);
-		expect(result).toMatchObject({ widthPixels: 600, heightPixels: 300, dpi: 600 });
-		expect(result.pngBytes).toEqual(png());
-		expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+		const result = await rasterizer.rasterize(minimalValidPdf);
+		expect(result).toEqual(png());
 		expect(calls.map((c) => c.command)).toEqual(["pdfinfo", "pdftoppm"]);
 		expect(calls[0].args).toEqual(["-f", "1", "-l", "1", "-box", expect.any(String)]);
 		expect(calls[1].args.slice(0, -2)).toEqual([
@@ -102,32 +104,22 @@ describe("PdfRasterizer", () => {
 	});
 	it("preserves an explicit 150 DPI override", async () => {
 		const { rasterizer, calls } = fake({ output: png(150, 75) });
-		expect(await rasterizer.renderFirstPage(minimalValidPdf, 150)).toMatchObject({
-			dpi: 150,
-			widthPixels: 150,
-			heightPixels: 75,
-		});
+		const result = await rasterizer.rasterize(minimalValidPdf, 150);
+		expect(pngDims(result)).toEqual({ widthPixels: 150, heightPixels: 75 });
 		expect(calls[1].args).toContain("150");
 		await cleaned(calls);
 	});
-	it("reports true total pages and first-page full dimensions including rotation", async () => {
+	it("respects first-page rotation metadata when verifying rendered geometry", async () => {
 		const { rasterizer, calls } = fake({ info: info(2, "10 20 82 56", 90), output: png(300, 600) });
-		expect(await rasterizer.inspect(minimalValidPdf)).toEqual({
-			pageCount: 2,
-			widthPoints: 36,
-			heightPoints: 72,
-		});
-		expect(await rasterizer.renderFirstPage(minimalValidPdf)).toMatchObject({
-			widthPixels: 300,
-			heightPixels: 600,
-		});
+		const result = await rasterizer.rasterize(minimalValidPdf);
+		expect(pngDims(result)).toEqual({ widthPixels: 300, heightPixels: 600 });
 		await cleaned(calls);
 	});
 	it.each([0, -1, NaN, Infinity, -Infinity])(
 		"rejects invalid DPI %s before commands",
 		async (dpi) => {
 			const { rasterizer, calls } = fake();
-			await expect(rasterizer.renderFirstPage(minimalValidPdf, dpi)).rejects.toThrow(/dpi/i);
+			await expect(rasterizer.rasterize(minimalValidPdf, dpi)).rejects.toThrow(/dpi/i);
 			expect(calls).toEqual([]);
 		},
 	);
@@ -137,25 +129,25 @@ describe("PdfRasterizer", () => {
 		Buffer.alloc(32 * 1024 * 1024 + 1),
 	])("rejects invalid or oversized input before commands", async (pdf) => {
 		const { rasterizer, calls } = fake();
-		await expect(rasterizer.inspect(pdf)).rejects.toThrow(/pdf|limit/i);
+		await expect(rasterizer.rasterize(pdf)).rejects.toThrow(/pdf|limit/i);
 		expect(calls).toEqual([]);
 	});
 	it.each(["Pages: 0", info(1, "0 0 0 72"), info(1, "0 0 NaN 72"), info(1, "0 0 72 36", 45)])(
 		"rejects malformed inspection metadata and cleans files",
 		async (metadata) => {
 			const { rasterizer, calls } = fake({ info: metadata });
-			await expect(rasterizer.inspect(minimalValidPdf)).rejects.toThrow(/metadata|geometry/i);
+			await expect(rasterizer.rasterize(minimalValidPdf)).rejects.toThrow(/metadata|geometry/i);
 			await cleaned(calls);
 		},
 	);
 	it.each(["pdfinfo", "pdftoppm"])("reports missing %s and cleans files", async (fail) => {
 		const { rasterizer, calls } = fake({ fail });
-		await expect(rasterizer.renderFirstPage(minimalValidPdf)).rejects.toThrow(/binary|poppler/i);
+		await expect(rasterizer.rasterize(minimalValidPdf)).rejects.toThrow(/binary|poppler/i);
 		await cleaned(calls);
 	});
 	it("rejects excessive expected pixels before rendering", async () => {
 		const { rasterizer, calls } = fake({ info: info(1, "0 0 1000 1000") });
-		await expect(rasterizer.renderFirstPage(minimalValidPdf)).rejects.toThrow(/pixel|limit/i);
+		await expect(rasterizer.rasterize(minimalValidPdf)).rejects.toThrow(/pixel|limit/i);
 		expect(calls.map((c) => c.command)).toEqual(["pdfinfo"]);
 		await cleaned(calls);
 	});
@@ -163,7 +155,7 @@ describe("PdfRasterizer", () => {
 		"rejects oversized, invalid, or mismatched output and cleans files",
 		async (output) => {
 			const { rasterizer, calls } = fake({ output });
-			await expect(rasterizer.renderFirstPage(minimalValidPdf)).rejects.toThrow(
+			await expect(rasterizer.rasterize(minimalValidPdf)).rejects.toThrow(
 				/png|pixel|geometry|limit/i,
 			);
 			await cleaned(calls);
@@ -174,7 +166,7 @@ describe("PdfRasterizer", () => {
 		output[offset] = 255;
 		if (offset !== 29) output.writeUInt32BE(crc32(output.subarray(12, 29)), 29);
 		const { rasterizer, calls } = fake({ output });
-		await expect(rasterizer.renderFirstPage(minimalValidPdf)).rejects.toThrow(/png/i);
+		await expect(rasterizer.rasterize(minimalValidPdf)).rejects.toThrow(/png/i);
 		await cleaned(calls);
 	});
 	it("rejects excessive measured pixel dimensions", async () => {
@@ -183,13 +175,13 @@ describe("PdfRasterizer", () => {
 		output.writeUInt32BE(100_000, 20);
 		output.writeUInt32BE(crc32(output.subarray(12, 29)), 29);
 		const { rasterizer, calls } = fake({ output });
-		await expect(rasterizer.renderFirstPage(minimalValidPdf)).rejects.toThrow(/pixel|limit/i);
+		await expect(rasterizer.rasterize(minimalValidPdf)).rejects.toThrow(/pixel|limit/i);
 		await cleaned(calls);
 	});
 	it("propagates invocation cancellation to commands and cleans files", async () => {
 		const controller = new AbortController();
 		const { rasterizer, calls } = fake({ hang: "pdftoppm" });
-		const result = rasterizer.renderFirstPage(minimalValidPdf, undefined, controller.signal);
+		const result = rasterizer.rasterize(minimalValidPdf, undefined, controller.signal);
 		const assertion = expect(result).rejects.toThrow(/cancel|abort/i);
 		await vi.waitFor(() => expect(calls).toHaveLength(2));
 		controller.abort();
@@ -201,7 +193,9 @@ describe("PdfRasterizer", () => {
 		const controller = new AbortController();
 		controller.abort();
 		const { rasterizer, calls } = fake();
-		await expect(rasterizer.inspect(minimalValidPdf, controller.signal)).rejects.toThrow(/abort/i);
+		await expect(
+			rasterizer.rasterize(minimalValidPdf, undefined, controller.signal),
+		).rejects.toThrow(/abort/i);
 		expect(calls).toEqual([]);
 	});
 	it.each(["pdfinfo", "pdftoppm"])(
@@ -209,7 +203,7 @@ describe("PdfRasterizer", () => {
 		async (hang) => {
 			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 			const { rasterizer, calls } = fake({ hang });
-			const result = rasterizer.renderFirstPage(minimalValidPdf);
+			const result = rasterizer.rasterize(minimalValidPdf);
 			const assertion = expect(result).rejects.toThrow(/timed out/i);
 			await vi.waitFor(() => expect(calls.at(-1)?.command).toBe(hang));
 			await vi.advanceTimersByTimeAsync(30_000);
@@ -250,11 +244,8 @@ trailer << /Size 4 /Root 1 0 R >>
 				}
 				return result;
 			});
-			await expect(rasterizer.renderFirstPage(pdf, dpi)).resolves.toMatchObject({
-				widthPixels: width,
-				heightPixels: height,
-				dpi,
-			});
+			const rendered = await rasterizer.rasterize(pdf, dpi);
+			expect(pngDims(rendered)).toEqual({ widthPixels: width, heightPixels: height });
 			await cleaned(calls);
 		},
 	);
@@ -263,13 +254,11 @@ trailer << /Size 4 /Root 1 0 R >>
 		// Two rounded endpoints allow 200 x 300100, exceeding 50 million;
 		// allowing only one endpoint would predict 150 x 300050, incorrectly below the cap.
 		const { rasterizer, calls } = fake({ info: info(1, "-10.00 -20.00 -9.99 10.00") });
-		await expect(rasterizer.renderFirstPage(minimalValidPdf, 720_000)).rejects.toThrow(
-			/pixel|limit/i,
-		);
+		await expect(rasterizer.rasterize(minimalValidPdf, 720_000)).rejects.toThrow(/pixel|limit/i);
 		expect(calls.map((c) => c.command)).toEqual(["pdfinfo"]);
 		await cleaned(calls);
 	});
-	it("uses full MediaBox, rotation and total page count with real Poppler", async () => {
+	it("uses full MediaBox and rotation with real Poppler", async () => {
 		const pdf = Buffer.from(`%PDF-1.4
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
 2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
@@ -278,27 +267,17 @@ trailer << /Size 4 /Root 1 0 R >>
 trailer << /Size 5 /Root 1 0 R >>
 %%EOF`);
 		const rasterizer = new PdfRasterizer(promisify(execFile));
-		expect(await rasterizer.inspect(pdf)).toEqual({
-			pageCount: 2,
-			widthPoints: 36,
-			heightPoints: 72,
-		});
-		expect(await rasterizer.renderFirstPage(pdf)).toMatchObject({
+		expect(pngDims(await rasterizer.rasterize(pdf))).toEqual({
 			widthPixels: 300,
 			heightPixels: 600,
 		});
 	});
 	it("renders a real synthetic PDF with Poppler and measures actual PNG dimensions", async () => {
 		const rasterizer = new PdfRasterizer(promisify(execFile));
-		expect(await rasterizer.inspect(minimalValidPdf)).toEqual({
-			pageCount: 1,
-			widthPoints: 100,
-			heightPoints: 100,
-		});
-		const result = await rasterizer.renderFirstPage(minimalValidPdf, 150);
-		expect(result).toMatchObject({ widthPixels: 209, heightPixels: 209, dpi: 150 });
-		expect(Buffer.from(result.pngBytes).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
-		await expect(rasterizer.inspect(Buffer.from("%PDF corrupt"))).rejects.toThrow();
+		const result = await rasterizer.rasterize(minimalValidPdf, 150);
+		expect(pngDims(result)).toEqual({ widthPixels: 209, heightPixels: 209 });
+		expect(result.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+		await expect(rasterizer.rasterize(Buffer.from("%PDF corrupt"))).rejects.toThrow();
 	});
 
 	it("extracts normalized Page-1 text via pdftotext, truncates at 16000 chars, and handles empty/errors", async () => {
@@ -310,23 +289,23 @@ trailer << /Size 5 /Root 1 0 R >>
 			expect(args.at(-1)).toBe("-");
 			return { stdout: "LOBIYA MASALA\r\nDAL METHI  \r\n", stderr: "" };
 		});
-		const extracted = await okRasterizer.extractFirstPageText(minimalValidPdf);
+		const extracted = await okRasterizer.extractText(minimalValidPdf);
 		expect(extracted).toBe("LOBIYA MASALA\nDAL METHI");
 		expect(await fs.stat(path.dirname(calls[0].args.at(-2)!)).catch(() => null)).toBeNull();
 
 		const blankRasterizer = new PdfRasterizer(async () => ({ stdout: "  \r\n ", stderr: "" }));
-		await expect(blankRasterizer.extractFirstPageText(minimalValidPdf)).resolves.toBeNull();
+		await expect(blankRasterizer.extractText(minimalValidPdf)).resolves.toBeNull();
 
 		const longRasterizer = new PdfRasterizer(async () => ({
 			stdout: "A".repeat(20_000),
 			stderr: "",
 		}));
-		const truncated = await longRasterizer.extractFirstPageText(minimalValidPdf);
+		const truncated = await longRasterizer.extractText(minimalValidPdf);
 		expect(truncated?.length).toBe(16_000);
 
 		const failingRasterizer = new PdfRasterizer(async () => {
 			throw new Error("pdftotext failed");
 		});
-		await expect(failingRasterizer.extractFirstPageText(minimalValidPdf)).resolves.toBeNull();
+		await expect(failingRasterizer.extractText(minimalValidPdf)).resolves.toBeNull();
 	});
 });

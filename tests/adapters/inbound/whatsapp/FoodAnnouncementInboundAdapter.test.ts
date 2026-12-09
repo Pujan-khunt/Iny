@@ -10,12 +10,14 @@ import { PostgresMessInboxAdapter } from "../../../../src/adapters/outbound/mess
 import { messInbox } from "../../../../src/adapters/outbound/mess/postgres/schema";
 import { InMemoryToolRegistry } from "../../../../src/adapters/outbound/tool-registry/InMemoryToolRegistry";
 import type { DialogueTurnRepositoryPort } from "../../../../src/core/ports/DialogueTurnRepositoryPort";
-import type { LLMPort } from "../../../../src/core/ports/LLMPort";
+import type { ChatLLMPort } from "../../../../src/core/ports/ChatLLMPort";
 import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 import type { MessageFeedbackPort } from "../../../../src/core/ports/MessageFeedbackPort";
 import type { MessInboxPort } from "../../../../src/core/ports/MessInboxPort";
+import type { PromptRegistryPort } from "../../../../src/core/ports/PromptRegistryPort";
 import type { UserIdentityPort } from "../../../../src/core/ports/UserIdentityPort";
 import { AgentLoop } from "../../../../src/core/services/AgentLoop";
+import { ConversationContextLoader } from "../../../../src/core/services/ConversationContextLoader";
 import { HandleInboundMessNotice } from "../../../../src/core/use-cases/HandleInboundMessNotice";
 import { HandleIncomingUserMessage } from "../../../../src/core/use-cases/HandleIncomingUserMessage";
 import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
@@ -45,9 +47,8 @@ describe("FoodAnnouncementInboundAdapter", () => {
 
 	function createUseCaseSpy() {
 		const inbox: MessInboxPort = {
-			enqueueJob: vi.fn().mockResolvedValue("msg-id"),
+			addJob: vi.fn().mockResolvedValue("msg-id"),
 			claimNextJob: vi.fn().mockResolvedValue(null),
-			recoverStaleProcessingJobs: vi.fn().mockResolvedValue({ requeued: 0, failed: 0 }),
 		};
 		const useCase = new HandleInboundMessNotice(inbox, createMockLogger());
 		vi.spyOn(useCase, "onNewMessage");
@@ -217,7 +218,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 	});
 
 	describe("handle", () => {
-		it("downloads media and enqueues EnqueueMessJobParams for document messages", async () => {
+		it("downloads media and enqueues NewMessJob for document messages", async () => {
 			const useCase = createUseCaseSpy();
 			const mockLogger = createMockLogger();
 			const adapter = createAdapter(useCase, mockLogger);
@@ -265,7 +266,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 			});
 		});
 
-		it("downloads media and enqueues EnqueueMessJobParams for image messages", async () => {
+		it("downloads media and enqueues NewMessJob for image messages", async () => {
 			const useCase = createUseCaseSpy();
 			const mockLogger = createMockLogger();
 			const adapter = createAdapter(useCase, mockLogger);
@@ -300,7 +301,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 			});
 		});
 
-		it("passes mediaBuffer and mediaMimeType as null for text messages", async () => {
+		it("skips media download and omits media fields for text messages", async () => {
 			const useCase = createUseCaseSpy();
 			const mockLogger = createMockLogger();
 			const adapter = createAdapter(useCase, mockLogger);
@@ -329,8 +330,6 @@ describe("FoodAnnouncementInboundAdapter", () => {
 				senderJid: "919876543210@s.whatsapp.net",
 				messageType: "text",
 				textBody: "Lunch is ready",
-				mediaBuffer: null,
-				mediaMimeType: null,
 				sentAt: new Date(1793491200000),
 			});
 		});
@@ -359,11 +358,11 @@ describe("FoodAnnouncementInboundAdapter", () => {
 				"Food announcement media download returned no content",
 			);
 			expect(useCase.onNewMessage).not.toHaveBeenCalled();
-			expect(mockLogger.error).toHaveBeenCalledWith(
-				"Food announcement handling failed",
-				expect.any(Error),
-				{ messageId: "food-fail-1", phase: "download" },
-			);
+			expect(mockLogger.error).toHaveBeenCalledWith("Food announcement handling failed", {
+				error: expect.any(Error),
+				messageId: "food-fail-1",
+				phase: "download",
+			});
 		});
 	});
 });
@@ -416,26 +415,34 @@ describe("WhatsApp food router integration through PostgresMessInboxAdapter", ()
 			sendReadReceipt: async () => {},
 			sendTypingIndicator: async () => {},
 			sendReaction: async () => {},
+			clearReaction: async () => {},
 		};
-		const llm: LLMPort = {
-			generateResponse: async () => ({ type: "text", content: "DM response" }),
+		const llm: ChatLLMPort = {
+			completeChat: async () => ({ type: "text", content: "DM response" }),
 		};
 		const turns: DialogueTurnRepositoryPort = {
 			saveTurn: async () => {},
 			getRecentTurns: async () => [],
-			clearHistory: async () => {},
 		};
 		const userIdentity: UserIdentityPort = {
 			findOrCreateUser: vi.fn().mockResolvedValue(1),
 			getDefaultVendor: vi.fn().mockResolvedValue(null),
 			setDefaultVendor: vi.fn(),
 		};
+		const promptRegistry: PromptRegistryPort = {
+			getPrompt: vi.fn().mockResolvedValue({
+				id: 1,
+				promptText: "Test assistant",
+				version: 1,
+				sha256: "sha-agent-system",
+			}),
+		};
 		const directUseCase = new HandleIncomingUserMessage(
 			sender,
 			feedback,
 			turns,
-			{ retrieveContext: async () => [] },
-			new AgentLoop(llm, registry, { systemPrompt: "Test assistant" }),
+			new ConversationContextLoader(turns, logger),
+			new AgentLoop(llm, registry, promptRegistry),
 			registry,
 			logger,
 		);
@@ -528,11 +535,11 @@ describe("WhatsApp food router integration through PostgresMessInboxAdapter", ()
 
 		await router.handleUpsert({ type: "notify", messages: [message] });
 		expect(await db.select().from(messInbox)).toHaveLength(0);
-		expect(logger.error).toHaveBeenCalledWith(
-			"Food announcement handling failed",
-			expect.any(Error),
-			{ messageId: "media", phase: "download" },
-		);
+		expect(logger.error).toHaveBeenCalledWith("Food announcement handling failed", {
+			error: expect.any(Error),
+			messageId: "media",
+			phase: "download",
+		});
 
 		await router.handleUpsert({ type: "notify", messages: [message] });
 		const rows = await db.select().from(messInbox);

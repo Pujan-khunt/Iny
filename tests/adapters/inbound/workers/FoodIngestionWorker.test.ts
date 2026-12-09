@@ -24,8 +24,7 @@ describe("FoodIngestionWorker", () => {
 
 		inbox = {
 			claimNextJob: vi.fn().mockResolvedValue(null),
-			enqueueJob: vi.fn(),
-			recoverStaleProcessingJobs: vi.fn().mockResolvedValue({ requeued: 0, failed: 0 }),
+			addJob: vi.fn(),
 		};
 
 		ingestMessMessage = {
@@ -109,10 +108,9 @@ describe("FoodIngestionWorker", () => {
 		worker.start();
 
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(logger.error).toHaveBeenCalledWith(
-			"Food ingestion worker execution failed",
-			unexpectedError,
-		);
+		expect(logger.error).toHaveBeenCalledWith("Food ingestion worker execution failed", {
+			error: unexpectedError,
+		});
 
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(ingestMessMessage.execute).toHaveBeenCalledTimes(2);

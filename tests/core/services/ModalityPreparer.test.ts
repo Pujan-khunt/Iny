@@ -6,10 +6,7 @@ import type {
 	TextMessInboxJob,
 } from "../../../src/core/entities/MessInboxJob";
 import { createPipelineContext } from "../../../src/core/services/PipelineContext";
-import type {
-	PdfRasterizationPort,
-	PdfPageRender,
-} from "../../../src/core/ports/PdfRasterizationPort";
+import type { PdfRasterizationPort } from "../../../src/core/ports/PdfRasterizationPort";
 
 function createJob(
 	overrides: Partial<TextMessInboxJob> | Partial<MediaMessInboxJob> = {},
@@ -39,14 +36,8 @@ function createJob(
 
 function createMockRasterizer(overrides: Partial<PdfRasterizationPort> = {}): PdfRasterizationPort {
 	return {
-		inspect: vi.fn(),
-		renderFirstPage: vi.fn().mockResolvedValue({
-			pngBytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-			widthPixels: 800,
-			heightPixels: 600,
-			dpi: 300,
-			elapsedMs: 25,
-		} satisfies PdfPageRender),
+		rasterize: vi.fn().mockResolvedValue(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+		extractText: vi.fn().mockResolvedValue(null),
 		...overrides,
 	};
 }
@@ -68,7 +59,7 @@ describe("ModalityPreparer", () => {
 			"  Breakfast: Poha \r\n Lunch: Rice and Dal \r\n Dinner: Roti  \r\n",
 		);
 		expect(ctx.rasterizedPages).toEqual([]);
-		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+		expect(rasterizer.rasterize).not.toHaveBeenCalled();
 	});
 
 	it("leaves null text body as null for text message without throwing", async () => {
@@ -85,7 +76,7 @@ describe("ModalityPreparer", () => {
 		expect(ctx.normalizedTextBody).toBeNull();
 		expect(ctx.job.textBody).toBeNull();
 		expect(ctx.rasterizedPages).toEqual([]);
-		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+		expect(rasterizer.rasterize).not.toHaveBeenCalled();
 	});
 
 	it("normalizes caption and directly places image buffer into rasterizedPages", async () => {
@@ -105,7 +96,7 @@ describe("ModalityPreparer", () => {
 		expect(ctx.normalizedTextBody).toBe("Special Dinner Menu");
 		expect(ctx.rasterizedPages).toHaveLength(1);
 		expect(ctx.rasterizedPages[0]).toBe(imageBuffer);
-		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+		expect(rasterizer.rasterize).not.toHaveBeenCalled();
 	});
 
 	it("handles image message without textBody caption", async () => {
@@ -124,7 +115,7 @@ describe("ModalityPreparer", () => {
 
 		expect(ctx.job.textBody).toBeNull();
 		expect(ctx.rasterizedPages).toEqual([imageBuffer]);
-		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+		expect(rasterizer.rasterize).not.toHaveBeenCalled();
 	});
 
 	it("rasterizes PDF message at 300 DPI and stores rendered PNG buffer", async () => {
@@ -142,8 +133,8 @@ describe("ModalityPreparer", () => {
 		await preparer.prepare(ctx);
 
 		expect(ctx.normalizedTextBody).toBe("Weekly mess schedule");
-		expect(rasterizer.renderFirstPage).toHaveBeenCalledTimes(1);
-		expect(rasterizer.renderFirstPage).toHaveBeenCalledWith(pdfBuffer, 300, undefined);
+		expect(rasterizer.rasterize).toHaveBeenCalledTimes(1);
+		expect(rasterizer.rasterize).toHaveBeenCalledWith(pdfBuffer, 300, undefined);
 		expect(ctx.rasterizedPages).toHaveLength(1);
 		expect(Buffer.isBuffer(ctx.rasterizedPages[0])).toBe(true);
 		expect(ctx.rasterizedPages[0]).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
@@ -163,22 +154,16 @@ describe("ModalityPreparer", () => {
 		const ctx = createPipelineContext(job);
 
 		await expect(preparer.prepare(ctx, controller.signal)).rejects.toThrow();
-		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+		expect(rasterizer.rasterize).not.toHaveBeenCalled();
 	});
 
 	it("propagates cancellation if aborted while rasterizing PDF", async () => {
 		const controller = new AbortController();
 		const rasterizer = createMockRasterizer({
-			renderFirstPage: vi.fn().mockImplementation((_buf, _dpi, signal) => {
+			rasterize: vi.fn().mockImplementation((_buf, _dpi, signal) => {
 				controller.abort();
 				signal?.throwIfAborted();
-				return Promise.resolve({
-					pngBytes: new Uint8Array([1, 2, 3]),
-					widthPixels: 100,
-					heightPixels: 100,
-					dpi: 300,
-					elapsedMs: 5,
-				});
+				return Promise.resolve(Buffer.from([1, 2, 3]));
 			}),
 		});
 		const preparer = new ModalityPreparer(rasterizer);
@@ -209,12 +194,12 @@ describe("ModalityPreparer", () => {
 		expect(ctx.normalizedTextBody).toBe("Voice note caption");
 		expect(ctx.rasterizedPages).toEqual([]);
 		expect(ctx.extractedPdfText).toBeNull();
-		expect(rasterizer.renderFirstPage).not.toHaveBeenCalled();
+		expect(rasterizer.rasterize).not.toHaveBeenCalled();
 	});
 
-	it("populates extractedPdfText for PDF media when extractFirstPageText is supported", async () => {
+	it("populates extractedPdfText for PDF media when extractText is supported", async () => {
 		const rasterizer = createMockRasterizer({
-			extractFirstPageText: vi.fn().mockResolvedValue("LOBIYA MASALA\nDAL METHI"),
+			extractText: vi.fn().mockResolvedValue("LOBIYA MASALA\nDAL METHI"),
 		});
 		const preparer = new ModalityPreparer(rasterizer);
 		const pdfBuffer = Buffer.from("%PDF-1.4");
@@ -230,6 +215,6 @@ describe("ModalityPreparer", () => {
 
 		expect(ctx.rasterizedPages).toHaveLength(1);
 		expect(ctx.extractedPdfText).toBe("LOBIYA MASALA\nDAL METHI");
-		expect(rasterizer.extractFirstPageText).toHaveBeenCalledWith(pdfBuffer, undefined);
+		expect(rasterizer.extractText).toHaveBeenCalledWith(pdfBuffer, undefined);
 	});
 });

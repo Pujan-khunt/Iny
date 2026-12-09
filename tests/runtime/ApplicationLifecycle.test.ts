@@ -38,7 +38,6 @@ function createTestLifecycle(overrides: TestLifecycleOverrides = {}) {
 		error: vi.fn(),
 		fatal: vi.fn(),
 		child: vi.fn(),
-		flush,
 	} satisfies LoggerPort;
 
 	const exit = vi.fn();
@@ -50,6 +49,7 @@ function createTestLifecycle(overrides: TestLifecycleOverrides = {}) {
 		startupSteps,
 		shutdownSteps,
 		exit,
+		flushLogs: flush,
 		shutdownSignals: overrides.shutdownSignals,
 		fatalEvents: overrides.fatalEvents,
 		processEmitter: overrides.processEmitter,
@@ -232,8 +232,12 @@ describe("ApplicationLifecycle", () => {
 
 			await lifecycle.shutdown("SIGTERM", 2);
 
-			expect(logger.error).toHaveBeenCalledWith("Shutdown step failed: sync-boom", syncFailure);
-			expect(logger.error).toHaveBeenCalledWith("Shutdown step failed: async-boom", asyncFailure);
+			expect(logger.error).toHaveBeenCalledWith("Shutdown step failed: sync-boom", {
+				error: syncFailure,
+			});
+			expect(logger.error).toHaveBeenCalledWith("Shutdown step failed: async-boom", {
+				error: asyncFailure,
+			});
 			expect(finalCleanup).toHaveBeenCalledTimes(1);
 			expect(exit).toHaveBeenCalledExactlyOnceWith(2);
 		});
@@ -246,10 +250,9 @@ describe("ApplicationLifecycle", () => {
 
 			await lifecycle.fatal("startup", "plain string failure");
 
-			expect(logger.fatal).toHaveBeenCalledWith(
-				"Fatal error (startup)",
-				expect.objectContaining({ message: "plain string failure" }),
-			);
+			expect(logger.fatal).toHaveBeenCalledWith("Fatal error (startup)", {
+				error: expect.objectContaining({ message: "plain string failure" }),
+			});
 			expect(cleanupRun).toHaveBeenCalledTimes(1);
 			expect(exit).toHaveBeenCalledExactlyOnceWith(1);
 		});
@@ -260,7 +263,9 @@ describe("ApplicationLifecycle", () => {
 
 			await lifecycle.fatal("Uncaught exception", originalError);
 
-			expect(logger.fatal).toHaveBeenCalledWith("Fatal error (Uncaught exception)", originalError);
+			expect(logger.fatal).toHaveBeenCalledWith("Fatal error (Uncaught exception)", {
+				error: originalError,
+			});
 			expect(exit).toHaveBeenCalledExactlyOnceWith(1);
 		});
 	});
@@ -302,10 +307,9 @@ describe("ApplicationLifecycle", () => {
 			await vi.waitFor(() => {
 				expect(exit).toHaveBeenCalledWith(1);
 			});
-			expect(logger.fatal).toHaveBeenCalledWith(
-				"Fatal error (Custom rejection)",
-				expect.objectContaining({ message: "bad promise" }),
-			);
+			expect(logger.fatal).toHaveBeenCalledWith("Fatal error (Custom rejection)", {
+				error: expect.objectContaining({ message: "bad promise" }),
+			});
 
 			expect(fakeProcess.listenerCount("unhandledRejection")).toBe(0);
 		});

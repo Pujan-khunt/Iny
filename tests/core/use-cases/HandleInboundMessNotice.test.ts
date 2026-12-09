@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { HandleInboundMessNotice } from "../../../src/core/use-cases/HandleInboundMessNotice";
-import type { MessInboxPort, EnqueueMessJobParams } from "../../../src/core/ports/MessInboxPort";
+import type { MessInboxPort, NewMessJob } from "../../../src/core/ports/MessInboxPort";
 import type { LoggerPort } from "../../../src/core/ports/LoggerPort";
 
 describe("HandleInboundMessNotice", () => {
@@ -8,7 +8,7 @@ describe("HandleInboundMessNotice", () => {
 	let logger: LoggerPort;
 	let handler: HandleInboundMessNotice;
 
-	const samplePayload: EnqueueMessJobParams = {
+	const samplePayload: NewMessJob = {
 		messageId: "msg-123",
 		senderJid: "sender@s.whatsapp.net",
 		messageType: "text",
@@ -19,8 +19,7 @@ describe("HandleInboundMessNotice", () => {
 	beforeEach(() => {
 		inbox = {
 			claimNextJob: vi.fn(),
-			enqueueJob: vi.fn().mockResolvedValue("job-1"),
-			recoverStaleProcessingJobs: vi.fn().mockResolvedValue({ requeued: 0, failed: 0 }),
+			addJob: vi.fn().mockResolvedValue("job-1"),
 		};
 		logger = {
 			debug: vi.fn(),
@@ -37,7 +36,7 @@ describe("HandleInboundMessNotice", () => {
 	it("enqueues new job, logs, and returns messageId on onNewMessage", async () => {
 		const result = await handler.onNewMessage(samplePayload);
 
-		expect(inbox.enqueueJob).toHaveBeenCalledWith(samplePayload);
+		expect(inbox.addJob).toHaveBeenCalledWith(samplePayload);
 		expect(logger.info).toHaveBeenCalledWith(
 			expect.stringContaining("Enqueuing new mess job"),
 			expect.objectContaining({ messageId: "msg-123" }),

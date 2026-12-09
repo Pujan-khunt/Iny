@@ -5,15 +5,17 @@
 
 import { and, asc, eq, gte, lt } from "drizzle-orm";
 import type { MessInboxJob } from "../../../../core/entities/MessInboxJob";
-import {
-	EnqueueMessJobParams,
-	MessInboxPort,
-	StaleJobRecoveryResult,
-} from "../../../../core/ports/MessInboxPort";
+import type { MessInboxPort, NewMessJob } from "../../../../core/ports/MessInboxPort";
 import type { Database } from "../../databaseSchemas";
 import { messInbox } from "./schema";
 
 type MessInboxRow = typeof messInbox.$inferSelect;
+
+/** Summary of orphaned `"processing"` rows recovered on worker startup. */
+export interface StaleJobRecoveryResult {
+	readonly requeued: number;
+	readonly failed: number;
+}
 
 /** PostgreSQL implementation of `MessInboxPort` backed by the `mess_inbox` table. */
 export class PostgresMessInboxAdapter implements MessInboxPort {
@@ -24,21 +26,34 @@ export class PostgresMessInboxAdapter implements MessInboxPort {
 	 * Duplicate deliveries are ignored via `ON CONFLICT DO NOTHING` so queued, processing,
 	 * or completed jobs are never reset by duplicate WhatsApp upsert events.
 	 */
-	async enqueueJob(job: EnqueueMessJobParams): Promise<string> {
-		const isText = job.messageType === "text";
+	async addJob(job: NewMessJob): Promise<string> {
 		await this.db
 			.insert(messInbox)
-			.values({
-				id: job.messageId,
-				sender: job.senderJid,
-				sentAt: job.sentAt,
-				messageType: job.messageType,
-				textBody: job.textBody ?? null,
-				mediaBuffer: isText ? null : (job.mediaBuffer ?? null),
-				mediaMimeType: isText ? null : (job.mediaMimeType ?? null),
-				status: "queued",
-				attemptCount: 0,
-			})
+			.values(
+				job.messageType === "text"
+					? {
+							id: job.messageId,
+							sender: job.senderJid,
+							sentAt: job.sentAt,
+							messageType: "text",
+							textBody: job.textBody,
+							mediaBuffer: null,
+							mediaMimeType: null,
+							status: "queued",
+							attemptCount: 0,
+						}
+					: {
+							id: job.messageId,
+							sender: job.senderJid,
+							sentAt: job.sentAt,
+							messageType: "media",
+							textBody: job.textBody ?? null,
+							mediaBuffer: job.mediaBuffer,
+							mediaMimeType: job.mediaMimeType,
+							status: "queued",
+							attemptCount: 0,
+						},
+			)
 			.onConflictDoNothing({ target: messInbox.id });
 
 		return job.messageId;

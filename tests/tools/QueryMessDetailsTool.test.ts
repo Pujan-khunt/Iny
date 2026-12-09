@@ -34,10 +34,13 @@ describe("QueryMessDetailsTool", () => {
 		expect(tool.name).toBe("query_mess_details");
 		expect(tool.description).toBeDefined();
 
-		const result = await tool.execute({
-			mealDate: "2026-10-08",
-			mealSlot: "lunch",
-		});
+		const result = await tool.execute(
+			{
+				mealDate: "2026-10-08",
+				mealSlot: "lunch",
+			},
+			{ userId: 1 },
+		);
 
 		expect(result.isTerminal).toBe(false);
 		expect(result.content).toBe(JSON.stringify(sampleResolved));
@@ -52,9 +55,12 @@ describe("QueryMessDetailsTool", () => {
 		const fixedNow = new Date("2026-10-08T06:30:00Z"); // 12:00 PM IST on 2026-10-08
 		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
 
-		const result = await tool.execute({
-			mealSlot: "dinner",
-		});
+		const result = await tool.execute(
+			{
+				mealSlot: "dinner",
+			},
+			{ userId: 1 },
+		);
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -67,11 +73,14 @@ describe("QueryMessDetailsTool", () => {
 	it("passes vendor filter when provided", async () => {
 		const tool = new QueryMessDetailsTool(mockMessRepo);
 
-		await tool.execute({
-			mealDate: "2026-10-08",
-			mealSlot: "lunch",
-			vendor: "cheftalk_regular",
-		});
+		await tool.execute(
+			{
+				mealDate: "2026-10-08",
+				mealSlot: "lunch",
+				vendor: "cheftalk_regular",
+			},
+			{ userId: 1 },
+		);
 
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 			mealDate: "2026-10-08",
@@ -84,7 +93,7 @@ describe("QueryMessDetailsTool", () => {
 		const fixedNow = new Date("2026-10-08T06:30:00Z");
 		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
 
-		const result = await tool.execute({});
+		const result = await tool.execute({}, { userId: 1 });
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -99,9 +108,12 @@ describe("QueryMessDetailsTool", () => {
 		const fixedNow = new Date("2026-10-08T04:30:00Z");
 		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
 
-		const result = await tool.execute({
-			mealSlot: "upcoming",
-		});
+		const result = await tool.execute(
+			{
+				mealSlot: "upcoming",
+			},
+			{ userId: 1 },
+		);
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -116,10 +128,13 @@ describe("QueryMessDetailsTool", () => {
 		const fixedNow = new Date("2026-10-08T09:30:00Z");
 		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
 
-		const result = await tool.execute({
-			mealDate: "2026-10-09",
-			mealSlot: "upcoming",
-		});
+		const result = await tool.execute(
+			{
+				mealDate: "2026-10-09",
+				mealSlot: "upcoming",
+			},
+			{ userId: 1 },
+		);
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({

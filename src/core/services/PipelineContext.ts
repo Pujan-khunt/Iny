@@ -1,6 +1,5 @@
 /**
- * Mutable execution context passed across all stages of the food ingestion pipeline
- * and consumed atomically by `MessAdmissionCommitterPort`.
+ * Mutable execution context passed across stages of the food ingestion pipeline.
  */
 
 import type { MessAnnouncementPayload, MessAnnouncementType } from "../entities/MessAnnouncement";

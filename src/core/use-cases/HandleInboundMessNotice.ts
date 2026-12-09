@@ -3,7 +3,7 @@
  * messages into `MessInboxPort` for asynchronous pipeline execution.
  */
 
-import type { MessInboxPort, EnqueueMessJobParams } from "../ports/MessInboxPort";
+import type { MessInboxPort, NewMessJob } from "../ports/MessInboxPort";
 import type { LoggerPort } from "../ports/LoggerPort";
 
 export class HandleInboundMessNotice {
@@ -18,9 +18,9 @@ export class HandleInboundMessNotice {
 	 * @param payload Message payload for job creation.
 	 * @returns The message identifier of the enqueued job.
 	 */
-	async onNewMessage(payload: EnqueueMessJobParams): Promise<string> {
+	async onNewMessage(payload: NewMessJob): Promise<string> {
 		this.logger.info("Enqueuing new mess job", { messageId: payload.messageId });
-		await this.inbox.enqueueJob(payload);
+		await this.inbox.addJob(payload);
 		return payload.messageId;
 	}
 }

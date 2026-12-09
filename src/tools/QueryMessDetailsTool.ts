@@ -18,7 +18,7 @@ const queryMessDetailsSchema = z.object({
 		.regex(/^\d{4}-\d{2}-\d{2}$/, "Must be ISO YYYY-MM-DD")
 		.optional()
 		.describe(
-			"ISO calendar date in YYYY-MM-DD format. Omit to query current or upcoming meal date.",
+			"ISO calendar date in YYYY-MM-DD format. Provide only for non-today dates; omit for 'today' or generic queries.",
 		),
 	mealSlot: z
 		.enum([...MEAL_SLOTS, "all", "upcoming"])
@@ -29,7 +29,7 @@ const queryMessDetailsSchema = z.object({
 	vendor: vendorSchema
 		.optional()
 		.describe(
-			'Optional vendor caterer: "cheftalk_regular", "cheftalk_jain", or "tcb". Omit to query across all vendors.',
+			'Optional vendor caterer: "cheftalk_regular", "cheftalk_jain", or "tcb". Omit to query across all vendors or when the user asks about "my mess" / "our mess" (includes caller\'s default vendor alongside meals).',
 		),
 });
 
@@ -43,8 +43,7 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 	readonly name = "query_mess_details";
 	readonly description =
 		'Queries raw structured mess meal data (dishes, seating locations, extensions, live substitutions) strictly for specific dietary, ingredient, or comparative questions (e.g. "is there paneer in lunch?", "who is serving chicken today?"). Do NOT use this tool for showing general menus or meal cards (use display_mess_card instead).';
-	readonly schema = queryMessDetailsSchema as typeof queryMessDetailsSchema &
-		Record<string, unknown>;
+	protected readonly schema = queryMessDetailsSchema;
 
 	private readonly userIdentity?: UserIdentityPort;
 	private readonly getCurrentTime: () => Date;
@@ -62,11 +61,11 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 
 	protected async run(
 		args: QueryMessDetailsInput,
-		context?: ToolExecutionContext,
+		context: ToolExecutionContext,
 	): Promise<ToolResult> {
 		const now = this.getCurrentTime();
 		const { targetDate, targetSlot } = this.resolveTarget(args, now);
-		const userDefaultVendor = await this.resolveUserDefaultVendor(context?.userId);
+		const userDefaultVendor = await this.resolveUserDefaultVendor(context.userId);
 
 		const resolved = await this.messRepository.getResolvedMeal({
 			mealDate: targetDate,
@@ -82,8 +81,8 @@ export class QueryMessDetailsTool extends BaseTool<typeof queryMessDetailsSchema
 		};
 	}
 
-	private async resolveUserDefaultVendor(userId?: number): Promise<Vendor | undefined> {
-		if (userId !== undefined && this.userIdentity) {
+	private async resolveUserDefaultVendor(userId: number): Promise<Vendor | undefined> {
+		if (this.userIdentity) {
 			return (await this.userIdentity.getDefaultVendor(userId)) ?? "cheftalk_regular";
 		}
 		return undefined;

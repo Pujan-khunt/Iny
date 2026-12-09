@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { PostgresMessAdmissionCommitterAdapter } from "../../../../../src/adapters/outbound/mess/postgres/PostgresMessAdmissionCommitterAdapter";
+import { PostgresMessIngestionRepository } from "../../../../../src/adapters/outbound/mess/postgres/PostgresMessIngestionRepository";
 import { promptVersions } from "../../../../../src/adapters/outbound/prompt-registry/postgres/schema";
 import {
 	messAnnouncements,
@@ -10,12 +10,11 @@ import {
 	messMeals,
 } from "../../../../../src/adapters/outbound/mess/postgres/schema";
 import type { MessInboxJob } from "../../../../../src/core/entities/MessInboxJob";
-import { createPipelineContext } from "../../../../../src/core/services/PipelineContext";
 import { createPostgresTestDb } from "../../../../helpers/postgresTestDb";
 
-describe("PostgresMessAdmissionCommitterAdapter", () => {
+describe("PostgresMessIngestionRepository", () => {
 	const { db, sqlClient, close } = createPostgresTestDb();
-	const adapter = new PostgresMessAdmissionCommitterAdapter(db);
+	const repository = new PostgresMessIngestionRepository(db);
 	let promptVersionId: number;
 
 	beforeEach(async () => {
@@ -67,7 +66,7 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 		});
 	}
 
-	describe("commitAdmission", () => {
+	describe("accepted_menu & accepted_announcements", () => {
 		it("atomically commits menu: pre-purges old rows, supersedes active slots, inserts active slots, audits, and completes inbox", async () => {
 			const targetWamid = "wamid_menu_test";
 			const job = createJob({ id: targetWamid });
@@ -95,36 +94,48 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 				status: "active",
 			});
 
-			const ctx = createPipelineContext(job);
-			ctx.classification = "menu";
-			ctx.extractedMenu = {
-				vendor: "cheftalk_regular",
-				slots: [
+			await repository.recordOutcome({
+				kind: "accepted_menu",
+				messageId: targetWamid,
+				meals: [
 					{
 						mealDate: "2026-11-21",
 						mealSlot: "lunch",
+						vendor: "cheftalk_regular",
 						items: ["Paneer Butter Masala", "Jeera Rice"],
 					},
-					{ mealDate: "2026-11-21", mealSlot: "dinner", items: ["Aloo Gobi", "Roti"] },
+					{
+						mealDate: "2026-11-21",
+						mealSlot: "dinner",
+						vendor: "cheftalk_regular",
+						items: ["Aloo Gobi", "Roti"],
+					},
 				],
-			};
-			ctx.accumulator.recordStep({
-				stepNumber: 1,
-				stepName: "classify",
-				promptVersionId,
-				model: "deepseek-v4",
-				startedAt: new Date("2026-11-20T10:00:00.000Z"),
-				finishedAt: new Date("2026-11-20T10:00:01.000Z"),
-				cachedPromptTokens: 100,
-				uncachedPromptTokens: 200,
-				reasoningTokens: 50,
-				outputTokens: 50,
-				costUsd: 0.00015,
-				finishReason: "stop",
-				responseContent: '{"kind":"menu"}',
+				audit: {
+					classification: "menu",
+					inputText: job.textBody,
+					startedAt: job.sentAt,
+					totalDurationMs: 1000,
+					totalCostUsd: 0.00015,
+					steps: [
+						{
+							stepNumber: 1,
+							stepName: "classify",
+							promptVersionId,
+							model: "deepseek-v4",
+							startedAt: new Date("2026-11-20T10:00:00.000Z"),
+							finishedAt: new Date("2026-11-20T10:00:01.000Z"),
+							cachedPromptTokens: 100,
+							uncachedPromptTokens: 200,
+							reasoningTokens: 50,
+							outputTokens: 50,
+							costUsd: 0.00015,
+							finishReason: "stop",
+							responseContent: '{"kind":"menu"}',
+						},
+					],
+				},
 			});
-
-			await adapter.commitAdmission(ctx);
 
 			// Verify old row with targetWamid was purged and replaced
 			const staleRows = await db
@@ -194,9 +205,9 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 				details: { changeType: "addition", addedItem: "Gulab Jamun" },
 			});
 
-			const ctx = createPipelineContext(job);
-			ctx.classification = "announcement";
-			ctx.extractedAnnouncements = {
+			await repository.recordOutcome({
+				kind: "accepted_announcements",
+				messageId: targetWamid,
 				announcements: [
 					{
 						announcementType: "meal_swap",
@@ -221,9 +232,15 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 						},
 					},
 				],
-			};
-
-			await adapter.commitAdmission(ctx);
+				audit: {
+					classification: "announcement",
+					inputText: job.textBody,
+					startedAt: job.sentAt,
+					totalDurationMs: 500,
+					totalCostUsd: 0,
+					steps: [],
+				},
+			});
 
 			const announcements = await db
 				.select()
@@ -247,9 +264,9 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 			});
 			await insertInboxRow(job);
 
-			const ctx = createPipelineContext(job);
-			ctx.classification = "announcement";
-			ctx.extractedAnnouncements = {
+			await repository.recordOutcome({
+				kind: "accepted_announcements",
+				messageId: targetWamid,
 				announcements: [
 					{
 						announcementType: "dish_update",
@@ -263,9 +280,15 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 						},
 					},
 				],
-			};
-
-			await adapter.commitAdmission(ctx);
+				audit: {
+					classification: "announcement",
+					inputText: job.textBody,
+					startedAt: job.sentAt,
+					totalDurationMs: 300,
+					totalCostUsd: 0,
+					steps: [],
+				},
+			});
 
 			const announcements = await db
 				.select()
@@ -277,30 +300,40 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 		});
 	});
 
-	describe("commitRejection", () => {
+	describe("rejected", () => {
 		it("commits fast-exit noise rejection: audit outcome rejected and inbox completed", async () => {
 			const targetWamid = "wamid_noise_test";
 			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
-			const ctx = createPipelineContext(job);
-			ctx.classification = "unsupported";
-			ctx.accumulator.recordStep({
-				stepNumber: 1,
-				stepName: "classify",
-				promptVersionId,
-				model: "deepseek-v4",
-				startedAt: new Date("2026-11-20T10:00:00.000Z"),
-				finishedAt: new Date("2026-11-20T10:00:01.000Z"),
-				cachedPromptTokens: 50,
-				uncachedPromptTokens: 100,
-				outputTokens: 20,
-				costUsd: 0.00008,
-				finishReason: "stop",
-				responseContent: '{"kind":"noise"}',
+			await repository.recordOutcome({
+				kind: "rejected",
+				messageId: targetWamid,
+				reason: "Noise message rejected",
+				audit: {
+					classification: "unsupported",
+					inputText: job.textBody,
+					startedAt: job.sentAt,
+					totalDurationMs: 250,
+					totalCostUsd: 0.00008,
+					steps: [
+						{
+							stepNumber: 1,
+							stepName: "classify",
+							promptVersionId,
+							model: "deepseek-v4",
+							startedAt: new Date("2026-11-20T10:00:00.000Z"),
+							finishedAt: new Date("2026-11-20T10:00:01.000Z"),
+							cachedPromptTokens: 50,
+							uncachedPromptTokens: 100,
+							outputTokens: 20,
+							costUsd: 0.00008,
+							finishReason: "stop",
+							responseContent: '{"kind":"noise"}',
+						},
+					],
+				},
 			});
-
-			await adapter.commitRejection(ctx, "Noise message rejected");
 
 			const audits = await db
 				.select()
@@ -324,16 +357,26 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 		});
 	});
 
-	describe("commitTerminalFailure", () => {
+	describe("failed", () => {
 		it("commits unfixable terminal failure with terminal_phase = verify and inbox failed", async () => {
 			const targetWamid = "wamid_fail_unfixable";
 			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
-			const ctx = createPipelineContext(job);
-			ctx.verificationStatus = "unfixable";
-
-			await adapter.commitTerminalFailure(ctx, "Unfixable hallucination error");
+			await repository.recordOutcome({
+				kind: "failed",
+				messageId: targetWamid,
+				terminalPhase: "verify",
+				errorReason: "Unfixable hallucination error",
+				audit: {
+					classification: null,
+					inputText: job.textBody,
+					startedAt: job.sentAt,
+					totalDurationMs: 400,
+					totalCostUsd: 0,
+					steps: [],
+				},
+			});
 
 			const audits = await db
 				.select()
@@ -354,10 +397,20 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 			const job = createJob({ id: targetWamid });
 			await insertInboxRow(job);
 
-			const ctx = createPipelineContext(job);
-			ctx.verificationStatus = null;
-
-			await adapter.commitTerminalFailure(ctx, "Gate validation failed: empty dishes");
+			await repository.recordOutcome({
+				kind: "failed",
+				messageId: targetWamid,
+				terminalPhase: "gate",
+				errorReason: "Gate validation failed: empty dishes",
+				audit: {
+					classification: null,
+					inputText: job.textBody,
+					startedAt: job.sentAt,
+					totalDurationMs: 400,
+					totalCostUsd: 0,
+					steps: [],
+				},
+			});
 
 			const audits = await db
 				.select()
@@ -373,15 +426,17 @@ describe("PostgresMessAdmissionCommitterAdapter", () => {
 		});
 	});
 
-	describe("retryJob", () => {
+	describe("retry", () => {
 		it("updates inbox row status to queued and sets attemptCount without writing audits", async () => {
 			const targetWamid = "wamid_retry_test";
 			const job = createJob({ id: targetWamid, attemptCount: 2 });
 			await insertInboxRow(job);
 
-			const ctx = createPipelineContext(job);
-
-			await adapter.retryJob(ctx);
+			await repository.recordOutcome({
+				kind: "retry",
+				messageId: targetWamid,
+				attemptCount: 2,
+			});
 
 			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
 			expect(inbox[0]?.status).toBe("queued");

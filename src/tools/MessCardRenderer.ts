@@ -6,9 +6,34 @@ import {
 	MessMealLocationDetail,
 	ResolvedMealInfo,
 	isMealEnded,
-} from "../../../../core/entities/MessMeal";
-import { getISTISODate, shiftISODate, formatNaturalDate } from "../../../../core/utils/Temporal";
-import { MessCardPresenterPort } from "../../../../core/ports/MessCardPresenterPort";
+} from "../core/entities/MessMeal";
+import { formatNaturalDate } from "../core/utils/Temporal";
+
+export interface RenderMultiVendorSlotDigestParams {
+	readonly info: ResolvedMealInfo;
+	readonly now: Date;
+}
+
+export interface RenderSingleVendorSlotDetailParams {
+	readonly info: ResolvedMealInfo;
+	readonly vendor: Vendor;
+	readonly now: Date;
+	readonly userDefaultVendor?: Vendor;
+}
+
+export interface RenderSingleVendorFullDayDigestParams {
+	readonly info: ResolvedMealInfo;
+	readonly vendor: Vendor;
+	readonly now: Date;
+}
+
+export interface RenderEmptyNoticeParams {
+	readonly mealDate: string;
+	readonly now: Date;
+	readonly vendor?: Vendor;
+	readonly mealSlot?: MealSlot;
+	readonly activeUpdates?: readonly MessMealChange[];
+}
 
 export const VENDOR_DISPLAY_NAMES: Record<Vendor, string> = {
 	cheftalk_regular: "Cheftalk",
@@ -61,51 +86,6 @@ export function sanitizeWhatsAppText(input: string): string {
 }
 
 /**
- * Formats a calendar date 'YYYY-MM-DD' into relative date with IST day and month:
- * - 'Today, Fri, 6 Nov'
- * - 'Tomorrow, Sat, 7 Nov'
- * - 'Yesterday, Thu, 5 Nov'
- * - 'Sun, 8 Nov' (fallback)
- */
-export function formatDateIST(dateStr: string, now: Date = new Date()): string {
-	const [y, m, d] = dateStr.split("-").map(Number);
-	const date = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-	const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-	const months = [
-		"Jan",
-		"Feb",
-		"Mar",
-		"Apr",
-		"May",
-		"Jun",
-		"Jul",
-		"Aug",
-		"Sep",
-		"Oct",
-		"Nov",
-		"Dec",
-	];
-	const weekday = weekdays[date.getUTCDay()];
-	const month = months[date.getUTCMonth()];
-	const day = date.getUTCDate();
-
-	const todayIST = getISTISODate(now);
-	const tomorrowIST = shiftISODate(todayIST, 1);
-	const yesterdayIST = shiftISODate(todayIST, -1);
-
-	let prefix = "";
-	if (dateStr === todayIST) {
-		prefix = "Today, ";
-	} else if (dateStr === tomorrowIST) {
-		prefix = "Tomorrow, ";
-	} else if (dateStr === yesterdayIST) {
-		prefix = "Yesterday, ";
-	}
-
-	return `${prefix}${weekday}, ${day} ${month}`;
-}
-
-/**
  * Formats standard card header with optional (Ended) tag and date on a new line.
  */
 export function formatCardHeader(
@@ -114,7 +94,7 @@ export function formatCardHeader(
 	isEnded: boolean,
 	now: Date = new Date(),
 ): string {
-	const formattedDate = formatDateIST(dateStr, now);
+	const formattedDate = formatNaturalDate(dateStr, now);
 	const endedTag = isEnded ? " *(Ended)*" : "";
 	return `🍽️ *${title}*${endedTag}\n📅 ${formattedDate}`;
 }
@@ -257,12 +237,12 @@ export function renderLocationSection(
 /**
  * Quadrant 1 & 3: Multi-Vendor Slot Digest.
  */
-export function renderMultiVendorSlotDigest(
-	info: ResolvedMealInfo,
-	hasEnded: boolean,
-	now: Date = new Date(),
-): string {
+export function renderMultiVendorSlotDigest({
+	info,
+	now,
+}: RenderMultiVendorSlotDigestParams): string {
 	const slotName = info.mealSlot ? (SLOT_DISPLAY_NAMES[info.mealSlot] ?? "Meal") : "Meal";
+	const hasEnded = info.mealSlot ? isMealEnded(info.mealDate, info.mealSlot, now) : false;
 	const header = formatCardHeader(`${slotName} Menu`, info.mealDate, hasEnded, now);
 	const banners = [
 		renderActiveUpdatesBanner(info.mealChanges),
@@ -317,15 +297,15 @@ function renderFullDayVendorSlots(info: ResolvedMealInfo, vendor: Vendor, now: D
 /**
  * Quadrant 2: Single-Vendor Slot Detail.
  */
-export function renderSingleVendorSlotDetail(
-	info: ResolvedMealInfo,
-	vendor: Vendor,
-	hasEnded: boolean,
-	userDefaultVendor?: Vendor,
-	now: Date = new Date(),
-): string {
+export function renderSingleVendorSlotDetail({
+	info,
+	vendor,
+	now,
+	userDefaultVendor,
+}: RenderSingleVendorSlotDetailParams): string {
 	const slotName = info.mealSlot ? (SLOT_DISPLAY_NAMES[info.mealSlot] ?? "Meal") : "Meal";
 	const vendorName = VENDOR_DISPLAY_NAMES[vendor] ?? vendor;
+	const hasEnded = info.mealSlot ? isMealEnded(info.mealDate, info.mealSlot, now) : false;
 	const header = formatCardHeader(`${vendorName} ${slotName}`, info.mealDate, hasEnded, now);
 	const sections: string[] = [buildVendorHeaderBlock(info, vendor, header)];
 
@@ -350,11 +330,11 @@ export function renderSingleVendorSlotDetail(
 /**
  * Quadrant 4: Single-Vendor Full-Day Digest.
  */
-export function renderSingleVendorFullDayDigest(
-	info: ResolvedMealInfo,
-	vendor: Vendor,
-	now: Date,
-): string {
+export function renderSingleVendorFullDayDigest({
+	info,
+	vendor,
+	now,
+}: RenderSingleVendorFullDayDigestParams): string {
 	const vendorName = VENDOR_DISPLAY_NAMES[vendor] ?? vendor;
 	const header = formatCardHeader(`${vendorName} Full Day Menu`, info.mealDate, false, now);
 	const sections: string[] = [
@@ -373,24 +353,17 @@ export function renderSingleVendorFullDayDigest(
 /**
  * Formats a user-facing notice when no menu data is available for a queried date, vendor, and slot.
  */
-export function renderEmptyNotice(
-	date: string,
-	vendor?: Vendor,
-	slot?: MealSlot,
-	now: Date = new Date(),
-	activeUpdates?: readonly MessMealChange[],
-): string {
+export function renderEmptyNotice({
+	mealDate,
+	now,
+	vendor,
+	mealSlot,
+	activeUpdates,
+}: RenderEmptyNoticeParams): string {
 	const vendorLabel = vendor ? (VENDOR_DISPLAY_NAMES[vendor] ?? vendor) : "the mess";
-	const slotLabel = slot ? ` ${slot}` : "";
-	const formattedDate = formatNaturalDate(date, now);
+	const slotLabel = mealSlot ? ` ${mealSlot}` : "";
+	const formattedDate = formatNaturalDate(mealDate, now);
 	const notice = `ℹ️ No menu data is currently loaded for ${vendorLabel}${slotLabel} on ${formattedDate}.`;
 	const banner = activeUpdates ? renderActiveUpdatesBanner(activeUpdates) : null;
 	return banner ? `${notice}\n\n${banner}` : notice;
 }
-
-export const defaultMessCardPresenter: MessCardPresenterPort = {
-	renderMultiVendorSlotDigest,
-	renderSingleVendorSlotDetail,
-	renderSingleVendorFullDayDigest,
-	renderEmptyNotice,
-};
