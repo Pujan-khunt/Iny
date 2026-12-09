@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { AgentLoop } from "../../../src/core/services/AgentLoop";
 import { ToolRegistryPort } from "../../../src/core/ports/ToolRegistryPort";
-import { LLMPort } from "../../../src/core/ports/LLMPort";
+import type { ChatLLMPort } from "../../../src/core/ports/ChatLLMPort";
+import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 import { LoggerPort } from "../../../src/core/ports/LoggerPort";
 import type { AssistantTextMessage, UserMessage } from "../../../src/core/entities/Message";
 
@@ -15,6 +16,15 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		child: () => mockLogger,
 	};
 
+	const mockPromptRegistry: PromptRegistryPort = {
+		getPrompt: vi.fn().mockResolvedValue({
+			id: 1,
+			promptText: "Test prompt",
+			version: 1,
+			sha256: "sha-agent-system",
+		}),
+	};
+
 	it("short-circuits LLM synthesis when a single terminal tool succeeds", async () => {
 		const mockToolRegistry: ToolRegistryPort = {
 			getToolDefinitions: vi.fn().mockReturnValue([]),
@@ -24,8 +34,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const mockLlm: LLMPort = {
-			generateResponse: vi.fn().mockResolvedValueOnce({
+		const mockLlm: ChatLLMPort = {
+			completeChat: vi.fn().mockResolvedValueOnce({
 				type: "tool_calls",
 				toolCalls: [
 					{
@@ -38,7 +48,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
+		const loop = new AgentLoop(mockLlm, mockToolRegistry, mockPromptRegistry);
 		const userMessage: UserMessage = {
 			id: "user-msg-1",
 			userId: 123,
@@ -49,7 +59,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
-		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(1);
+		expect(mockLlm.completeChat).toHaveBeenCalledTimes(1);
 		expect(result.finalText).toBe("*LUNCH MENU*");
 		expect(result.sessionMessages).toHaveLength(4);
 		expect(result.sessionMessages[0].role).toBe("user");
@@ -73,8 +83,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const mockLlm: LLMPort = {
-			generateResponse: vi.fn().mockResolvedValueOnce({
+		const mockLlm: ChatLLMPort = {
+			completeChat: vi.fn().mockResolvedValueOnce({
 				type: "tool_calls",
 				toolCalls: [
 					{
@@ -93,7 +103,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
+		const loop = new AgentLoop(mockLlm, mockToolRegistry, mockPromptRegistry);
 		const userMessage: UserMessage = {
 			id: "user-msg-2",
 			userId: 123,
@@ -104,7 +114,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
-		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(1);
+		expect(mockLlm.completeChat).toHaveBeenCalledTimes(1);
 		expect(result.finalText).toBe("Output A\n\n---\n\nOutput B");
 		expect(result.sessionMessages).toHaveLength(5); // user, assistantToolCall, toolA, toolB, assistantText
 		expect((result.sessionMessages[4] as AssistantTextMessage).content).toBe(
@@ -126,8 +136,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const mockLlm: LLMPort = {
-			generateResponse: vi
+		const mockLlm: ChatLLMPort = {
+			completeChat: vi
 				.fn()
 				.mockResolvedValueOnce({
 					type: "tool_calls",
@@ -152,7 +162,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 				}),
 		};
 
-		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
+		const loop = new AgentLoop(mockLlm, mockToolRegistry, mockPromptRegistry);
 		const userMessage: UserMessage = {
 			id: "user-msg-3",
 			userId: 123,
@@ -163,7 +173,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
-		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(2);
+		expect(mockLlm.completeChat).toHaveBeenCalledTimes(2);
 		expect(result.finalText).toBe("Encountered a database timeout while fetching details.");
 		expect(
 			(result.sessionMessages[result.sessionMessages.length - 1] as AssistantTextMessage).content,
@@ -184,8 +194,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const mockLlm: LLMPort = {
-			generateResponse: vi
+		const mockLlm: ChatLLMPort = {
+			completeChat: vi
 				.fn()
 				.mockResolvedValueOnce({
 					type: "tool_calls",
@@ -210,7 +220,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 				}),
 		};
 
-		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
+		const loop = new AgentLoop(mockLlm, mockToolRegistry, mockPromptRegistry);
 		const userMessage: UserMessage = {
 			id: "user-msg-4",
 			userId: 123,
@@ -221,7 +231,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
-		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(2);
+		expect(mockLlm.completeChat).toHaveBeenCalledTimes(2);
 		expect(result.finalText).toBe("Here is your lunch menu along with the timings.");
 	});
 
@@ -234,8 +244,8 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 			}),
 		};
 
-		const mockLlm: LLMPort = {
-			generateResponse: vi
+		const mockLlm: ChatLLMPort = {
+			completeChat: vi
 				.fn()
 				.mockResolvedValueOnce({
 					type: "tool_calls",
@@ -261,7 +271,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 				}),
 		};
 
-		const loop = new AgentLoop(mockLlm, mockToolRegistry, { systemPrompt: "Test prompt" });
+		const loop = new AgentLoop(mockLlm, mockToolRegistry, mockPromptRegistry);
 		const userMessage: UserMessage = {
 			id: "user-msg-5",
 			userId: 123,
@@ -272,7 +282,7 @@ describe("AgentLoop Early Termination (All-or-Nothing)", () => {
 		};
 		const result = await loop.run(userMessage, [], [], mockLogger);
 
-		expect(mockLlm.generateResponse).toHaveBeenCalledTimes(2);
+		expect(mockLlm.completeChat).toHaveBeenCalledTimes(2);
 		expect(result.finalText).toBe(
 			"A tool argument was malformed so I synthesized a recovery response.",
 		);

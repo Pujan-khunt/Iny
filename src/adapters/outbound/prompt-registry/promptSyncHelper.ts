@@ -1,14 +1,8 @@
 import { and, eq } from "drizzle-orm";
+import type { PromptVersion } from "../../../core/ports/PromptRegistryPort";
 import type { Database } from "../databaseSchemas";
 import { promptVersions } from "./postgres/schema";
 import type { DiskPromptFile } from "./promptDiskScanner";
-
-export interface SyncedPromptResult {
-	id: number;
-	promptText: string;
-	version: number;
-	sha256: string;
-}
 
 export async function findExistingPrompt(
 	db: Database,
@@ -32,7 +26,7 @@ export async function findExistingPrompt(
 export async function syncPromptRecord(
 	db: Database,
 	f: DiskPromptFile,
-	onCache: (prompt: SyncedPromptResult) => void,
+	onCache: (prompt: PromptVersion) => void,
 ): Promise<void> {
 	const [row] = await db
 		.select()

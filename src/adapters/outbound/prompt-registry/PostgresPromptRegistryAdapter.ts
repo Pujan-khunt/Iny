@@ -1,17 +1,17 @@
 import crypto from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import type { PromptRegistryPort } from "../../../core/ports/PromptRegistryPort";
+import type { PromptRegistryPort, PromptVersion } from "../../../core/ports/PromptRegistryPort";
 import type { Database } from "../databaseSchemas";
 import { promptVersions } from "./postgres/schema";
 import { scanDiskPrompts } from "./promptDiskScanner";
-import { findExistingPrompt, syncPromptRecord, type SyncedPromptResult } from "./promptSyncHelper";
+import { findExistingPrompt, syncPromptRecord } from "./promptSyncHelper";
 
 export class PostgresPromptRegistryAdapter implements PromptRegistryPort {
-	private readonly cache = new Map<string, SyncedPromptResult>();
+	private readonly cache = new Map<string, PromptVersion>();
 
 	constructor(private readonly db: Database) {}
 
-	async getPrompt(subsystem: string, name: string): Promise<SyncedPromptResult> {
+	async getPrompt(subsystem: string, name: string): Promise<PromptVersion> {
 		const key = `${subsystem}:${name}`;
 		const hit = this.cache.get(key);
 		if (hit) return hit;

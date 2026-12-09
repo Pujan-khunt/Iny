@@ -2,23 +2,23 @@
  * End-to-end regression replay suite verified against real PostgreSQL 16 (iny_test)
  * and the current Gen-2 mess + dialogue turn schemas.
  */
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DialogueTurnContextRetrievalAdapter } from "../../src/adapters/outbound/context-retrieval/DialogueTurnContextRetrievalAdapter";
+import { ConversationContextLoader } from "../../src/core/services/ConversationContextLoader";
 import { PostgresDialogueTurnRepository } from "../../src/adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
 import { dialogueTurns } from "../../src/adapters/outbound/dialogue-turn-repository/postgres/schema";
-import { DeepseekAdapter } from "../../src/adapters/outbound/llm/DeepseekAdapter";
-import { defaultMessCardPresenter } from "../../src/adapters/outbound/mess/formatting/MessCardRenderer";
+import { DeepseekLLMAdapter } from "../../src/adapters/outbound/llm/DeepseekLLMAdapter";
 import { PostgresMessRepository } from "../../src/adapters/outbound/mess/postgres/PostgresMessRepository";
 import { messInbox, messMeals } from "../../src/adapters/outbound/mess/postgres/schema";
+import { PostgresPromptRegistryAdapter } from "../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { InMemoryToolRegistry } from "../../src/adapters/outbound/tool-registry/InMemoryToolRegistry";
-import type { DialogueTurn } from "../../src/core/entities/DialogueTurn";
+import type { NewDialogueTurn } from "../../src/core/entities/DialogueTurn";
 import type { UserMessage } from "../../src/core/entities/Message";
 import type { MealSlot, Vendor } from "../../src/core/entities/MessMeal";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
 import type { MessageFeedbackPort } from "../../src/core/ports/MessageFeedbackPort";
 import type { MessageSenderPort } from "../../src/core/ports/MessageSenderPort";
-import { SYSTEM_PROMPT } from "../../src/core/prompts/SystemPrompt";
 import { AgentLoop } from "../../src/core/services/AgentLoop";
 import { HandleIncomingUserMessage } from "../../src/core/use-cases/HandleIncomingUserMessage";
 import { DisplayMessCardTool } from "../../src/tools/DisplayMessCardTool";
@@ -62,10 +62,10 @@ describe("Production Dialogue Quality Regression Replay", () => {
 
 	let chatRepo: PostgresDialogueTurnRepository;
 	let messRepo: PostgresMessRepository;
-	let contextRetrieval: DialogueTurnContextRetrievalAdapter;
+	let contextLoader: ConversationContextLoader;
 	let displayTool: DisplayMessCardTool;
 	let registry: InMemoryToolRegistry;
-	let deepseekAdapter: DeepseekAdapter;
+	let deepseekLLMAdapter: DeepseekLLMAdapter;
 	let agentLoop: AgentLoop;
 	let senderMock: MessageSenderPort;
 	let feedbackMock: MessageFeedbackPort;
@@ -104,25 +104,23 @@ describe("Production Dialogue Quality Regression Replay", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
 		messageSeq = 0;
-		await sqlClient`TRUNCATE TABLE mess_inbox, dialogue_turns RESTART IDENTITY CASCADE`;
+		await sqlClient`TRUNCATE TABLE mess_inbox, dialogue_turns, prompt_versions RESTART IDENTITY CASCADE`;
 		vi.spyOn(Date, "now").mockReturnValue(new Date("2026-10-31T07:03:00.000Z").getTime());
+
+		const promptRegistry = new PostgresPromptRegistryAdapter(db);
+		await promptRegistry.syncFromDisk(path.join(process.cwd(), "prompts"));
 
 		chatRepo = new PostgresDialogueTurnRepository(db, mockLogger);
 		messRepo = new PostgresMessRepository(db, mockLogger);
-		contextRetrieval = new DialogueTurnContextRetrievalAdapter(chatRepo, mockLogger, {
+		contextLoader = new ConversationContextLoader(chatRepo, mockLogger, {
 			maxTurns: 10,
 			ttlMs: 24 * 60 * 60 * 1000,
 		});
-		displayTool = new DisplayMessCardTool(
-			messRepo,
-			defaultMessCardPresenter,
-			() => new Date(Date.now()),
-		);
+		displayTool = new DisplayMessCardTool(messRepo, () => new Date(Date.now()));
 		registry = new InMemoryToolRegistry(mockLogger);
 		registry.register(displayTool);
-		deepseekAdapter = new DeepseekAdapter("mock-key", { logger: mockLogger });
-		agentLoop = new AgentLoop(deepseekAdapter, registry, {
-			systemPrompt: SYSTEM_PROMPT,
+		deepseekLLMAdapter = new DeepseekLLMAdapter("mock-key", { logger: mockLogger });
+		agentLoop = new AgentLoop(deepseekLLMAdapter, registry, promptRegistry, {
 			maxToolIterations: 5,
 		});
 		senderMock = {
@@ -132,12 +130,13 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			sendReadReceipt: vi.fn().mockResolvedValue(undefined),
 			sendTypingIndicator: vi.fn().mockResolvedValue(undefined),
 			sendReaction: vi.fn().mockResolvedValue(undefined),
+			clearReaction: vi.fn().mockResolvedValue(undefined),
 		};
 		useCase = new HandleIncomingUserMessage(
 			senderMock,
 			feedbackMock,
 			chatRepo,
-			contextRetrieval,
+			contextLoader,
 			agentLoop,
 			registry,
 			mockLogger,
@@ -169,9 +168,8 @@ describe("Production Dialogue Quality Regression Replay", () => {
 				ingestedAt: new Date("2026-10-31T06:00:00Z"),
 			});
 
-			const fridayTurn: DialogueTurn = {
-				id: crypto.randomUUID(),
-				userId: "45",
+			const fridayTurn: NewDialogueTurn = {
+				userId: 45,
 				messages: [
 					{
 						id: crypto.randomUUID(),
@@ -246,18 +244,21 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			expect(sentText).toContain("Dal Makhani");
 			expect(sentText).not.toContain("Aloo Gobi");
 
-			const turns = await db.select().from(dialogueTurns).where(eq(dialogueTurns.userId, "45"));
+			const turns = await db.select().from(dialogueTurns).where(eq(dialogueTurns.userId, 45));
 			expect(turns).toHaveLength(2);
 		});
 	});
 
 	describe("T50 - Deterministic Missing Menu Notice", () => {
 		it("replays T50: returns deterministic missing menu notice without cancellation hallucinations", async () => {
-			const result = await displayTool.execute({
-				mealDate: "2026-11-01",
-				mealSlot: "breakfast",
-				vendor: "cheftalk_regular",
-			});
+			const result = await displayTool.execute(
+				{
+					mealDate: "2026-11-01",
+					mealSlot: "breakfast",
+					vendor: "cheftalk_regular",
+				},
+				{ userId: 50 },
+			);
 
 			expect(result.isTerminal).toBe(true);
 			expect(result.content).toBe(
@@ -319,9 +320,8 @@ describe("Production Dialogue Quality Regression Replay", () => {
 	describe("T15 / T16 - Vendor Preference Retention and Dialogue Persistence", () => {
 		it("replays T15 / T16: retains user vendor preference across turns while pruning raw tool bloat", async () => {
 			const priorTurnTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
-			const priorTurn: DialogueTurn = {
-				id: crypto.randomUUID(),
-				userId: "15",
+			const priorTurn: NewDialogueTurn = {
+				userId: 15,
 				messages: [
 					{
 						id: crypto.randomUUID(),
@@ -367,7 +367,7 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			};
 			await chatRepo.saveTurn(priorTurn);
 
-			const retrievedContext = await contextRetrieval.retrieveContext("15");
+			const retrievedContext = await contextLoader.loadContext(15);
 			expect(retrievedContext).toHaveLength(2);
 			expect(retrievedContext[0].content).toBe("I am subscribed to cheftalk this month");
 			expect(retrievedContext[1].content).toBe(

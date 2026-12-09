@@ -238,7 +238,9 @@ describe("PostgresPromptRegistryAdapter", () => {
 		});
 
 		it("ensures every latest production mess_ingestion prompt mentions JSON", () => {
-			const files = scanDiskPrompts(path.join(process.cwd(), "prompts"));
+			const files = scanDiskPrompts(path.join(process.cwd(), "prompts")).filter(
+				(file) => file.subsystem === "mess_ingestion",
+			);
 			const latestByPrompt = new Map<string, (typeof files)[number]>();
 			for (const file of files) {
 				const key = `${file.subsystem}:${file.name}`;

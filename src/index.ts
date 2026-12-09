@@ -8,21 +8,19 @@ import { runDatabaseMigrations } from "./adapters/outbound/dialogue-turn-reposit
 import { applicationSchema } from "./adapters/outbound/databaseSchemas";
 import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter";
 import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemoryToolRegistry";
-import { DeepseekAdapter } from "./adapters/outbound/llm/DeepseekAdapter";
+import { DeepseekLLMAdapter } from "./adapters/outbound/llm/DeepseekLLMAdapter";
 import { PostgresDialogueTurnRepository } from "./adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
 import { PostgresUserIdentityAdapter } from "./adapters/outbound/user-identity/postgres/PostgresUserIdentityAdapter";
 import * as wa from "./adapters/outbound/whatsapp";
 import * as mess from "./adapters/outbound/mess/postgres";
 import { PostgresPromptRegistryAdapter } from "./adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
-import { defaultMessCardPresenter } from "./adapters/outbound/mess/formatting/MessCardRenderer";
 import * as passes from "./core/services/pipelinePasses";
 import { AgentLoop } from "./core/services/AgentLoop";
-import { SYSTEM_PROMPT } from "./core/prompts/SystemPrompt";
 import { IngestMessMessage } from "./core/use-cases/IngestMessMessage";
 import { HandleInboundMessNotice } from "./core/use-cases/HandleInboundMessNotice";
 import { HandleIncomingUserMessage } from "./core/use-cases/HandleIncomingUserMessage";
-import { DialogueTurnContextRetrievalAdapter } from "./adapters/outbound/context-retrieval/DialogueTurnContextRetrievalAdapter";
+import { ConversationContextLoader } from "./core/services/ConversationContextLoader";
 import * as tools from "./tools";
 import { DirectMessageInboundAdapter } from "./adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { FoodAnnouncementInboundAdapter } from "./adapters/inbound/whatsapp/FoodAnnouncementInboundAdapter";
@@ -44,26 +42,26 @@ const sqlClient = postgres(config.DATABASE_URL, {
 	db = drizzle(sqlClient, { schema: applicationSchema });
 const turns = new PostgresDialogueTurnRepository(db, logger),
 	messRepository = new mess.PostgresMessRepository(db, logMod("mess-repository"));
-const deepseekAdapter = new DeepseekAdapter(config.DEEPSEEK_API_KEY, {
+const deepseekLLMAdapter = new DeepseekLLMAdapter(config.DEEPSEEK_API_KEY, {
 	baseURL: config.DEEPSEEK_BASE_URL,
 	model: config.DEEPSEEK_MODEL,
 	logger,
 });
 const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
-	messCommitterAdapter = new mess.PostgresMessAdmissionCommitterAdapter(db),
+	messIngestionRepository = new mess.PostgresMessIngestionRepository(db),
 	promptRegistryAdapter = new PostgresPromptRegistryAdapter(db),
 	userIdentityAdapter = new PostgresUserIdentityAdapter(db);
 const pList = [
 	new passes.ModalityPreparer(new PdfRasterizer(promisify(execFile))),
-	new passes.MessPipelinePass0Classify(deepseekAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass1Extract(deepseekAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass2Verify(deepseekAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass3Repair(deepseekAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass0Classify(deepseekLLMAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass1Extract(deepseekLLMAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass2Verify(deepseekLLMAdapter, promptRegistryAdapter),
+	new passes.MessPipelinePass3Repair(deepseekLLMAdapter, promptRegistryAdapter),
 	new passes.MessPipelinePass4Gate(),
 ] as const;
 const ingestMessMessage = new IngestMessMessage(
 	...pList,
-	messCommitterAdapter,
+	messIngestionRepository,
 	logMod("food-ingestion"),
 );
 const handleInboundNotice = new HandleInboundMessNotice(messInboxAdapter, logMod("inbound-notice"));
@@ -77,7 +75,7 @@ const worker = new FoodIngestionWorker(
 	config.FOOD_WORKER_DEADLINE_MS,
 );
 [
-	new tools.DisplayMessCardTool(messRepository, defaultMessCardPresenter, userIdentityAdapter),
+	new tools.DisplayMessCardTool(messRepository, userIdentityAdapter),
 	new tools.QueryMessDetailsTool(messRepository, userIdentityAdapter),
 	new tools.SetDefaultMessTool(userIdentityAdapter),
 ].forEach((t) => registry.register(t));
@@ -86,11 +84,10 @@ const sessions = new wa.PostgresBaileysSessionManager(db, logger, "default"),
 	connection = new wa.BaileysConnectionManager(logger, pairing, sessions),
 	sender = new wa.BaileysMessageSenderAdapter(connection, logger),
 	feedback = new wa.BaileysMessageFeedbackAdapter(connection, logger);
-const loop = new AgentLoop(deepseekAdapter, registry, {
+const loop = new AgentLoop(deepseekLLMAdapter, registry, promptRegistryAdapter, {
 	maxToolIterations: config.MAX_TOOL_ITERATIONS,
-	systemPrompt: SYSTEM_PROMPT,
 });
-const context = new DialogueTurnContextRetrievalAdapter(turns, logger, {
+const context = new ConversationContextLoader(turns, logger, {
 	maxTurns: config.MAX_HISTORY_TURNS,
 	ttlMs: config.HISTORY_TTL_HOURS * 3_600_000,
 });
@@ -130,6 +127,7 @@ const router = new rMod.WhatsAppMessageRouter(
 const lifecycle = new ApplicationLifecycle({
 	logger,
 	exit: (code) => process.exit(code),
+	flushLogs: () => logger.flush(),
 	startupSteps: [
 		{
 			name: "migrations",

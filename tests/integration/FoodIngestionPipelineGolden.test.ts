@@ -10,7 +10,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfRasterizer } from "../../src/adapters/outbound/mess/extraction/PdfRasterizer";
-import { PostgresMessAdmissionCommitterAdapter } from "../../src/adapters/outbound/mess/postgres/PostgresMessAdmissionCommitterAdapter";
+import { PostgresMessIngestionRepository } from "../../src/adapters/outbound/mess/postgres/PostgresMessIngestionRepository";
 import { PostgresMessInboxAdapter } from "../../src/adapters/outbound/mess/postgres/PostgresMessInboxAdapter";
 import { PostgresMessRepository } from "../../src/adapters/outbound/mess/postgres/PostgresMessRepository";
 import {
@@ -23,10 +23,10 @@ import {
 import { PostgresPromptRegistryAdapter } from "../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import type { MealSlot } from "../../src/core/entities/MessMeal";
 import type {
-	GenerateStructuredResponseOptions,
-	LLMPort,
-	StructuredLLMResponse,
-} from "../../src/core/ports/LLMPort";
+	JsonCompletionParams,
+	JsonLLMPort,
+	JsonLLMResponse,
+} from "../../src/core/ports/JsonLLMPort";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
 import { MessPipelinePass0Classify } from "../../src/core/services/MessPipelinePass0Classify";
 import { MessPipelinePass1Extract } from "../../src/core/services/MessPipelinePass1Extract";
@@ -84,7 +84,7 @@ const DUMMY_USAGE = {
 	completionTokens: 50,
 };
 
-function createStructuredResponse(data: unknown): StructuredLLMResponse<unknown> {
+function createStructuredResponse(data: unknown): JsonLLMResponse {
 	return {
 		rawContent: JSON.stringify(data),
 		data,
@@ -110,13 +110,13 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 	const { db, sqlClient, close } = createPostgresTestDb();
 	const logger = createMockLogger();
 	const inboxAdapter = new PostgresMessInboxAdapter(db);
-	const committer = new PostgresMessAdmissionCommitterAdapter(db);
+	const committer = new PostgresMessIngestionRepository(db);
 	const messRepository = new PostgresMessRepository(db, logger);
 	const promptRegistry = new PostgresPromptRegistryAdapter(db);
 	const preparer = new ModalityPreparer(new PdfRasterizer(promisify(execFile)));
 	const pass4 = new MessPipelinePass4Gate();
 
-	function buildPipeline(llm: LLMPort): IngestMessMessage {
+	function buildPipeline(llm: JsonLLMPort): IngestMessMessage {
 		return new IngestMessMessage(
 			preparer,
 			new MessPipelinePass0Classify(llm, promptRegistry),
@@ -129,27 +129,27 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 		);
 	}
 
-	function createMockLlm(
-		handler: (
-			systemPrompt: string,
-			prompt: string,
-			options?: GenerateStructuredResponseOptions,
-		) => Promise<StructuredLLMResponse<unknown>>,
-	): { llm: LLMPort; calls: { systemPrompt: string; prompt: string; hasImages: boolean }[] } {
-		const calls: { systemPrompt: string; prompt: string; hasImages: boolean }[] = [];
-		const llm: LLMPort = {
-			generateResponse: vi.fn(),
-			generateStructuredResponse: async <T = unknown>(
-				systemPrompt: string,
-				prompt: string,
-				options?: GenerateStructuredResponseOptions,
-			): Promise<StructuredLLMResponse<T>> => {
+	function createMockLlm(handler: (params: JsonCompletionParams) => Promise<JsonLLMResponse>): {
+		llm: JsonLLMPort;
+		calls: {
+			systemPrompt: string;
+			input: Readonly<Record<string, unknown>>;
+			hasImages: boolean;
+		}[];
+	} {
+		const calls: {
+			systemPrompt: string;
+			input: Readonly<Record<string, unknown>>;
+			hasImages: boolean;
+		}[] = [];
+		const llm: JsonLLMPort = {
+			completeJson: async (params: JsonCompletionParams): Promise<JsonLLMResponse> => {
 				calls.push({
-					systemPrompt,
-					prompt,
-					hasImages: Boolean(options?.images && options.images.length > 0),
+					systemPrompt: params.systemPrompt,
+					input: params.input,
+					hasImages: Boolean(params.images && params.images.length > 0),
 				});
-				return (await handler(systemPrompt, prompt, options)) as StructuredLLMResponse<T>;
+				return handler(params);
 			},
 		};
 		return { llm, calls };
@@ -173,7 +173,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 			slots.push({ mealDate: date, mealSlot: "dinner", items: ["Paneer", "Naan"] });
 		}
 
-		await inboxAdapter.enqueueJob({
+		await inboxAdapter.addJob({
 			messageId: "wamid-golden-pdf-1",
 			senderJid: "919999999999@s.whatsapp.net",
 			messageType: "media",
@@ -186,16 +186,16 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 		expect(job).not.toBeNull();
 
 		let stepIndex = 0;
-		const { llm, calls } = createMockLlm(async (sys, _prompt, options) => {
+		const { llm, calls } = createMockLlm(async (params) => {
 			stepIndex += 1;
 			if (stepIndex === 1) {
-				expect(sys).toContain("Iny Food Ingestion Classifier");
-				expect(options?.images).toHaveLength(1);
-				expect(options?.images?.[0]?.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+				expect(params.systemPrompt).toContain("Iny Food Ingestion Classifier");
+				expect(params.images).toHaveLength(1);
+				expect(params.images?.[0]?.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
 				return createStructuredResponse({ classification: "menu", reasoning: "Weekly menu PDF" });
 			}
 			if (stepIndex === 2) {
-				expect(sys).toContain("Iny Food Ingestion Menu Extractor");
+				expect(params.systemPrompt).toContain("Iny Food Ingestion Menu Extractor");
 				return createStructuredResponse({
 					vendor: "cheftalk_regular",
 					weekStartDate: "2026-09-13",
@@ -203,7 +203,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 					slots,
 				});
 			}
-			expect(sys).toContain("Iny Food Ingestion Independent Auditor");
+			expect(params.systemPrompt).toContain("Iny Food Ingestion Independent Auditor");
 			return createStructuredResponse({
 				status: "no_issues",
 				summary: "All 21 slots extracted accurately",
@@ -243,7 +243,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 	});
 
 	it("Meal Photo with Pass 2 repair_required: repairs, re-normalizes year and non-veg vendor, and records 4 audit steps", async () => {
-		await inboxAdapter.enqueueJob({
+		await inboxAdapter.addJob({
 			messageId: "wamid-golden-photo-1",
 			senderJid: "919999999999@s.whatsapp.net",
 			messageType: "media",
@@ -256,7 +256,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 		expect(job).not.toBeNull();
 
 		let stepIndex = 0;
-		const { llm } = createMockLlm(async (sys) => {
+		const { llm } = createMockLlm(async (params) => {
 			stepIndex += 1;
 			if (stepIndex === 1) {
 				return createStructuredResponse({ classification: "menu", reasoning: "Dinner menu photo" });
@@ -281,7 +281,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 					],
 				});
 			}
-			expect(sys).toContain("Iny Food Ingestion Surgical Repairer");
+			expect(params.systemPrompt).toContain("Iny Food Ingestion Surgical Repairer");
 			// Pass 3 returns date typo & jain vendor; Pass 3 normalization must fix both
 			return createStructuredResponse({
 				vendor: "cheftalk_jain",
@@ -316,7 +316,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 
 	it("Operational Announcements: uses extract_announcement prompt, commits location_split and nullable dish_update, and resolves reads", async () => {
 		// Seed base lunch menu via inbox pipeline first
-		await inboxAdapter.enqueueJob({
+		await inboxAdapter.addJob({
 			messageId: "wamid-golden-base-menu",
 			senderJid: "919999999999@s.whatsapp.net",
 			messageType: "text",
@@ -341,7 +341,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 		await buildPipeline(baseLlm).execute(baseJob!);
 
 		// Now enqueue compound announcement with nullable mealSlot + vendor
-		await inboxAdapter.enqueueJob({
+		await inboxAdapter.addJob({
 			messageId: "wamid-golden-ann-1",
 			senderJid: "919999999999@s.whatsapp.net",
 			messageType: "text",
@@ -351,7 +351,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 		const annJob = await inboxAdapter.claimNextJob();
 
 		let annStep = 0;
-		const { llm: annLlm } = createMockLlm(async (sys) => {
+		const { llm: annLlm } = createMockLlm(async (params) => {
 			annStep += 1;
 			if (annStep === 1) {
 				return createStructuredResponse({
@@ -360,7 +360,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 				});
 			}
 			if (annStep === 2) {
-				expect(sys).toContain("Iny Food Ingestion Announcement Extractor");
+				expect(params.systemPrompt).toContain("Iny Food Ingestion Announcement Extractor");
 				return createStructuredResponse({
 					announcements: [
 						{
@@ -411,7 +411,7 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 	});
 
 	it("Noise Fast-Exit: classifies as unsupported, commits rejected audit, and skips Pass 1-3", async () => {
-		await inboxAdapter.enqueueJob({
+		await inboxAdapter.addJob({
 			messageId: "wamid-golden-noise-1",
 			senderJid: "919999999999@s.whatsapp.net",
 			messageType: "text",
