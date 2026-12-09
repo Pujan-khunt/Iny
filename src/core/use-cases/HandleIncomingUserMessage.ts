@@ -1,9 +1,9 @@
 import { UserMessage } from "../entities/Message";
-import type { DialogueTurn } from "../entities/DialogueTurn";
+import type { NewDialogueTurn } from "../entities/DialogueTurn";
 import { MessageSenderPort } from "../ports/MessageSenderPort";
 import { MessageFeedbackPort } from "../ports/MessageFeedbackPort";
-import { DialogueTurnRepositoryPort } from "../ports/DialogueTurnRepositoryPort";
-import { ContextRetrievalPort } from "../ports/ContextRetrievalPort";
+import type { DialogueTurnRepositoryPort } from "../ports/DialogueTurnRepositoryPort";
+import { ConversationContextLoader } from "../services/ConversationContextLoader";
 import { ToolRegistryPort } from "../ports/ToolRegistryPort";
 import { LoggerPort } from "../ports/LoggerPort";
 import { AgentLoop, AgentLoopResult } from "../services/AgentLoop";
@@ -24,7 +24,7 @@ export class HandleIncomingUserMessage {
 		private readonly sender: MessageSenderPort,
 		private readonly feedback: MessageFeedbackPort,
 		private readonly dialogueTurnRepository: DialogueTurnRepositoryPort,
-		private readonly contextRetrieval: ContextRetrievalPort,
+		private readonly contextLoader: ConversationContextLoader,
 		private readonly agentLoop: AgentLoop,
 		private readonly toolRegistry: ToolRegistryPort,
 		private readonly logger: LoggerPort,
@@ -42,8 +42,7 @@ export class HandleIncomingUserMessage {
 		log.info("Processing incoming message");
 
 		await this.safeInitialFeedback(message.replyTo, message.id, log);
-		// dialogue_turns.user_id remains varchar until dialogue memory is refactored.
-		const history = await this.contextRetrieval.retrieveContext(String(message.userId));
+		const history = await this.contextLoader.loadContext(message.userId);
 
 		let loopResult: AgentLoopResult;
 		try {
@@ -61,15 +60,14 @@ export class HandleIncomingUserMessage {
 			await this.sender.sendMessage(message.replyTo, loopResult.finalText);
 			completedAt = new Date();
 		} catch (deliveryError) {
-			log.error("Failed to deliver message to user via transport", deliveryError);
+			log.error("Failed to deliver message to user via transport", { error: deliveryError });
 			throw deliveryError;
 		} finally {
 			await this.safeFinalFeedback(message.replyTo, message.id, log);
 		}
 
-		const turn: DialogueTurn = {
-			id: crypto.randomUUID(),
-			userId: String(message.userId),
+		const turn: NewDialogueTurn = {
+			userId: message.userId,
 			messages: loopResult.sessionMessages,
 			startedAt,
 			completedAt,
@@ -77,23 +75,26 @@ export class HandleIncomingUserMessage {
 		await this.safeSaveTurn(turn, log);
 	}
 
-	private async safeSaveTurn(turn: DialogueTurn, log: LoggerPort): Promise<void> {
+	private async safeSaveTurn(turn: NewDialogueTurn, log: LoggerPort): Promise<void> {
 		try {
 			await this.dialogueTurnRepository.saveTurn(turn);
 			log.info("Message processed successfully");
 		} catch (persistenceError) {
-			log.error("Failed to persist dialogue turn", persistenceError);
+			log.error("Failed to persist dialogue turn", { error: persistenceError });
 		}
 	}
 
 	private handleReasoningError(error: unknown, log: LoggerPort): void {
 		const isAuth =
 			error instanceof LLMAuthenticationError || error instanceof LLMInsufficientBalanceError;
-		const ctx = error instanceof LLMError ? { status: error.status, code: error.code } : undefined;
+		const ctx = {
+			error,
+			...(error instanceof LLMError ? { status: error.status, code: error.code } : {}),
+		};
 		if (isAuth) {
-			log.fatal("Unrecoverable LLM account or authentication failure", error, ctx);
+			log.fatal("Unrecoverable LLM account or authentication failure", ctx);
 		} else {
-			log.error("Failed during reasoning loop", error, ctx);
+			log.error("Failed during reasoning loop", ctx);
 		}
 	}
 
@@ -105,7 +106,7 @@ export class HandleIncomingUserMessage {
 					: "An error occurred during processing.";
 			await this.sender.sendMessage(replyTo, text);
 		} catch (fallbackError) {
-			log.error("Failed to send error notification to user", fallbackError);
+			log.error("Failed to send error notification to user", { error: fallbackError });
 			throw fallbackError;
 		}
 	}
@@ -117,7 +118,7 @@ export class HandleIncomingUserMessage {
 	): Promise<void> {
 		const results = await Promise.allSettled([
 			this.feedback.sendReadReceipt(replyTo, messageId),
-			this.feedback.sendTypingIndicator(replyTo, "composing"),
+			this.feedback.sendTypingIndicator(replyTo, "typing"),
 			this.feedback.sendReaction(replyTo, messageId, "👀"),
 		]);
 		this.logSettledErrors(results, "Auxiliary initial message feedback failed", log);
@@ -130,7 +131,7 @@ export class HandleIncomingUserMessage {
 	): Promise<void> {
 		const results = await Promise.allSettled([
 			this.feedback.sendTypingIndicator(replyTo, "paused"),
-			this.feedback.sendReaction(replyTo, messageId, ""),
+			this.feedback.clearReaction(replyTo, messageId),
 		]);
 		this.logSettledErrors(results, "Auxiliary final message feedback failed", log);
 	}

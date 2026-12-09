@@ -11,7 +11,7 @@ export async function runDatabaseMigrations(
 		await migrate(db, { migrationsFolder: "./drizzle/migrations" });
 		logger.info("Database migrations applied successfully");
 	} catch (err) {
-		logger.fatal("Failed to apply database migrations", err);
+		logger.fatal("Failed to apply database migrations", { error: err });
 		throw err;
 	}
 }

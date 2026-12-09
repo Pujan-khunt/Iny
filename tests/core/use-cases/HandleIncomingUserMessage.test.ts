@@ -3,7 +3,7 @@ import { HandleIncomingUserMessage } from "../../../src/core/use-cases/HandleInc
 import { MessageSenderPort } from "../../../src/core/ports/MessageSenderPort";
 import { MessageFeedbackPort } from "../../../src/core/ports/MessageFeedbackPort";
 import { DialogueTurnRepositoryPort } from "../../../src/core/ports/DialogueTurnRepositoryPort";
-import { ContextRetrievalPort } from "../../../src/core/ports/ContextRetrievalPort";
+import { ConversationContextLoader } from "../../../src/core/services/ConversationContextLoader";
 import { ToolRegistryPort, ToolDefinition } from "../../../src/core/ports/ToolRegistryPort";
 import { LoggerPort } from "../../../src/core/ports/LoggerPort";
 import { AgentLoop } from "../../../src/core/services/AgentLoop";
@@ -20,7 +20,7 @@ describe("HandleIncomingUserMessage", () => {
 	let mockSender: MessageSenderPort;
 	let mockFeedback: MessageFeedbackPort;
 	let mockDialogueTurnRepository: DialogueTurnRepositoryPort;
-	let mockContextRetrieval: ContextRetrievalPort;
+	let mockContextLoader: ConversationContextLoader;
 	let mockAgentLoop: AgentLoop;
 	let mockToolRegistry: ToolRegistryPort;
 	let mockLogger: LoggerPort;
@@ -66,7 +66,7 @@ describe("HandleIncomingUserMessage", () => {
 			mockSender,
 			mockFeedback,
 			mockDialogueTurnRepository,
-			mockContextRetrieval,
+			mockContextLoader,
 			mockAgentLoop,
 			mockToolRegistry,
 			mockLogger,
@@ -79,15 +79,15 @@ describe("HandleIncomingUserMessage", () => {
 			sendReadReceipt: vi.fn().mockResolvedValue(undefined),
 			sendTypingIndicator: vi.fn().mockResolvedValue(undefined),
 			sendReaction: vi.fn().mockResolvedValue(undefined),
+			clearReaction: vi.fn().mockResolvedValue(undefined),
 		};
 		mockDialogueTurnRepository = {
 			getRecentTurns: vi.fn().mockResolvedValue([]),
 			saveTurn: vi.fn().mockResolvedValue(undefined),
-			clearHistory: vi.fn().mockResolvedValue(undefined),
 		};
-		mockContextRetrieval = {
-			retrieveContext: vi.fn().mockResolvedValue([]),
-		};
+		mockContextLoader = {
+			loadContext: vi.fn().mockResolvedValue([]),
+		} as unknown as ConversationContextLoader;
 		mockAgentLoop = {
 			run: vi.fn().mockResolvedValue({
 				finalText: sampleAssistantMessage.content,
@@ -123,7 +123,7 @@ describe("HandleIncomingUserMessage", () => {
 					timestamp: new Date(),
 				},
 			];
-			vi.mocked(mockContextRetrieval.retrieveContext).mockResolvedValueOnce(historicalMessages);
+			vi.mocked(mockContextLoader.loadContext).mockResolvedValueOnce(historicalMessages);
 
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
@@ -135,7 +135,7 @@ describe("HandleIncomingUserMessage", () => {
 			});
 
 			// Phase 1: Context retrieval & Reasoning
-			expect(mockContextRetrieval.retrieveContext).toHaveBeenCalledWith("42");
+			expect(mockContextLoader.loadContext).toHaveBeenCalledWith(42);
 			expect(mockToolRegistry.getToolDefinitions).toHaveBeenCalledTimes(1);
 			expect(mockAgentLoop.run).toHaveBeenCalledWith(
 				sampleUserMessage,
@@ -154,7 +154,7 @@ describe("HandleIncomingUserMessage", () => {
 			// Phase 3: Persistence
 			expect(mockDialogueTurnRepository.saveTurn).toHaveBeenCalledTimes(1);
 			const savedTurn = vi.mocked(mockDialogueTurnRepository.saveTurn).mock.calls[0][0];
-			expect(savedTurn.userId).toBe("42");
+			expect(savedTurn.userId).toBe(42);
 			expect(savedTurn.messages).toEqual([sampleUserMessage, sampleAssistantMessage]);
 			expect(savedTurn.startedAt).toBeInstanceOf(Date);
 			expect(savedTurn.completedAt).toBeInstanceOf(Date);
@@ -176,7 +176,7 @@ describe("HandleIncomingUserMessage", () => {
 
 				expect(mockDialogueTurnRepository.saveTurn).toHaveBeenCalledWith(
 					expect.objectContaining({
-						userId: "42",
+						userId: 42,
 						messages: [sampleUserMessage, sampleAssistantMessage],
 						startedAt: startTime,
 						completedAt: endTime,
@@ -202,8 +202,8 @@ describe("HandleIncomingUserMessage", () => {
 				vi.mocked(mockSender.sendMessage).mockImplementationOnce(async () => {
 					vi.setSystemTime(deliveryTime);
 				});
-				vi.mocked(mockFeedback.sendReaction).mockImplementation(async (_u, _m, reaction) => {
-					if (reaction === "") vi.setSystemTime(cleanupTime);
+				vi.mocked(mockFeedback.clearReaction).mockImplementationOnce(async () => {
+					vi.setSystemTime(cleanupTime);
 				});
 
 				const useCase = createUseCase();
@@ -218,7 +218,7 @@ describe("HandleIncomingUserMessage", () => {
 	});
 
 	describe("Phase 1: Conversation context retrieval", () => {
-		it("should retrieve conversation context from ContextRetrievalPort and pass to AgentLoop", async () => {
+		it("should load conversation context via ConversationContextLoader and pass to AgentLoop", async () => {
 			const priorMessages: Message[] = [
 				{
 					id: "m-old-1",
@@ -229,12 +229,12 @@ describe("HandleIncomingUserMessage", () => {
 					timestamp: new Date(),
 				},
 			];
-			vi.mocked(mockContextRetrieval.retrieveContext).mockResolvedValueOnce(priorMessages);
+			vi.mocked(mockContextLoader.loadContext).mockResolvedValueOnce(priorMessages);
 
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockContextRetrieval.retrieveContext).toHaveBeenCalledWith("42");
+			expect(mockContextLoader.loadContext).toHaveBeenCalledWith(42);
 			expect(mockAgentLoop.run).toHaveBeenCalledWith(
 				sampleUserMessage,
 				priorMessages,
@@ -271,7 +271,8 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockChildLogger.fatal).toHaveBeenCalledWith(expect.any(String), authError, {
+			expect(mockChildLogger.fatal).toHaveBeenCalledWith(expect.any(String), {
+				error: authError,
 				status: 401,
 				code: "invalid_api_key",
 			});
@@ -292,7 +293,8 @@ describe("HandleIncomingUserMessage", () => {
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);
 
-			expect(mockChildLogger.fatal).toHaveBeenCalledWith(expect.any(String), balanceError, {
+			expect(mockChildLogger.fatal).toHaveBeenCalledWith(expect.any(String), {
+				error: balanceError,
 				status: 402,
 				code: "insufficient_balance",
 			});
@@ -358,7 +360,7 @@ describe("HandleIncomingUserMessage", () => {
 			);
 			expect(mockChildLogger.error).toHaveBeenCalledWith(
 				"Failed to deliver message to user via transport",
-				transportError,
+				{ error: transportError },
 			);
 			// Turn must NOT be saved when delivery fails
 			expect(mockDialogueTurnRepository.saveTurn).not.toHaveBeenCalled();
@@ -366,10 +368,9 @@ describe("HandleIncomingUserMessage", () => {
 				"919876543210@s.whatsapp.net",
 				"paused",
 			);
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+			expect(mockFeedback.clearReaction).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
 				"msg-1",
-				"",
 			);
 		});
 	});
@@ -390,10 +391,9 @@ describe("HandleIncomingUserMessage", () => {
 			);
 
 			// Persistence failed, error logged
-			expect(mockChildLogger.error).toHaveBeenCalledWith(
-				"Failed to persist dialogue turn",
-				dbError,
-			);
+			expect(mockChildLogger.error).toHaveBeenCalledWith("Failed to persist dialogue turn", {
+				error: dbError,
+			});
 		});
 	});
 
@@ -408,7 +408,7 @@ describe("HandleIncomingUserMessage", () => {
 			);
 			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
-				"composing",
+				"typing",
 			);
 			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
@@ -426,7 +426,7 @@ describe("HandleIncomingUserMessage", () => {
 
 			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
-				"composing",
+				"typing",
 			);
 			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
@@ -454,7 +454,7 @@ describe("HandleIncomingUserMessage", () => {
 
 			expect(mockFeedback.sendTypingIndicator).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
-				"composing",
+				"typing",
 			);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
@@ -478,10 +478,9 @@ describe("HandleIncomingUserMessage", () => {
 				"919876543210@s.whatsapp.net",
 				"paused",
 			);
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+			expect(mockFeedback.clearReaction).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
 				"msg-1",
-				"",
 			);
 		});
 
@@ -496,10 +495,9 @@ describe("HandleIncomingUserMessage", () => {
 				"919876543210@s.whatsapp.net",
 				"paused",
 			);
-			expect(mockFeedback.sendReaction).toHaveBeenCalledWith(
+			expect(mockFeedback.clearReaction).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
 				"msg-1",
-				"",
 			);
 			expect(mockSender.sendMessage).toHaveBeenCalledWith(
 				"919876543210@s.whatsapp.net",
@@ -509,8 +507,7 @@ describe("HandleIncomingUserMessage", () => {
 
 		it("should log info and continue when final feedback cleanup fails", async () => {
 			const cleanupError = new Error("Network blip on cleanup");
-			vi.mocked(mockFeedback.sendReaction).mockResolvedValueOnce(undefined); // initial succeeds
-			vi.mocked(mockFeedback.sendReaction).mockRejectedValueOnce(cleanupError); // final fails
+			vi.mocked(mockFeedback.clearReaction).mockRejectedValueOnce(cleanupError);
 
 			const useCase = createUseCase();
 			await useCase.execute(sampleUserMessage);

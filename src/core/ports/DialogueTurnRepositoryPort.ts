@@ -1,32 +1,16 @@
-import { DialogueTurn } from "../entities/DialogueTurn";
+import type { DialogueTurn, NewDialogueTurn } from "../entities/DialogueTurn";
 
 /**
- * Outbound port for persisting and retrieving conversation history.
- * Operates strictly on turn-atomic DialogueTurn boundaries.
+ * Outbound port for persisting and retrieving turn-atomic conversation history.
+ * Decouples core conversation orchestration from concrete persistence details.
  */
 export interface DialogueTurnRepositoryPort {
 	/**
-	 * Retrieves the most recent completed dialogue turns for a user.
-	 * Returns turns ordered chronologically from oldest to newest.
-	 *
-	 * @param userId Unique identifier of the user.
-	 * @param maxTurns Maximum number of recent completed dialogue turns to retrieve.
-	 * @returns Array of completed dialogue turns ordered chronologically from oldest to newest.
+	 * Retrieves the most recent completed dialogue turns for a user,
+	 * ordered chronologically from oldest to newest.
 	 */
-	getRecentTurns(userId: string, maxTurns: number): Promise<DialogueTurn[]>;
+	getRecentTurns(userId: number, maxTurns: number): Promise<readonly DialogueTurn[]>;
 
-	/**
-	 * Atomically persists a completed dialogue turn.
-	 * Ensures all messages belonging to the turn are stored together indivisibly.
-	 *
-	 * @param turn Completed dialogue turn satisfying domain invariants.
-	 */
-	saveTurn(turn: DialogueTurn): Promise<void>;
-
-	/**
-	 * Clears all persisted dialogue turns for a specific user.
-	 *
-	 * @param userId Unique identifier of the user whose history should be erased.
-	 */
-	clearHistory(userId: string): Promise<void>;
+	/** Atomically persists a completed dialogue turn satisfying domain invariants. */
+	saveTurn(turn: NewDialogueTurn): Promise<void>;
 }

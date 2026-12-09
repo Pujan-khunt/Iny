@@ -6,7 +6,7 @@
  */
 
 import { sql } from "drizzle-orm";
-import { date, integer, pgSchema, text, uuid, varchar } from "drizzle-orm/pg-core";
+import { date, integer, pgSchema, text, varchar } from "drizzle-orm/pg-core";
 import { bytea } from "./mess/postgres/schema";
 
 export const viewsSchema = pgSchema("views");
@@ -304,14 +304,14 @@ export const dialogueTurnsView = viewsSchema
 		tools: text("Tools"),
 		reasoning: text("Reasoning"),
 		duration: text("Duration"),
-		turnId: uuid("Turn ID").notNull(),
+		turnId: integer("Turn ID").notNull(),
 		filterDate: date("Filter Date", { mode: "string" }).notNull(),
 	})
 	.as(
 		sql.raw(`
 SELECT
 	${istTimestamp("d.completed_at")} AS "Completed At",
-	COALESCE(u.name, u.phone_number, 'User #' || d.user_id) AS "User",
+	COALESCE(u.name, u.phone_number, 'User #' || d.user_id::text) AS "User",
 	d.user_query AS "Query",
 	d.assistant_response AS "Response",
 	NULLIF(array_to_string(d.tool_names, E'\\n'), '') AS "Tools",
@@ -321,7 +321,7 @@ SELECT
 	${istDate("d.completed_at")} AS "Filter Date"
 FROM public.dialogue_turns d
 LEFT JOIN public.users u
-	ON u.id::text = d.user_id
+	ON u.id = d.user_id
 ORDER BY d.completed_at DESC
 		`),
 	);
@@ -383,7 +383,7 @@ SELECT
 	${istDate("u.created_at")} AS "Filter Date"
 FROM public.users u
 LEFT JOIN public.dialogue_turns d
-	ON d.user_id = u.id::text
+	ON d.user_id = u.id
 GROUP BY u.id
 ORDER BY COALESCE(MAX(d.completed_at), u.created_at) DESC
 		`),

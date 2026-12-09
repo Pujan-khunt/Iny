@@ -42,9 +42,8 @@ describe("runDatabaseMigrations", () => {
 
 		expect(mockLogger.info).toHaveBeenCalledWith("Applying database migrations...");
 		expect(migrate).toHaveBeenCalledWith(mockDb, { migrationsFolder: "./drizzle/migrations" });
-		expect(mockLogger.fatal).toHaveBeenCalledWith(
-			"Failed to apply database migrations",
-			migrationError,
-		);
+		expect(mockLogger.fatal).toHaveBeenCalledWith("Failed to apply database migrations", {
+			error: migrationError,
+		});
 	});
 });

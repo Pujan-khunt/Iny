@@ -15,6 +15,20 @@
       "when": 1796446578207,
       "tag": "0001_add_inspection_views",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796634873149,
+      "tag": "0002_dialogue_turns_user_id_integer",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796644788213,
+      "tag": "0003_dialogue_turns_id_identity",
+      "breakpoints": true
     }
   ]
 }

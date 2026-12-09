@@ -7,8 +7,8 @@
 import type { Message } from "./Message";
 
 export interface DialogueTurn {
-	readonly id: string;
-	readonly userId: string;
+	readonly id: number;
+	readonly userId: number;
 	/**
 	 * Ordered sequence of messages for this turn.
 	 * Invariant: [UserMessage, ...(AssistantToolCallMessage + ToolResultMessage[])*, AssistantTextMessage]
@@ -20,8 +20,11 @@ export interface DialogueTurn {
 	readonly completedAt: Date;
 }
 
+/** Unpersisted dialogue turn before storage assigns its numeric `id`. */
+export type NewDialogueTurn = Omit<DialogueTurn, "id">;
+
 /** Validates structural and temporal invariants of a DialogueTurn. */
-export function assertValidDialogueTurn(turn: DialogueTurn): void {
+export function assertValidDialogueTurn(turn: NewDialogueTurn): void {
 	const { messages, startedAt, completedAt } = turn;
 	if (messages.length < 2) {
 		throw new Error(`Invalid turn: expected at least 2 messages, got ${messages.length}`);

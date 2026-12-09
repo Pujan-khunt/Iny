@@ -24,8 +24,8 @@ describe("assertValidDialogueTurn", () => {
 	};
 
 	const validTurn: DialogueTurn = {
-		id: "turn-1",
-		userId: "15551234567@s.whatsapp.net",
+		id: 1,
+		userId: 1,
 		startedAt: new Date("2026-09-29T10:00:00Z"),
 		completedAt: new Date("2026-09-29T10:00:02Z"),
 		messages: [userMessage, assistantMessage],

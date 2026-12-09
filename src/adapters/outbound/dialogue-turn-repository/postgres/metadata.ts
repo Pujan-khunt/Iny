@@ -1,4 +1,4 @@
-import { DialogueTurn } from "../../../../core/entities/DialogueTurn";
+import type { NewDialogueTurn } from "../../../../core/entities/DialogueTurn";
 import { UserMessage, AssistantTextMessage } from "../../../../core/entities/Message";
 
 export interface TurnMetadata {
@@ -11,7 +11,7 @@ export interface TurnMetadata {
 /**
  * Extracts first-class relational metadata from a domain DialogueTurn.
  */
-export function extractTurnMetadata(turn: DialogueTurn): TurnMetadata {
+export function extractTurnMetadata(turn: NewDialogueTurn): TurnMetadata {
 	const first = turn.messages[0] as UserMessage;
 	const last = turn.messages[turn.messages.length - 1] as AssistantTextMessage;
 

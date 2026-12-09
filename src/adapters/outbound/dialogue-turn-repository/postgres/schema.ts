@@ -1,22 +1,12 @@
 import { sql } from "drizzle-orm";
-import {
-	check,
-	index,
-	integer,
-	jsonb,
-	pgTable,
-	text,
-	timestamp,
-	uuid,
-	varchar,
-} from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { Message } from "../../../../core/entities/Message";
 
 export const dialogueTurns = pgTable(
 	"dialogue_turns",
 	{
-		id: uuid("id").primaryKey(),
-		userId: varchar("user_id", { length: 128 }).notNull(),
+		id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+		userId: integer("user_id").notNull(),
 		userQuery: text("user_query").notNull(),
 		assistantResponse: text("assistant_response").notNull(),
 		toolNames: text("tool_names")

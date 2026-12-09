@@ -1,6 +1,10 @@
 import { eq, desc } from "drizzle-orm";
-import { DialogueTurnRepositoryPort } from "../../../../core/ports/DialogueTurnRepositoryPort";
-import { assertValidDialogueTurn, type DialogueTurn } from "../../../../core/entities/DialogueTurn";
+import type { DialogueTurnRepositoryPort } from "../../../../core/ports/DialogueTurnRepositoryPort";
+import {
+	assertValidDialogueTurn,
+	type DialogueTurn,
+	type NewDialogueTurn,
+} from "../../../../core/entities/DialogueTurn";
 import { Message } from "../../../../core/entities/Message";
 import { LoggerPort } from "../../../../core/ports/LoggerPort";
 import type { Database } from "../../databaseSchemas";
@@ -30,7 +34,7 @@ export class PostgresDialogueTurnRepository implements DialogueTurnRepositoryPor
 	 * @param maxTurns Maximum number of recent dialogue turns to retrieve (returns empty array if <= 0).
 	 * @returns Array of completed dialogue turns ordered chronologically.
 	 */
-	async getRecentTurns(userId: string, maxTurns: number): Promise<DialogueTurn[]> {
+	async getRecentTurns(userId: number, maxTurns: number): Promise<DialogueTurn[]> {
 		if (maxTurns <= 0) {
 			return [];
 		}
@@ -56,7 +60,8 @@ export class PostgresDialogueTurnRepository implements DialogueTurnRepositoryPor
 
 			return turns.reverse();
 		} catch (err) {
-			this.logger.error("Failed to retrieve dialogue turns from PostgreSQL", err, {
+			this.logger.error("Failed to retrieve dialogue turns from PostgreSQL", {
+				error: err,
 				userId,
 				maxTurns,
 			});
@@ -72,47 +77,34 @@ export class PostgresDialogueTurnRepository implements DialogueTurnRepositoryPor
 	 * @param turn Completed dialogue turn entity satisfying domain invariants.
 	 * @throws Error if turn invariants are violated or the database insertion fails.
 	 */
-	async saveTurn(turn: DialogueTurn): Promise<void> {
+	async saveTurn(turn: NewDialogueTurn): Promise<void> {
 		assertValidDialogueTurn(turn);
 		const { userQuery, assistantResponse, toolNames, reasoning } = extractTurnMetadata(turn);
 
 		try {
-			await this.db.insert(dialogueTurns).values({
-				id: turn.id,
-				userId: turn.userId,
-				userQuery,
-				assistantResponse,
-				toolNames,
-				reasoning,
-				startedAt: turn.startedAt,
-				completedAt: turn.completedAt,
-				messages: turn.messages,
-			});
+			const [inserted] = await this.db
+				.insert(dialogueTurns)
+				.values({
+					userId: turn.userId,
+					userQuery,
+					assistantResponse,
+					toolNames,
+					reasoning,
+					startedAt: turn.startedAt,
+					completedAt: turn.completedAt,
+					messages: turn.messages,
+				})
+				.returning({ id: dialogueTurns.id });
 
 			this.logger.debug("Saved dialogue turn to PostgreSQL", {
-				turnId: turn.id,
+				turnId: inserted.id,
 				userId: turn.userId,
 			});
 		} catch (err) {
-			this.logger.error("Failed to save dialogue turn to PostgreSQL", err, {
-				turnId: turn.id,
+			this.logger.error("Failed to save dialogue turn to PostgreSQL", {
+				error: err,
 				userId: turn.userId,
 			});
-			throw err;
-		}
-	}
-
-	/**
-	 * Deletes all dialogue turns for a specific user from PostgreSQL.
-	 *
-	 * @param userId Unique identifier of the user whose history is to be purged.
-	 */
-	async clearHistory(userId: string): Promise<void> {
-		try {
-			await this.db.delete(dialogueTurns).where(eq(dialogueTurns.userId, userId));
-			this.logger.info("Cleared user dialogue history in PostgreSQL", { userId });
-		} catch (err) {
-			this.logger.error("Failed to clear dialogue history in PostgreSQL", err, { userId });
 			throw err;
 		}
 	}

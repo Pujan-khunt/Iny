@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { DialogueTurnContextRetrievalAdapter } from "../../../../src/adapters/outbound/context-retrieval/DialogueTurnContextRetrievalAdapter";
-import { DialogueTurnRepositoryPort } from "../../../../src/core/ports/DialogueTurnRepositoryPort";
-import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
-import { DialogueTurn } from "../../../../src/core/entities/DialogueTurn";
-import type { UserMessage, AssistantTextMessage } from "../../../../src/core/entities/Message";
+import { ConversationContextLoader } from "../../../src/core/services/ConversationContextLoader";
+import type { DialogueTurnRepositoryPort } from "../../../src/core/ports/DialogueTurnRepositoryPort";
+import type { LoggerPort } from "../../../src/core/ports/LoggerPort";
+import type { DialogueTurn } from "../../../src/core/entities/DialogueTurn";
+import type { UserMessage, AssistantTextMessage } from "../../../src/core/entities/Message";
 
-describe("DialogueTurnContextRetrievalAdapter", () => {
+describe("ConversationContextLoader", () => {
 	let mockTurnRepository: DialogueTurnRepositoryPort;
 	let mockLogger: LoggerPort;
 
@@ -25,8 +25,8 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 		timestamp: new Date("2026-09-20T10:00:01Z"),
 	};
 	const turn1: DialogueTurn = {
-		id: "turn-1",
-		userId: "user1",
+		id: 1,
+		userId: 1,
 		messages: [userMsg1, asstMsg1],
 		startedAt: new Date("2026-09-20T10:00:00Z"),
 		completedAt: new Date("2026-09-20T10:00:02Z"),
@@ -48,8 +48,8 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 		timestamp: new Date("2026-09-20T11:00:01Z"),
 	};
 	const turn2: DialogueTurn = {
-		id: "turn-2",
-		userId: "user1",
+		id: 2,
+		userId: 1,
 		messages: [userMsg2, asstMsg2],
 		startedAt: new Date("2026-09-20T11:00:00Z"),
 		completedAt: new Date("2026-09-20T11:00:02Z"),
@@ -59,7 +59,6 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 		mockTurnRepository = {
 			getRecentTurns: vi.fn().mockResolvedValue([turn1, turn2]),
 			saveTurn: vi.fn(),
-			clearHistory: vi.fn(),
 		};
 		mockLogger = {
 			debug: vi.fn(),
@@ -72,20 +71,20 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 	});
 
 	it("should retrieve turns using default maxTurns and flatten to Message array", async () => {
-		const adapter = new DialogueTurnContextRetrievalAdapter(mockTurnRepository, mockLogger);
-		const messages = await adapter.retrieveContext("user1");
+		const loader = new ConversationContextLoader(mockTurnRepository, mockLogger);
+		const messages = await loader.loadContext(1);
 
-		expect(mockTurnRepository.getRecentTurns).toHaveBeenCalledWith("user1", 10);
+		expect(mockTurnRepository.getRecentTurns).toHaveBeenCalledWith(1, 10);
 		expect(messages).toEqual([userMsg1, asstMsg1, userMsg2, asstMsg2]);
 	});
 
 	it("should respect custom maxTurns in config", async () => {
-		const adapter = new DialogueTurnContextRetrievalAdapter(mockTurnRepository, mockLogger, {
+		const loader = new ConversationContextLoader(mockTurnRepository, mockLogger, {
 			maxTurns: 5,
 		});
-		await adapter.retrieveContext("user1");
+		await loader.loadContext(1);
 
-		expect(mockTurnRepository.getRecentTurns).toHaveBeenCalledWith("user1", 5);
+		expect(mockTurnRepository.getRecentTurns).toHaveBeenCalledWith(1, 5);
 	});
 
 	it("should filter out turns exceeding TTL window when ttlMs is provided", async () => {
@@ -95,11 +94,11 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 			vi.setSystemTime(new Date("2026-09-20T11:30:00Z"));
 
 			// 1 hour TTL (3600000 ms) -> turn1 (90m ago) expired, turn2 (30m ago) valid
-			const adapter = new DialogueTurnContextRetrievalAdapter(mockTurnRepository, mockLogger, {
+			const loader = new ConversationContextLoader(mockTurnRepository, mockLogger, {
 				ttlMs: 3600000,
 			});
 
-			const messages = await adapter.retrieveContext("user1");
+			const messages = await loader.loadContext(1);
 			expect(messages).toEqual([userMsg2, asstMsg2]);
 		} finally {
 			vi.useRealTimers();
@@ -110,21 +109,20 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 		const error = new Error("Database connection failed");
 		vi.mocked(mockTurnRepository.getRecentTurns).mockRejectedValueOnce(error);
 
-		const adapter = new DialogueTurnContextRetrievalAdapter(mockTurnRepository, mockLogger);
-		const messages = await adapter.retrieveContext("user1");
+		const loader = new ConversationContextLoader(mockTurnRepository, mockLogger);
+		const messages = await loader.loadContext(1);
 
 		expect(messages).toEqual([]);
 		expect(mockLogger.warn).toHaveBeenCalledWith(
 			"Failed to load conversation history from database, proceeding with empty context",
-			error,
-			{ userId: "user1" },
+			{ error, userId: 1 },
 		);
 	});
 
 	it("prunes raw ToolResultMessage and AssistantToolCallMessage from completed historical turns", async () => {
 		const turn: DialogueTurn = {
-			id: "turn-1",
-			userId: "user-1",
+			id: 1,
+			userId: 1,
 			startedAt: new Date("2026-10-30T07:00:00Z"),
 			completedAt: new Date("2026-10-30T07:01:00Z"),
 			messages: [
@@ -163,8 +161,8 @@ describe("DialogueTurnContextRetrievalAdapter", () => {
 		};
 
 		vi.mocked(mockTurnRepository.getRecentTurns).mockResolvedValue([turn]);
-		const adapter = new DialogueTurnContextRetrievalAdapter(mockTurnRepository, mockLogger);
-		const messages = await adapter.retrieveContext("user-1");
+		const loader = new ConversationContextLoader(mockTurnRepository, mockLogger);
+		const messages = await loader.loadContext(1);
 
 		expect(messages).toHaveLength(2);
 		expect(messages[0].role).toBe("user");

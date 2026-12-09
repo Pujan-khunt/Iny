@@ -1,12 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { extractTurnMetadata } from "../../../../src/adapters/outbound/dialogue-turn-repository/postgres/metadata";
-import { DialogueTurn } from "../../../../src/core/entities/DialogueTurn";
+import type { NewDialogueTurn } from "../../../../src/core/entities/DialogueTurn";
 
 describe("extractTurnMetadata", () => {
 	it("should extract user query, assistant response, and empty toolNames for standard turns", () => {
-		const turn: DialogueTurn = {
-			id: "turn-1",
-			userId: "user1",
+		const turn: NewDialogueTurn = {
+			userId: 1,
 			startedAt: new Date(),
 			completedAt: new Date(),
 			messages: [
@@ -35,9 +34,8 @@ describe("extractTurnMetadata", () => {
 	});
 
 	it("should extract and deduplicate tool names across tool call messages", () => {
-		const turn: DialogueTurn = {
-			id: "turn-2",
-			userId: "user1",
+		const turn: NewDialogueTurn = {
+			userId: 1,
 			startedAt: new Date(),
 			completedAt: new Date(),
 			messages: [
@@ -95,9 +93,8 @@ describe("extractTurnMetadata", () => {
 	});
 
 	it("should extract reasoning across intermediate tool calls and final text", () => {
-		const turn: DialogueTurn = {
-			id: "turn-3",
-			userId: "user1",
+		const turn: NewDialogueTurn = {
+			userId: 1,
 			startedAt: new Date(),
 			completedAt: new Date(),
 			messages: [
