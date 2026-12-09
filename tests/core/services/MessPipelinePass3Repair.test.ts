@@ -5,7 +5,7 @@ import {
 	createPipelineContext,
 	type Pass1MenuExtractionOutput,
 } from "../../../src/core/services/PipelineContext";
-import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
+import type { JsonLLMPort, JsonLLMResponse } from "../../../src/core/ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 
 function createJob(overrides: Partial<MediaMessInboxJob> = {}): MessInboxJob {
@@ -31,15 +31,13 @@ function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): 
 				sha256: `sha-${name}`,
 			});
 		}),
-		registerPrompt: vi.fn().mockResolvedValue({ id: 301, version: 1 }),
 		...overrides,
 	};
 }
 
-function createMockLlm(response: Partial<StructuredLLMResponse<unknown>> = {}): LLMPort {
+function createMockLlm(response: Partial<JsonLLMResponse> = {}): JsonLLMPort {
 	return {
-		generateResponse: vi.fn(),
-		generateStructuredResponse: vi.fn().mockResolvedValue({
+		completeJson: vi.fn().mockResolvedValue({
 			rawContent: JSON.stringify(response.data ?? {}),
 			data: response.data ?? {},
 			usage: {
@@ -74,7 +72,7 @@ describe("MessPipelinePass3Repair", () => {
 			await pass3.execute(ctx);
 
 			expect(promptRegistry.getPrompt).not.toHaveBeenCalled();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
+			expect(llm.completeJson).not.toHaveBeenCalled();
 			expect(ctx.extractedMenu.slots).toHaveLength(1);
 			expect(ctx.accumulator.getSteps()).toHaveLength(0);
 		});
@@ -99,7 +97,7 @@ describe("MessPipelinePass3Repair", () => {
 			await pass3.execute(ctx);
 
 			expect(promptRegistry.getPrompt).not.toHaveBeenCalled();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
+			expect(llm.completeJson).not.toHaveBeenCalled();
 			expect(ctx.accumulator.getSteps()).toHaveLength(0);
 		});
 
@@ -116,7 +114,7 @@ describe("MessPipelinePass3Repair", () => {
 			await pass3.execute(ctx);
 
 			expect(promptRegistry.getPrompt).not.toHaveBeenCalled();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
+			expect(llm.completeJson).not.toHaveBeenCalled();
 		});
 	});
 
@@ -157,15 +155,16 @@ describe("MessPipelinePass3Repair", () => {
 			await pass3.execute(ctx);
 
 			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "repair");
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:repair",
-				expect.stringContaining("Breakfast slot omitted from extraction"),
-				expect.anything(),
-			);
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:repair",
-				expect.stringContaining("Attached schedule with corrected breakfast"),
-				expect.anything(),
+			expect(llm.completeJson).toHaveBeenCalledWith(
+				expect.objectContaining({
+					systemPrompt: "Prompt for mess_ingestion:repair",
+					input: expect.objectContaining({
+						source: expect.objectContaining({
+							textBody: "Attached schedule with corrected breakfast",
+						}),
+						discrepancies: ctx.discrepancies,
+					}),
+				}),
 			);
 
 			expect(ctx.extractedMenu).toEqual(repairedMenu);
@@ -300,10 +299,10 @@ describe("MessPipelinePass3Repair", () => {
 
 			await pass3.execute(ctx);
 
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				expect.any(String),
-				expect.any(String),
+			expect(llm.completeJson).toHaveBeenCalledWith(
 				expect.objectContaining({
+					systemPrompt: expect.any(String),
+					input: expect.any(Object),
 					images: [page1, page2],
 				}),
 			);
@@ -325,24 +324,7 @@ describe("MessPipelinePass3Repair", () => {
 			controller.abort();
 
 			await expect(pass3.execute(ctx, controller.signal)).rejects.toThrow();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
-		});
-
-		it("throws when LLM does not support structured response generation", async () => {
-			const llm: LLMPort = {
-				generateResponse: vi.fn(),
-			};
-			const promptRegistry = createMockPromptRegistry();
-			const pass3 = new MessPipelinePass3Repair(llm, promptRegistry);
-
-			const job = createJob();
-			const ctx = createPipelineContext(job);
-			ctx.classification = "menu";
-			ctx.verificationStatus = "repair_required";
-
-			await expect(pass3.execute(ctx)).rejects.toThrow(
-				"LLM does not support structured response generation",
-			);
+			expect(llm.completeJson).not.toHaveBeenCalled();
 		});
 
 		it("parses rawContent JSON when data is missing in LLM response", async () => {
@@ -350,12 +332,16 @@ describe("MessPipelinePass3Repair", () => {
 				vendor: "cheftalk_regular",
 				slots: [{ mealDate: "2026-11-20", mealSlot: "lunch", items: ["Repaired Rice"] }],
 			};
-			const llm: LLMPort = {
-				generateResponse: vi.fn(),
-				generateStructuredResponse: vi.fn().mockResolvedValue({
+			const llm: JsonLLMPort = {
+				completeJson: vi.fn().mockResolvedValue({
 					rawContent: JSON.stringify(repairedMenu),
 					data: undefined,
-					usage: { cachedPromptTokens: 100, uncachedPromptTokens: 50, completionTokens: 20 },
+					usage: {
+						cachedPromptTokens: 100,
+						uncachedPromptTokens: 50,
+						completionTokens: 20,
+						reasoningTokens: 0,
+					},
 					finishReason: "stop",
 					model: "deepseek-flash",
 				}),
@@ -374,12 +360,16 @@ describe("MessPipelinePass3Repair", () => {
 		});
 
 		it("throws when LLM returns empty or unparseable response", async () => {
-			const llm: LLMPort = {
-				generateResponse: vi.fn(),
-				generateStructuredResponse: vi.fn().mockResolvedValue({
+			const llm: JsonLLMPort = {
+				completeJson: vi.fn().mockResolvedValue({
 					rawContent: "",
 					data: undefined,
-					usage: { cachedPromptTokens: 100, uncachedPromptTokens: 50, completionTokens: 20 },
+					usage: {
+						cachedPromptTokens: 100,
+						uncachedPromptTokens: 50,
+						completionTokens: 20,
+						reasoningTokens: 0,
+					},
 					finishReason: "stop",
 					model: "deepseek-flash",
 				}),

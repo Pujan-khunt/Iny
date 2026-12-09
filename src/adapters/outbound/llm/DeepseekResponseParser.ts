@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { LLMResponse, LLMResponseFactory } from "../../../core/ports/LLMPort";
+import type { ChatLLMResponse } from "../../../core/ports/ChatLLMPort";
 import { LLMError } from "../../../core/errors/LLMErrors";
 import { LoggerPort } from "../../../core/ports/LoggerPort";
 import { parseToolCalls, FunctionToolCall } from "./DeepseekToolCallParser";
@@ -13,7 +13,7 @@ function createToolCallsResponse(
 	functionCalls: FunctionToolCall[],
 	reasoning?: string,
 	logger?: LoggerPort,
-): LLMResponse {
+): ChatLLMResponse {
 	const content = responseMessage.content || undefined;
 	const toolCalls = parseToolCalls(functionCalls);
 
@@ -24,18 +24,19 @@ function createToolCallsResponse(
 		hasContent: Boolean(content),
 	});
 
-	return LLMResponseFactory.createToolCalls({
+	return {
+		type: "tool_calls",
 		toolCalls,
 		content,
 		reasoning,
-	});
+	};
 }
 
 function createTextResponse(
 	responseMessage: DeepseekChatCompletionMessage,
 	reasoning?: string,
 	logger?: LoggerPort,
-): LLMResponse {
+): ChatLLMResponse {
 	const content = responseMessage.content ?? "";
 
 	logger?.debug("Received response from Deepseek LLM", {
@@ -43,14 +44,15 @@ function createTextResponse(
 		hasReasoning: Boolean(reasoning),
 	});
 
-	return LLMResponseFactory.createText({
+	return {
+		type: "text",
 		content,
 		reasoning,
-	});
+	};
 }
 
 /**
- * Parses an OpenAI ChatCompletion payload into a domain LLMResponse.
+ * Parses an OpenAI ChatCompletion payload into a domain ChatLLMResponse.
  *
  * @param response Raw OpenAI ChatCompletion response.
  * @param logger Optional logger for recording response details.
@@ -60,7 +62,7 @@ function createTextResponse(
 export function parseOpenAIResponse(
 	response: OpenAI.Chat.ChatCompletion,
 	logger?: LoggerPort,
-): LLMResponse {
+): ChatLLMResponse {
 	const choice = response.choices?.[0];
 	const responseMessage = choice?.message as DeepseekChatCompletionMessage | undefined;
 

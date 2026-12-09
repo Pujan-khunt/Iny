@@ -22,7 +22,7 @@ export type DeepseekAssistantMessageParam = OpenAI.Chat.ChatCompletionAssistantM
  */
 export function mapDomainMessagesToOpenAI(
 	systemPrompt: string,
-	messages: Message[],
+	messages: readonly Message[],
 ): OpenAI.Chat.ChatCompletionMessageParam[] {
 	const lastUserIndex = findLastUserIndex(messages);
 	return [
@@ -34,7 +34,7 @@ export function mapDomainMessagesToOpenAI(
 /**
  * Finds the index of the latest UserMessage in the chronological sequence.
  */
-function findLastUserIndex(messages: Message[]): number {
+function findLastUserIndex(messages: readonly Message[]): number {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role === "user") return i;
 	}

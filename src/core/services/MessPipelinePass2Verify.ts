@@ -3,7 +3,7 @@
  * message and emits a 3-state verdict (no_issues | repair_required | unfixable).
  */
 import type { Pass2Discrepancy, PipelineContext, VerificationStatus } from "./PipelineContext";
-import type { LLMPort } from "../ports/LLMPort";
+import type { JsonLLMPort } from "../ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {
 	buildSourceMetadata,
@@ -22,15 +22,11 @@ export interface Pass2VerificationOutput {
 
 const VALID_STATUSES = new Set<VerificationStatus>(["no_issues", "repair_required", "unfixable"]);
 
-function formatVerificationInput(ctx: PipelineContext): string {
-	return JSON.stringify(
-		{
-			source: buildSourceMetadata(ctx),
-			extractionUnderAudit: ctx.extractedMenu ?? ctx.extractedAnnouncements ?? null,
-		},
-		null,
-		2,
-	);
+function buildVerificationInput(ctx: PipelineContext): Record<string, unknown> {
+	return {
+		source: buildSourceMetadata(ctx),
+		extractionUnderAudit: ctx.extractedMenu ?? ctx.extractedAnnouncements ?? null,
+	};
 }
 
 function validateVerificationOutput(data: Pass2VerificationOutput): Pass2VerificationOutput {
@@ -42,26 +38,24 @@ function validateVerificationOutput(data: Pass2VerificationOutput): Pass2Verific
 
 export class MessPipelinePass2Verify {
 	constructor(
-		private readonly llm: LLMPort,
+		private readonly llm: JsonLLMPort,
 		private readonly promptRegistry: PromptRegistryPort,
 	) {}
 
 	async execute(ctx: PipelineContext, signal?: AbortSignal): Promise<void> {
 		if (ctx.classification === "unsupported") return;
 		signal?.throwIfAborted();
-		if (!this.llm.generateStructuredResponse) {
-			throw new Error("LLM does not support structured response generation");
-		}
 
 		const prompt = await this.promptRegistry.getPrompt("mess_ingestion", "verify");
 		signal?.throwIfAborted();
 
 		const startedAt = new Date();
-		const result = await this.llm.generateStructuredResponse<Pass2VerificationOutput>(
-			prompt.promptText,
-			formatVerificationInput(ctx),
-			{ signal, images: ctx.rasterizedPages.length > 0 ? ctx.rasterizedPages : undefined },
-		);
+		const result = await this.llm.completeJson({
+			systemPrompt: prompt.promptText,
+			input: buildVerificationInput(ctx),
+			images: ctx.rasterizedPages.length > 0 ? ctx.rasterizedPages : undefined,
+			signal,
+		});
 		const finishedAt = new Date();
 		signal?.throwIfAborted();
 

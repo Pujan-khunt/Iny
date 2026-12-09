@@ -6,7 +6,7 @@ import type {
 	TextMessInboxJob,
 } from "../../../src/core/entities/MessInboxJob";
 import { createPipelineContext } from "../../../src/core/services/PipelineContext";
-import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
+import type { JsonLLMPort, JsonLLMResponse } from "../../../src/core/ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 
 function createJob(
@@ -42,15 +42,13 @@ function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): 
 				sha256: `sha-${name}`,
 			});
 		}),
-		registerPrompt: vi.fn().mockResolvedValue({ id: 101, version: 1 }),
 		...overrides,
 	};
 }
 
-function createMockLlm(response: Partial<StructuredLLMResponse<unknown>> = {}): LLMPort {
+function createMockLlm(response: Partial<JsonLLMResponse> = {}): JsonLLMPort {
 	return {
-		generateResponse: vi.fn(),
-		generateStructuredResponse: vi.fn().mockResolvedValue({
+		completeJson: vi.fn().mockResolvedValue({
 			rawContent: JSON.stringify(response.data ?? {}),
 			data: response.data ?? {},
 			usage: {
@@ -106,25 +104,19 @@ describe("MessPipelinePass1Extract", () => {
 			await pass1.execute(ctx);
 
 			expect(promptRegistry.getPrompt).toHaveBeenCalledWith("mess_ingestion", "extract_menu");
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:extract_menu",
-				expect.stringContaining("Sent At: 2026-11-20T10:00:00.000Z"),
+			expect(llm.completeJson).toHaveBeenCalledWith(
 				expect.objectContaining({
+					systemPrompt: "Prompt for mess_ingestion:extract_menu",
+					input: {
+						sentAt: "2026-11-20 15:30 IST",
+						textBody: "Please find attached schedule",
+						pdfEmbeddedText: "LOBIYA MASALA\nDAL METHI",
+					},
 					images: ctx.rasterizedPages,
 				}),
 			);
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:extract_menu",
-				expect.stringContaining("PDF Embedded Text (Page 1, spelling reference only"),
-				expect.any(Object),
-			);
 			expect(ctx.accumulator.getSteps()[0]?.reasoningContent).toBe(
 				"Extracted 2 slots from breakfast and lunch",
-			);
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:extract_menu",
-				expect.stringContaining("Text Body: Please find attached schedule"),
-				expect.anything(),
 			);
 
 			expect(ctx.extractedMenu).toBeDefined();
@@ -397,7 +389,7 @@ describe("MessPipelinePass1Extract", () => {
 
 			await pass1.execute(ctx);
 
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
+			expect(llm.completeJson).not.toHaveBeenCalled();
 			expect(ctx.extractedMenu).toBeNull();
 			expect(ctx.extractedAnnouncements).toBeNull();
 			expect(ctx.accumulator.getSteps()).toHaveLength(0);
@@ -416,23 +408,7 @@ describe("MessPipelinePass1Extract", () => {
 			controller.abort();
 
 			await expect(pass1.execute(ctx, controller.signal)).rejects.toThrow();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
-		});
-
-		it("throws when LLM does not support structured response", async () => {
-			const llm: LLMPort = {
-				generateResponse: vi.fn(),
-			};
-			const promptRegistry = createMockPromptRegistry();
-			const pass1 = new MessPipelinePass1Extract(llm, promptRegistry);
-
-			const job = createJob();
-			const ctx = createPipelineContext(job);
-			ctx.classification = "menu";
-
-			await expect(pass1.execute(ctx)).rejects.toThrow(
-				"LLM does not support structured response generation",
-			);
+			expect(llm.completeJson).not.toHaveBeenCalled();
 		});
 	});
 });

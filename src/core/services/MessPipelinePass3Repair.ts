@@ -3,7 +3,7 @@
  * Pass 1 domain normalizations (date typos, non-veg vendor, batch tokens) before gating.
  */
 import type { PipelineContext } from "./PipelineContext";
-import type { LLMPort } from "../ports/LLMPort";
+import type { JsonLLMPort } from "../ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {
 	applyNormalizedExtraction,
@@ -12,42 +12,35 @@ import {
 	recordPipelineStep,
 } from "./MessPipelineHelpers";
 
-function formatRepairInput(ctx: PipelineContext): string {
-	const currentDraft = ctx.extractedMenu ?? ctx.extractedAnnouncements;
-	return JSON.stringify(
-		{
-			source: buildSourceMetadata(ctx),
-			currentDraft,
-			discrepancies: ctx.discrepancies,
-		},
-		null,
-		2,
-	);
+function buildRepairInput(ctx: PipelineContext): Record<string, unknown> {
+	return {
+		source: buildSourceMetadata(ctx),
+		currentDraft: ctx.extractedMenu ?? ctx.extractedAnnouncements,
+		discrepancies: ctx.discrepancies,
+	};
 }
 
 export class MessPipelinePass3Repair {
 	constructor(
-		private readonly llm: LLMPort,
+		private readonly llm: JsonLLMPort,
 		private readonly promptRegistry: PromptRegistryPort,
 	) {}
 
 	async execute(ctx: PipelineContext, signal?: AbortSignal): Promise<void> {
 		if (ctx.verificationStatus !== "repair_required") return;
 		signal?.throwIfAborted();
-		if (!this.llm.generateStructuredResponse) {
-			throw new Error("LLM does not support structured response generation");
-		}
 
 		const prompt = await this.promptRegistry.getPrompt("mess_ingestion", "repair");
 		signal?.throwIfAborted();
 
 		const startedAt = new Date();
 		const images = ctx.rasterizedPages.length > 0 ? ctx.rasterizedPages : undefined;
-		const result = await this.llm.generateStructuredResponse(
-			prompt.promptText,
-			formatRepairInput(ctx),
-			{ signal, images },
-		);
+		const result = await this.llm.completeJson({
+			systemPrompt: prompt.promptText,
+			input: buildRepairInput(ctx),
+			images,
+			signal,
+		});
 		const finishedAt = new Date();
 		signal?.throwIfAborted();
 

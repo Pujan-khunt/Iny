@@ -8,14 +8,6 @@ describe("DeepseekToolMapper", () => {
 		expect(result).toBeUndefined();
 	});
 
-	it("should return undefined when forcedSynthesis is true", () => {
-		const tools: ToolDefinition[] = [
-			{ name: "calc", description: "math", schema: { type: "object" } },
-		];
-		const result = mapToolDefinitionsToOpenAI(tools, true);
-		expect(result).toBeUndefined();
-	});
-
 	it("should map tool definitions to OpenAI tool format", () => {
 		const tools: ToolDefinition[] = [
 			{
@@ -24,7 +16,7 @@ describe("DeepseekToolMapper", () => {
 				schema: { type: "object", properties: { expr: { type: "string" } } },
 			},
 		];
-		const result = mapToolDefinitionsToOpenAI(tools, false);
+		const result = mapToolDefinitionsToOpenAI(tools);
 		expect(result).toEqual([
 			{
 				type: "function",

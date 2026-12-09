@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { MessPipelinePass2Verify } from "../../../src/core/services/MessPipelinePass2Verify";
+import {
+	MessPipelinePass2Verify,
+	type Pass2VerificationOutput,
+} from "../../../src/core/services/MessPipelinePass2Verify";
 import type { MediaMessInboxJob, MessInboxJob } from "../../../src/core/entities/MessInboxJob";
 import { createPipelineContext } from "../../../src/core/services/PipelineContext";
-import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
+import type { JsonLLMPort, JsonLLMResponse } from "../../../src/core/ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
-import type { Pass2VerificationOutput } from "../../../src/core/services/MessPipelinePass2Verify";
 
 function createJob(overrides: Partial<MediaMessInboxJob> = {}): MessInboxJob {
 	return {
@@ -29,17 +31,13 @@ function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): 
 				sha256: `sha-${name}`,
 			});
 		}),
-		registerPrompt: vi.fn().mockResolvedValue({ id: 201, version: 1 }),
 		...overrides,
 	};
 }
 
-function createMockLlm(
-	response: Partial<StructuredLLMResponse<Pass2VerificationOutput>> = {},
-): LLMPort {
+function createMockLlm(response: Partial<JsonLLMResponse> = {}): JsonLLMPort {
 	return {
-		generateResponse: vi.fn(),
-		generateStructuredResponse: vi.fn().mockResolvedValue({
+		completeJson: vi.fn().mockResolvedValue({
 			rawContent: JSON.stringify(response.data ?? {}),
 			data: response.data ?? {
 				status: "no_issues",
@@ -194,16 +192,16 @@ describe("MessPipelinePass2Verify", () => {
 
 			await pass2.execute(ctx);
 
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				expect.any(String),
-				expect.any(String),
+			expect(llm.completeJson).toHaveBeenCalledWith(
 				expect.objectContaining({
+					systemPrompt: expect.any(String),
+					input: expect.any(Object),
 					images: [page1, page2],
 				}),
 			);
 		});
 
-		it("formats verification payload with menu extraction under audit", async () => {
+		it("builds structured verification payload with menu extraction under audit", async () => {
 			const llm = createMockLlm();
 			const promptRegistry = createMockPromptRegistry();
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
@@ -221,24 +219,21 @@ describe("MessPipelinePass2Verify", () => {
 
 			await pass2.execute(ctx);
 
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:verify",
-				expect.stringContaining("Special menu for festival"),
-				expect.anything(),
-			);
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:verify",
-				expect.stringContaining("Gulab Jamun"),
-				expect.anything(),
-			);
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:verify",
-				expect.stringContaining("2026-11-20T12:00:00.000Z"),
-				expect.anything(),
+			expect(llm.completeJson).toHaveBeenCalledWith(
+				expect.objectContaining({
+					systemPrompt: "Prompt for mess_ingestion:verify",
+					input: {
+						source: {
+							sentAt: "2026-11-20 17:30 IST",
+							textBody: "Special menu for festival",
+						},
+						extractionUnderAudit: ctx.extractedMenu,
+					},
+				}),
 			);
 		});
 
-		it("formats verification payload with announcement extraction under audit", async () => {
+		it("builds structured verification payload with announcement extraction under audit", async () => {
 			const llm = createMockLlm();
 			const promptRegistry = createMockPromptRegistry();
 			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
@@ -267,15 +262,16 @@ describe("MessPipelinePass2Verify", () => {
 
 			await pass2.execute(ctx);
 
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:verify",
-				expect.stringContaining("location_split"),
-				expect.anything(),
-			);
-			expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-				"Prompt for mess_ingestion:verify",
-				expect.stringContaining("Hostel lunch for 2028 batch"),
-				expect.anything(),
+			expect(llm.completeJson).toHaveBeenCalledWith(
+				expect.objectContaining({
+					systemPrompt: "Prompt for mess_ingestion:verify",
+					input: expect.objectContaining({
+						source: expect.objectContaining({
+							textBody: "Hostel lunch for 2028 batch",
+						}),
+						extractionUnderAudit: ctx.extractedAnnouncements,
+					}),
+				}),
 			);
 		});
 	});
@@ -293,7 +289,7 @@ describe("MessPipelinePass2Verify", () => {
 			await pass2.execute(ctx);
 
 			expect(promptRegistry.getPrompt).not.toHaveBeenCalled();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
+			expect(llm.completeJson).not.toHaveBeenCalled();
 			expect(ctx.verificationStatus).toBeNull();
 			expect(ctx.accumulator.getSteps()).toHaveLength(0);
 		});
@@ -311,23 +307,7 @@ describe("MessPipelinePass2Verify", () => {
 			controller.abort();
 
 			await expect(pass2.execute(ctx, controller.signal)).rejects.toThrow();
-			expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
-		});
-
-		it("throws when LLM does not support structured response generation", async () => {
-			const llm: LLMPort = {
-				generateResponse: vi.fn(),
-			};
-			const promptRegistry = createMockPromptRegistry();
-			const pass2 = new MessPipelinePass2Verify(llm, promptRegistry);
-
-			const job = createJob();
-			const ctx = createPipelineContext(job);
-			ctx.classification = "menu";
-
-			await expect(pass2.execute(ctx)).rejects.toThrow(
-				"LLM does not support structured response generation",
-			);
+			expect(llm.completeJson).not.toHaveBeenCalled();
 		});
 
 		it("parses rawContent JSON when data is missing in LLM response", async () => {
@@ -336,12 +316,16 @@ describe("MessPipelinePass2Verify", () => {
 				summary: "Parsed from raw content",
 				discrepancies: [],
 			});
-			const llm: LLMPort = {
-				generateResponse: vi.fn(),
-				generateStructuredResponse: vi.fn().mockResolvedValue({
+			const llm: JsonLLMPort = {
+				completeJson: vi.fn().mockResolvedValue({
 					rawContent: rawJson,
 					data: undefined,
-					usage: { cachedPromptTokens: 100, uncachedPromptTokens: 50, completionTokens: 20 },
+					usage: {
+						cachedPromptTokens: 100,
+						uncachedPromptTokens: 50,
+						completionTokens: 20,
+						reasoningTokens: 0,
+					},
 					finishReason: "stop",
 					model: "deepseek-flash",
 				}),

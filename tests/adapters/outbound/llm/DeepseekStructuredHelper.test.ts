@@ -40,34 +40,34 @@ describe("DeepseekStructuredHelper", () => {
 	});
 
 	describe("buildStructuredMessages", () => {
-		it("builds string user content when images are omitted or empty", () => {
-			expect(buildStructuredMessages("Return JSON", "usr")).toEqual([
+		it("builds serialized JSON user content when images are omitted or empty", () => {
+			expect(buildStructuredMessages("Return JSON", { query: "usr" })).toEqual([
 				{ role: "system", content: "Return JSON" },
-				{ role: "user", content: "usr" },
+				{ role: "user", content: '{\n  "query": "usr"\n}' },
 			]);
-			expect(buildStructuredMessages("Return JSON", "usr", [])).toEqual([
+			expect(buildStructuredMessages("Return JSON", { query: "usr" }, [])).toEqual([
 				{ role: "system", content: "Return JSON" },
-				{ role: "user", content: "usr" },
+				{ role: "user", content: '{\n  "query": "usr"\n}' },
 			]);
 		});
 
-		it("appends a JSON instruction when neither systemPrompt nor prompt mentions json", () => {
-			expect(buildStructuredMessages("sys", "usr")).toEqual([
+		it("appends a JSON instruction when neither systemPrompt nor serialized input mentions json", () => {
+			expect(buildStructuredMessages("sys", { message: "usr" })).toEqual([
 				{ role: "system", content: "sys\n\nRespond with a valid JSON object." },
-				{ role: "user", content: "usr" },
+				{ role: "user", content: '{\n  "message": "usr"\n}' },
 			]);
-			expect(buildStructuredMessages("Return json", "usr")).toEqual([
+			expect(buildStructuredMessages("Return json", { message: "usr" })).toEqual([
 				{ role: "system", content: "Return json" },
-				{ role: "user", content: "usr" },
+				{ role: "user", content: '{\n  "message": "usr"\n}' },
 			]);
-			expect(buildStructuredMessages("sys", "Respond as JSON")).toEqual([
+			expect(buildStructuredMessages("sys", { instruction: "Respond as JSON" })).toEqual([
 				{ role: "system", content: "sys" },
-				{ role: "user", content: "Respond as JSON" },
+				{ role: "user", content: '{\n  "instruction": "Respond as JSON"\n}' },
 			]);
 		});
 
 		it("encodes each image buffer using its detected MIME type", () => {
-			const messages = buildStructuredMessages("Return JSON", "Read this menu", [
+			const messages = buildStructuredMessages("Return JSON", { task: "Read this menu" }, [
 				JPEG_BUF,
 				PNG_BUF,
 				WEBP_BUF,
@@ -78,7 +78,7 @@ describe("DeepseekStructuredHelper", () => {
 			expect(messages[1]).toEqual({
 				role: "user",
 				content: [
-					{ type: "text", text: "Read this menu" },
+					{ type: "text", text: '{\n  "task": "Read this menu"\n}' },
 					{
 						type: "image_url",
 						image_url: { url: `data:image/jpeg;base64,${JPEG_BUF.toString("base64")}` },
@@ -141,7 +141,7 @@ describe("DeepseekStructuredHelper", () => {
 
 	describe("parseJsonContent", () => {
 		it("parses valid JSON strings and returns undefined otherwise", () => {
-			expect(parseJsonContent<{ ok: boolean }>('{"ok":true}')).toEqual({ ok: true });
+			expect(parseJsonContent('{"ok":true}')).toEqual({ ok: true });
 			expect(parseJsonContent("{invalid json")).toBeUndefined();
 			expect(parseJsonContent("")).toBeUndefined();
 			expect(parseJsonContent(null)).toBeUndefined();
@@ -171,7 +171,7 @@ describe("DeepseekStructuredHelper", () => {
 				},
 			} as OpenAI.Chat.Completions.ChatCompletion;
 
-			expect(parseStructuredChoice<{ status: string }>(completion)).toEqual({
+			expect(parseStructuredChoice(completion)).toEqual({
 				rawContent: '{"status":"ok"}',
 				data: { status: "ok" },
 				usage: {
@@ -206,7 +206,7 @@ describe("DeepseekStructuredHelper", () => {
 				],
 			} as unknown as OpenAI.Chat.Completions.ChatCompletion;
 
-			expect(parseStructuredChoice<{ status: string }>(withReasoningContent).reasoning).toBe(
+			expect(parseStructuredChoice(withReasoningContent).reasoning).toBe(
 				"Step-by-step verification CoT",
 			);
 
@@ -230,7 +230,7 @@ describe("DeepseekStructuredHelper", () => {
 				],
 			} as unknown as OpenAI.Chat.Completions.ChatCompletion;
 
-			expect(parseStructuredChoice<{ status: string }>(withReasoningFallback).reasoning).toBe(
+			expect(parseStructuredChoice(withReasoningFallback).reasoning).toBe(
 				"Alt gateway reasoning field",
 			);
 
@@ -254,9 +254,7 @@ describe("DeepseekStructuredHelper", () => {
 				],
 			} as unknown as OpenAI.Chat.Completions.ChatCompletion;
 
-			expect(
-				parseStructuredChoice<{ status: string }>(withWhitespaceReasoning).reasoning,
-			).toBeUndefined();
+			expect(parseStructuredChoice(withWhitespaceReasoning).reasoning).toBeUndefined();
 		});
 
 		it("handles missing choices safely", () => {

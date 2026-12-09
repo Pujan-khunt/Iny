@@ -1,3 +1,5 @@
+import type { IngestionAuditStep } from "../entities/MessIngestionAudit";
+
 export interface StepTokens {
 	cachedPromptTokens: number;
 	uncachedPromptTokens: number;
@@ -5,18 +7,7 @@ export interface StepTokens {
 	outputTokens: number;
 }
 
-export interface StepTelemetry extends StepTokens {
-	stepNumber: number;
-	stepName: "classify" | "extract" | "verify" | "repair";
-	promptVersionId: number;
-	model: string;
-	startedAt: Date;
-	finishedAt: Date;
-	costUsd?: number;
-	finishReason: string;
-	responseContent: string;
-	reasoningContent?: string | null;
-}
+export type StepTelemetry = IngestionAuditStep;
 
 export interface AggregateTokens {
 	cached: number;

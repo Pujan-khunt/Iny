@@ -6,7 +6,7 @@ import type {
 	TextMessInboxJob,
 } from "../../../src/core/entities/MessInboxJob";
 import { createPipelineContext } from "../../../src/core/services/PipelineContext";
-import type { LLMPort, StructuredLLMResponse } from "../../../src/core/ports/LLMPort";
+import type { JsonLLMPort, JsonLLMResponse } from "../../../src/core/ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
 
 function createJob(
@@ -41,17 +41,13 @@ function createMockPromptRegistry(overrides: Partial<PromptRegistryPort> = {}): 
 			version: 1,
 			sha256: "abc123sha",
 		}),
-		registerPrompt: vi.fn().mockResolvedValue({ id: 42, version: 1 }),
 		...overrides,
 	};
 }
 
-function createMockLlm(
-	response: Partial<StructuredLLMResponse<{ classification: string; reasoning?: string }>> = {},
-): LLMPort {
+function createMockLlm(response: Partial<JsonLLMResponse> = {}): JsonLLMPort {
 	return {
-		generateResponse: vi.fn(),
-		generateStructuredResponse: vi.fn().mockResolvedValue({
+		completeJson: vi.fn().mockResolvedValue({
 			rawContent: JSON.stringify({
 				classification: "menu",
 				reasoning: "Contains lunch schedule",
@@ -206,16 +202,16 @@ describe("MessPipelinePass0Classify", () => {
 
 		await pass0.execute(ctx);
 
-		expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-			expect.any(String),
-			expect.any(String),
+		expect(llm.completeJson).toHaveBeenCalledWith(
 			expect.objectContaining({
+				systemPrompt: expect.any(String),
+				input: expect.any(Object),
 				images: [imageBuffer],
 			}),
 		);
 	});
 
-	it("formats prompt input from normalized text body", async () => {
+	it("builds structured input from normalized text body", async () => {
 		const llm = createMockLlm();
 		const promptRegistry = createMockPromptRegistry();
 		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
@@ -228,10 +224,11 @@ describe("MessPipelinePass0Classify", () => {
 
 		await pass0.execute(ctx);
 
-		expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-			expect.stringContaining("mess classifier"),
-			"Text Body: Special dinner for Diwali",
-			expect.any(Object),
+		expect(llm.completeJson).toHaveBeenCalledWith(
+			expect.objectContaining({
+				systemPrompt: expect.stringContaining("mess classifier"),
+				input: { textBody: "Special dinner for Diwali" },
+			}),
 		);
 	});
 
@@ -272,21 +269,6 @@ describe("MessPipelinePass0Classify", () => {
 		);
 	});
 
-	it("throws error if LLM adapter does not support generateStructuredResponse", async () => {
-		const llm: LLMPort = {
-			generateResponse: vi.fn(),
-		};
-		const promptRegistry = createMockPromptRegistry();
-		const pass0 = new MessPipelinePass0Classify(llm, promptRegistry);
-
-		const job = createJob();
-		const ctx = createPipelineContext(job);
-
-		await expect(pass0.execute(ctx)).rejects.toThrow(
-			"LLM does not support structured response generation",
-		);
-	});
-
 	it("aborts immediately if AbortSignal is pre-aborted", async () => {
 		const llm = createMockLlm();
 		const promptRegistry = createMockPromptRegistry();
@@ -300,7 +282,7 @@ describe("MessPipelinePass0Classify", () => {
 
 		await expect(pass0.execute(ctx, controller.signal)).rejects.toThrow();
 		expect(promptRegistry.getPrompt).not.toHaveBeenCalled();
-		expect(llm.generateStructuredResponse).not.toHaveBeenCalled();
+		expect(llm.completeJson).not.toHaveBeenCalled();
 	});
 
 	it("forwards AbortSignal to LLM call", async () => {
@@ -315,10 +297,10 @@ describe("MessPipelinePass0Classify", () => {
 
 		await pass0.execute(ctx, controller.signal);
 
-		expect(llm.generateStructuredResponse).toHaveBeenCalledWith(
-			expect.any(String),
-			expect.any(String),
+		expect(llm.completeJson).toHaveBeenCalledWith(
 			expect.objectContaining({
+				systemPrompt: expect.any(String),
+				input: expect.any(Object),
 				signal: controller.signal,
 			}),
 		);

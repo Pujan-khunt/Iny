@@ -3,10 +3,10 @@
  * and records step telemetry in PipelineContext.
  */
 import type { MessClassification, PipelineContext } from "./PipelineContext";
-import type { LLMPort } from "../ports/LLMPort";
+import type { JsonLLMPort } from "../ports/JsonLLMPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
 import {
-	formatPipelineSourceText,
+	buildSourceMetadata,
 	parseStructuredData,
 	recordPipelineStep,
 } from "./MessPipelineHelpers";
@@ -31,28 +31,23 @@ function validateClassification(data: Pass0Output): Pass0Output {
 
 export class MessPipelinePass0Classify {
 	constructor(
-		private readonly llm: LLMPort,
+		private readonly llm: JsonLLMPort,
 		private readonly promptRegistry: PromptRegistryPort,
 	) {}
 
 	async execute(ctx: PipelineContext, signal?: AbortSignal): Promise<void> {
 		signal?.throwIfAborted();
-		if (!this.llm.generateStructuredResponse) {
-			throw new Error("LLM does not support structured response generation");
-		}
 
 		const prompt = await this.promptRegistry.getPrompt("mess_ingestion", "classify");
 		signal?.throwIfAborted();
 
 		const startedAt = new Date();
-		const result = await this.llm.generateStructuredResponse<Pass0Output>(
-			prompt.promptText,
-			formatPipelineSourceText(ctx, false),
-			{
-				signal,
-				images: ctx.rasterizedPages.length > 0 ? ctx.rasterizedPages : undefined,
-			},
-		);
+		const result = await this.llm.completeJson({
+			systemPrompt: prompt.promptText,
+			input: buildSourceMetadata(ctx, false),
+			images: ctx.rasterizedPages.length > 0 ? ctx.rasterizedPages : undefined,
+			signal,
+		});
 		const finishedAt = new Date();
 		signal?.throwIfAborted();
 

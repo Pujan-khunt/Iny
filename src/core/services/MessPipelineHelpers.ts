@@ -9,8 +9,9 @@ import type {
 	Pass1MenuExtractionOutput,
 	PipelineContext,
 } from "./PipelineContext";
-import type { StructuredLLMResponse } from "../ports/LLMPort";
+import type { JsonLLMResponse } from "../ports/JsonLLMPort";
 import { expandBatchTokens } from "../utils/BatchTokens";
+import { formatISTCompactTimestamp } from "../utils/Temporal";
 import { calculateStepCostUsd, type StepTelemetry, type StepTokens } from "./ExecutionAccumulator";
 
 export const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
@@ -39,56 +40,46 @@ export interface RecordStepParams {
 	readonly stepNumber: number;
 	readonly stepName: StepTelemetry["stepName"];
 	readonly promptVersionId: number;
-	readonly result: StructuredLLMResponse<unknown>;
+	readonly result: JsonLLMResponse;
 	readonly startedAt: Date;
 	readonly finishedAt: Date;
 	readonly reasoningContent?: string | null;
 }
 
-export function extractStepTokens(res: StructuredLLMResponse<unknown>): StepTokens {
+export function extractStepTokens(res: JsonLLMResponse): StepTokens {
 	const u = res.usage;
 	return {
-		cachedPromptTokens: u?.cachedPromptTokens ?? 0,
-		uncachedPromptTokens: u?.uncachedPromptTokens ?? 0,
-		reasoningTokens: u?.reasoningTokens ?? 0,
-		outputTokens: u?.completionTokens ?? 0,
+		cachedPromptTokens: u.cachedPromptTokens,
+		uncachedPromptTokens: u.uncachedPromptTokens,
+		reasoningTokens: u.reasoningTokens,
+		outputTokens: u.completionTokens,
 	};
 }
 
-export function parseStructuredData<T>(res: StructuredLLMResponse<T>, errorMessage: string): T {
-	const parsed = res.data ?? (res.rawContent ? (JSON.parse(res.rawContent) as T) : null);
+export function parseStructuredData<T>(res: JsonLLMResponse, errorMessage: string): T {
+	const parsed = res.data ?? (res.rawContent ? JSON.parse(res.rawContent) : null);
 	if (!parsed) {
 		throw new Error(errorMessage);
 	}
-	return parsed;
+	return parsed as T;
 }
 
-export function resolveRawContent(res: StructuredLLMResponse<unknown>): string {
-	return res.rawContent ?? (res as { rawText?: string }).rawText ?? "";
+export function resolveRawContent(res: JsonLLMResponse): string {
+	return res.rawContent;
 }
 
-export function resolveReasoningContent(res: StructuredLLMResponse<unknown>): string | null {
+export function resolveReasoningContent(res: JsonLLMResponse): string | null {
 	return res.reasoning ?? (res.data as { reasoning?: string } | undefined)?.reasoning ?? null;
 }
 
-export function formatPipelineSourceText(ctx: PipelineContext, includeSentAt: boolean): string {
-	const parts: string[] = [];
+export function buildSourceMetadata(
+	ctx: PipelineContext,
+	includeSentAt = true,
+): Record<string, unknown> {
+	const source: Record<string, unknown> = {};
 	if (includeSentAt) {
-		parts.push(`Sent At: ${ctx.job.sentAt.toISOString()}`);
+		source.sentAt = formatISTCompactTimestamp(ctx.job.sentAt);
 	}
-	if (ctx.normalizedTextBody) {
-		parts.push(`Text Body: ${ctx.normalizedTextBody}`);
-	}
-	if (ctx.extractedPdfText) {
-		parts.push(
-			`PDF Embedded Text (Page 1, spelling reference only — use image for table layout):\n${ctx.extractedPdfText}`,
-		);
-	}
-	return parts.join("\n\n");
-}
-
-export function buildSourceMetadata(ctx: PipelineContext): Record<string, unknown> {
-	const source: Record<string, unknown> = { sentAt: ctx.job.sentAt.toISOString() };
 	if (ctx.normalizedTextBody) {
 		source.textBody = ctx.normalizedTextBody;
 	}
@@ -187,12 +178,12 @@ export function recordPipelineStep(ctx: PipelineContext, params: RecordStepParam
 		stepNumber: params.stepNumber,
 		stepName: params.stepName,
 		promptVersionId: params.promptVersionId,
-		model: params.result.model ?? "deepseek-flash",
+		model: params.result.model,
 		startedAt: params.startedAt,
 		finishedAt: params.finishedAt,
 		...tokens,
 		costUsd: calculateStepCostUsd(tokens, params.finishedAt),
-		finishReason: params.result.finishReason ?? "stop",
+		finishReason: params.result.finishReason,
 		responseContent: resolveRawContent(params.result),
 		reasoningContent:
 			params.reasoningContent !== undefined

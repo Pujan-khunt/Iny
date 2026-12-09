@@ -1,5 +1,5 @@
 import type OpenAI from "openai";
-import type { StructuredLLMResponse } from "../../../core/ports/LLMPort";
+import type { JsonLLMResponse } from "../../../core/ports/JsonLLMPort";
 
 export function extractUsage(u: OpenAI.Chat.Completions.ChatCompletion["usage"]) {
 	if (!u) {
@@ -24,10 +24,10 @@ export function extractUsage(u: OpenAI.Chat.Completions.ChatCompletion["usage"])
 	};
 }
 
-export function parseJsonContent<T>(content: string | null | undefined): T | undefined {
+export function parseJsonContent(content: string | null | undefined): unknown {
 	if (!content) return undefined;
 	try {
-		return JSON.parse(content) as T;
+		return JSON.parse(content);
 	} catch {
 		return undefined;
 	}
@@ -76,18 +76,19 @@ export function detectImageMimeType(img: Buffer): string {
 
 export function buildStructuredMessages(
 	systemPrompt: string,
-	prompt: string,
-	images?: Buffer[],
+	input: Readonly<Record<string, unknown>>,
+	images?: readonly Buffer[],
 ): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+	const serializedInput = JSON.stringify(input, null, 2);
 	const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-		{ role: "system", content: ensureJsonKeyword(systemPrompt, prompt) },
+		{ role: "system", content: ensureJsonKeyword(systemPrompt, serializedInput) },
 	];
 	if (!images || images.length === 0) {
-		messages.push({ role: "user", content: prompt });
+		messages.push({ role: "user", content: serializedInput });
 		return messages;
 	}
 	const parts: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [
-		{ type: "text", text: prompt },
+		{ type: "text", text: serializedInput },
 	];
 	for (const img of images) {
 		const mimeType = detectImageMimeType(img);
@@ -100,9 +101,9 @@ export function buildStructuredMessages(
 	return messages;
 }
 
-export function parseStructuredChoice<T>(
+export function parseStructuredChoice(
 	res: OpenAI.Chat.Completions.ChatCompletion,
-): StructuredLLMResponse<T> {
+): JsonLLMResponse {
 	const choice = res.choices[0];
 	const rawContent = choice?.message?.content ?? "";
 	const msgRecord = choice?.message as unknown as Record<string, unknown> | undefined;
@@ -111,7 +112,7 @@ export function parseStructuredChoice<T>(
 		typeof rawReasoning === "string" && rawReasoning.trim().length > 0 ? rawReasoning : undefined;
 	return {
 		rawContent,
-		data: parseJsonContent<T>(rawContent),
+		data: parseJsonContent(rawContent),
 		...(reasoning !== undefined ? { reasoning } : {}),
 		usage: extractUsage(res.usage),
 		finishReason: choice?.finish_reason ?? "stop",

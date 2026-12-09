@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { DeepseekAdapter } from "../../../../src/adapters/outbound/llm/DeepseekAdapter";
+import { DeepseekLLMAdapter } from "../../../../src/adapters/outbound/llm/DeepseekLLMAdapter";
 import { LLMAuthenticationError } from "../../../../src/core/errors/LLMErrors";
 import { ToolDefinition } from "../../../../src/core/ports/ToolRegistryPort";
 
@@ -16,7 +16,7 @@ vi.mock("openai", () => ({
 	}),
 }));
 
-describe("DeepseekAdapter Coordinator", () => {
+describe("DeepseekLLMAdapter Coordinator", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
@@ -35,11 +35,15 @@ describe("DeepseekAdapter Coordinator", () => {
 			child: vi.fn(),
 		};
 
-		const adapter = new DeepseekAdapter("test-key", {
+		const adapter = new DeepseekLLMAdapter("test-key", {
 			model: "custom-model",
 			logger: mockLogger,
 		});
-		const response = await adapter.generateResponse("System prompt", [], []);
+		const response = await adapter.completeChat({
+			systemPrompt: "System prompt",
+			messages: [],
+			tools: [],
+		});
 
 		expect(response).toEqual({
 			type: "text",
@@ -79,11 +83,15 @@ describe("DeepseekAdapter Coordinator", () => {
 			],
 		});
 
-		const adapter = new DeepseekAdapter("test-key");
+		const adapter = new DeepseekLLMAdapter("test-key");
 		const tools: ToolDefinition[] = [
 			{ name: "calc", description: "calculate", schema: { type: "object" } },
 		];
-		const response = await adapter.generateResponse("System", [], tools);
+		const response = await adapter.completeChat({
+			systemPrompt: "System",
+			messages: [],
+			tools,
+		});
 
 		expect(response.type).toBe("tool_calls");
 		expect(mockCreate).toHaveBeenCalledWith(
@@ -103,10 +111,10 @@ describe("DeepseekAdapter Coordinator", () => {
 	it("should translate and throw error on client failure", async () => {
 		mockCreate.mockRejectedValueOnce({ status: 401, message: "Invalid API Key" });
 
-		const adapter = new DeepseekAdapter("bad-key");
-		await expect(adapter.generateResponse("System", [], [])).rejects.toThrow(
-			LLMAuthenticationError,
-		);
+		const adapter = new DeepseekLLMAdapter("bad-key");
+		await expect(
+			adapter.completeChat({ systemPrompt: "System", messages: [], tools: [] }),
+		).rejects.toThrow(LLMAuthenticationError);
 	});
 
 	it("should accept custom baseURL and model in options", async () => {
@@ -114,12 +122,16 @@ describe("DeepseekAdapter Coordinator", () => {
 			choices: [{ finish_reason: "stop", message: { content: "Custom ok" } }],
 		});
 
-		const adapter = new DeepseekAdapter("custom-key", {
+		const adapter = new DeepseekLLMAdapter("custom-key", {
 			baseURL: "https://custom.deepseek.com",
 			model: "custom-model",
 		});
 
-		const response = await adapter.generateResponse("System", [], []);
+		const response = await adapter.completeChat({
+			systemPrompt: "System",
+			messages: [],
+			tools: [],
+		});
 		expect(response).toEqual({
 			type: "text",
 			content: "Custom ok",
@@ -130,6 +142,36 @@ describe("DeepseekAdapter Coordinator", () => {
 				model: "custom-model",
 				n: 1,
 			}),
+		);
+	});
+
+	it("should serialize structured input and request JSON object format in completeJson", async () => {
+		mockCreate.mockResolvedValueOnce({
+			model: "custom-model",
+			choices: [{ finish_reason: "stop", message: { content: '{"ok":true}' } }],
+			usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+		});
+
+		const controller = new AbortController();
+		const adapter = new DeepseekLLMAdapter("test-key", { model: "custom-model" });
+		const response = await adapter.completeJson({
+			systemPrompt: "Classify JSON",
+			input: { textBody: "Lunch menu" },
+			signal: controller.signal,
+		});
+
+		expect(response.data).toEqual({ ok: true });
+		expect(mockCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				model: "custom-model",
+				messages: [
+					{ role: "system", content: "Classify JSON" },
+					{ role: "user", content: '{\n  "textBody": "Lunch menu"\n}' },
+				],
+				response_format: { type: "json_object" },
+				temperature: 0,
+			}),
+			{ signal: controller.signal },
 		);
 	});
 });
