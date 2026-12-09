@@ -9,6 +9,7 @@ This living document captures the universal principles guiding our manual refact
 - Explain both how the higher-level module behaves as a single unit and how each line works from first principles, assuming zero hidden prerequisite magic.
 - Once code shapes, helper names, and comments are agreed upon in chat, implement that exact design without silently compressing or deviating from it.
 - **Discuss → finalize → apply → next block (no silent helpers):** Discuss proposed edits and any new helper or utility files (along with their alternatives) before creating them; once a block is finalized, apply the edit immediately so it can be inspected live before moving on.
+- **Pause for review after every applied block:** After applying agreed changes and verifying them, report only what was changed and verified—do not jump ahead to the next file or group until the human owner has reviewed the changes and explicitly says to proceed.
 
 ## 2. Question the Design & Require Evidence
 
@@ -28,6 +29,9 @@ This living document captures the universal principles guiding our manual refact
 
 ## 4. Architecture, Boundaries & Runtime Discipline
 
+- **Keep runtime lifecycle methods off core domain ports:** Boot, teardown, sync, and flush methods (such as `flush()`, `syncFromDisk()`, `start()`, `stop()`) belong on concrete adapters and are wired into `ApplicationLifecycle` by the composition root (`src/index.ts`), never leaked onto core domain ports.
+- **Keep port signatures library-agnostic:** Never bend a core port's method signature around a specific library's quirks (such as Pino's `err` key serializer); keep the port uniform and translate library conventions inside the adapter.
+- **Ports abstract external I/O boundaries only:** An outbound port in `src/core/ports/` must abstract real external I/O (databases, APIs, transports, subprocesses)—never pure in-memory policy or wrappers over another port. Keep domain policy in `src/core/`.
 - **Subsystem decoupling:** A subsystem must depend only on its own abstraction, never on the concrete details or domain knowledge of sibling subsystems.
 - **Keep constructors inert:** Constructors should only wire dependencies in memory; start live I/O, network sockets, and background loops explicitly in lifecycle methods.
 - **Logging ownership:** Each layer logs only the facts it owns (e.g., lifecycle logs boot/shutdown transitions and failures; subsystems log their own domain metrics) to avoid duplicate logs and tight coupling.
@@ -45,9 +49,9 @@ This living document captures the universal principles guiding our manual refact
 - **Hoist fixed lookup tables to module-top `readonly` constants:** Declare static arrays and maps at the top of the file as `readonly` instead of scattering mutable mid-file constants or re-allocating them per call.
 - Prefer named `function` declarations, explicit `if`/`else` control flow, and explicit comparisons over terse arrow chains, nested ternaries, or truthiness shortcuts.
 - Prefer plain, self-explanatory predicates over cryptic regular expressions when both achieve the same validation.
-- **Top-of-file purpose headers (Single Source of Truth):** Give each refactored file a concise 3–6 line header explaining its purpose and boundary, and avoid maintaining duplicate per-file markdown catalogs that rot out of sync.
+- **Top-of-file purpose headers (Single Source of Truth):** Give refactored modules a concise 3–6 line header explaining their purpose and boundary, and avoid maintaining duplicate per-file markdown catalogs that rot out of sync. Omit top-of-file headers on single-interface port files where the interface JSDoc is already self-sufficient.
 - **Months-later forgettability benchmark:** If a behavior, pattern, or indirect test assertion is subtle or hidden enough that you would forget how or why it works months later, either simplify it or document it explicitly.
-- Write "why" comments explaining non-obvious invariants, domain standards, and library quirks behind the current implementation—never post-mortems of bugs already fixed or alternatives you chose not to write.
+- Write "why" comments explaining non-obvious invariants, domain standards, and library quirks behind the current implementation—never post-mortems of bugs already fixed, removed capabilities, or alternatives you chose not to write (this applies to top-of-file headers and JSDoc too).
 - **Document non-obvious asymmetries:** Whenever sibling fields or operations are handled asymmetrically (e.g., validating bounds on year while only padding month/day because the runtime already guarantees their ranges), add a 1-line "why" comment explaining why the asymmetry is intentional.
 - Keep parsing and transformation functions pure without hidden side effects; carry full diagnostic context in returned values or thrown errors.
 - Treat file and function lengths as smell indicators, never as excuses to squeeze comments, break agreed formatting, or invent pass-through wrappers.
