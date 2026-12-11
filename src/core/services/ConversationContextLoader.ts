@@ -1,51 +1,62 @@
 /**
  * Loads recent conversational context messages for a user from turn-atomic history.
- * Applies optional TTL expiration, prunes intermediate tool-call/tool-result messages so
- * stale tool payloads are not replayed, and degrades gracefully to an empty array on read failures.
+ * Applies TTL expiration, preserves tool-call records while compacting historical
+ * tool-result payloads, and degrades gracefully to an empty array on read failures.
  */
 
-import type { AssistantTextMessage, Message, UserMessage } from "../entities/Message";
+import type { DialogueTurn } from "../entities/DialogueTurn";
+import type { Message } from "../entities/Message";
 import type { DialogueTurnRepositoryPort } from "../ports/DialogueTurnRepositoryPort";
 import type { LoggerPort } from "../ports/LoggerPort";
+
+const DEFAULT_MAX_TURNS = 10;
+const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+const OMITTED_TOOL_RESULT_CONTENT = "[Tool output omitted from history]";
 
 export interface ConversationContextConfig {
 	readonly maxTurns?: number;
 	readonly ttlMs?: number;
 }
 
-function isConversationalMessage(message: Message): message is UserMessage | AssistantTextMessage {
-	return (
-		message.role === "user" || (message.role === "assistant" && message.toolCalls === undefined)
-	);
+function compactHistoricalMessage(message: Message): Message {
+	if (message.role === "tool") {
+		return {
+			...message,
+			content: OMITTED_TOOL_RESULT_CONTENT,
+		};
+	}
+	return message;
+}
+
+function extractTurnMessages(turn: DialogueTurn): readonly Message[] {
+	return turn.messages.map(compactHistoricalMessage);
 }
 
 export class ConversationContextLoader {
 	private readonly maxTurns: number;
-	private readonly ttlMs?: number;
+	private readonly ttlMs: number;
 
 	constructor(
 		private readonly turnRepository: DialogueTurnRepositoryPort,
-		private readonly logger: LoggerPort,
 		config?: ConversationContextConfig,
 	) {
-		this.maxTurns = config?.maxTurns ?? 10;
-		this.ttlMs = config?.ttlMs;
+		this.maxTurns = config?.maxTurns ?? DEFAULT_MAX_TURNS;
+		this.ttlMs = config?.ttlMs ?? DEFAULT_TTL_MS;
 	}
 
-	async loadContext(userId: number): Promise<Message[]> {
+	async loadContext(userId: number, log: LoggerPort): Promise<Message[]> {
 		try {
 			const turns = await this.turnRepository.getRecentTurns(userId, this.maxTurns);
-			const cutoffTime = this.ttlMs !== undefined ? Date.now() - this.ttlMs : undefined;
-			const freshTurns =
-				cutoffTime !== undefined
-					? turns.filter((turn) => turn.completedAt.getTime() >= cutoffTime)
-					: turns;
-			return freshTurns.flatMap((turn) => turn.messages.filter(isConversationalMessage));
+			const cutoffTime = Date.now() - this.ttlMs;
+
+			return turns
+				.filter((turn) => turn.completedAt.getTime() >= cutoffTime)
+				.flatMap(extractTurnMessages);
 		} catch (error) {
-			this.logger.warn(
-				"Failed to load conversation history from database, proceeding with empty context",
-				{ error, userId },
-			);
+			log.warn("Failed to load conversation history from database, proceeding with empty context", {
+				error,
+				userId,
+			});
 			return [];
 		}
 	}

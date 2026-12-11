@@ -112,7 +112,7 @@ describe("Production Dialogue Quality Regression Replay", () => {
 
 		chatRepo = new PostgresDialogueTurnRepository(db, mockLogger);
 		messRepo = new PostgresMessRepository(db, mockLogger);
-		contextLoader = new ConversationContextLoader(chatRepo, mockLogger, {
+		contextLoader = new ConversationContextLoader(chatRepo, {
 			maxTurns: 10,
 			ttlMs: 24 * 60 * 60 * 1000,
 		});
@@ -138,7 +138,6 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			chatRepo,
 			contextLoader,
 			agentLoop,
-			registry,
 			mockLogger,
 		);
 	});
@@ -180,11 +179,8 @@ describe("Production Dialogue Quality Regression Replay", () => {
 						timestamp: new Date("2026-10-30T07:19:00.000Z"),
 					},
 					{
-						id: crypto.randomUUID(),
-						userId: 45,
 						role: "assistant",
 						content: "🍽️ Lunch Menu: Aloo Gobi, Dal Tadka, Roti, Rice",
-						timestamp: new Date("2026-10-30T07:19:00.000Z"),
 					},
 				],
 				startedAt: new Date("2026-10-30T07:18:55.000Z"),
@@ -318,7 +314,7 @@ describe("Production Dialogue Quality Regression Replay", () => {
 	});
 
 	describe("T15 / T16 - Vendor Preference Retention and Dialogue Persistence", () => {
-		it("replays T15 / T16: retains user vendor preference across turns while pruning raw tool bloat", async () => {
+		it("replays T15 / T16: retains user vendor preference and tool-call records while compacting raw tool bloat", async () => {
 			const priorTurnTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
 			const priorTurn: NewDialogueTurn = {
 				userId: 15,
@@ -332,8 +328,6 @@ describe("Production Dialogue Quality Regression Replay", () => {
 						timestamp: priorTurnTime,
 					},
 					{
-						id: crypto.randomUUID(),
-						userId: 15,
 						role: "assistant",
 						toolCalls: [
 							{
@@ -343,23 +337,15 @@ describe("Production Dialogue Quality Regression Replay", () => {
 								arguments: { query: "cheftalk" },
 							},
 						],
-						timestamp: priorTurnTime,
 					},
 					{
-						id: crypto.randomUUID(),
-						userId: 15,
 						role: "tool",
 						toolCallId: "call_pref_1",
-						name: "query_mess_details",
 						content: JSON.stringify({ rawDebugData: "extensive database json dump", items: [] }),
-						timestamp: priorTurnTime,
 					},
 					{
-						id: crypto.randomUUID(),
-						userId: 15,
 						role: "assistant",
 						content: "Got it! I will remember you are subscribed to Cheftalk.",
-						timestamp: priorTurnTime,
 					},
 				],
 				startedAt: new Date(priorTurnTime.getTime() - 5000),
@@ -367,16 +353,17 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			};
 			await chatRepo.saveTurn(priorTurn);
 
-			const retrievedContext = await contextLoader.loadContext(15);
-			expect(retrievedContext).toHaveLength(2);
+			const retrievedContext = await contextLoader.loadContext(15, mockLogger);
+			expect(retrievedContext).toHaveLength(4);
 			expect(retrievedContext[0].content).toBe("I am subscribed to cheftalk this month");
-			expect(retrievedContext[1].content).toBe(
+			expect(
+				retrievedContext[1].role === "assistant" && retrievedContext[1].toolCalls !== undefined,
+			).toBe(true);
+			expect(retrievedContext[2].role).toBe("tool");
+			expect(retrievedContext[2].content).toBe("[Tool output omitted from history]");
+			expect(retrievedContext[3].content).toBe(
 				"Got it! I will remember you are subscribed to Cheftalk.",
 			);
-			expect(retrievedContext.some((m) => m.role === "tool")).toBe(false);
-			expect(
-				retrievedContext.some((m) => m.role === "assistant" && m.toolCalls !== undefined),
-			).toBe(false);
 
 			await seedMeal({
 				mealDate: "2026-10-31",
@@ -411,8 +398,11 @@ describe("Production Dialogue Quality Regression Replay", () => {
 					msgs.some((m) => m.content === "Got it! I will remember you are subscribed to Cheftalk."),
 				).toBe(true);
 
-				expect(msgs.some((m) => m.role === "tool")).toBe(false);
-				expect(msgs.some((m) => m.role === "assistant" && m.tool_calls)).toBe(false);
+				expect(msgs.some((m) => m.role === "assistant" && m.tool_calls)).toBe(true);
+				expect(
+					msgs.some((m) => m.role === "tool" && m.content === "[Tool output omitted from history]"),
+				).toBe(true);
+				expect(msgs.some((m) => (m.content ?? "").includes("rawDebugData"))).toBe(false);
 
 				expect(msgs[msgs.length - 1]?.content).toBe("menu");
 

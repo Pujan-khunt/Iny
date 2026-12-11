@@ -1,14 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { AgentLoop, AgentLoopConfig } from "../../../src/core/services/AgentLoop";
+import { AgentLoop, type AgentLoopConfig } from "../../../src/core/services/AgentLoop";
 import type { ChatLLMPort } from "../../../src/core/ports/ChatLLMPort";
 import type { PromptRegistryPort } from "../../../src/core/ports/PromptRegistryPort";
-import { ToolRegistryPort, ToolDefinition } from "../../../src/core/ports/ToolRegistryPort";
-import { LoggerPort } from "../../../src/core/ports/LoggerPort";
-import { UserMessage } from "../../../src/core/entities/Message";
-import {
+import type { ToolRegistryPort, ToolDefinition } from "../../../src/core/ports/ToolRegistryPort";
+import type { LoggerPort } from "../../../src/core/ports/LoggerPort";
+import type { UserMessage } from "../../../src/core/entities/Message";
+import type {
 	ValidToolCallRequest,
 	MalformedToolCallRequest,
 } from "../../../src/core/entities/ToolCallRequest";
+import { formatISTLocaleTimestamp } from "../../../src/core/utils/Temporal";
 
 describe("AgentLoop", () => {
 	let mockLLM: ChatLLMPort;
@@ -69,31 +70,24 @@ describe("AgentLoop", () => {
 		mockLogger = createMockLogger();
 	});
 
-	it("throws an error if fetched system prompt is empty or whitespace", async () => {
-		vi.mocked(mockPromptRegistry.getPrompt).mockResolvedValueOnce({
-			id: 1,
-			promptText: "",
-			version: 1,
-			sha256: "sha-empty",
-		});
-		const emptyLoop = createAgentLoop();
-		await expect(emptyLoop.run(sampleUserMessage, [], defaultTools, mockLogger)).rejects.toThrow(
-			"AgentLoop requires a non-empty systemPrompt",
-		);
+	it.each(["", "   "])(
+		"throws an error if fetched system prompt is blank (%j)",
+		async (promptText) => {
+			vi.mocked(mockPromptRegistry.getPrompt).mockResolvedValueOnce({
+				id: 1,
+				promptText,
+				version: 1,
+				sha256: "sha-empty",
+			});
 
-		vi.mocked(mockPromptRegistry.getPrompt).mockResolvedValueOnce({
-			id: 1,
-			promptText: "   ",
-			version: 1,
-			sha256: "sha-ws",
-		});
-		const wsLoop = createAgentLoop();
-		await expect(wsLoop.run(sampleUserMessage, [], defaultTools, mockLogger)).rejects.toThrow(
-			"AgentLoop requires a non-empty systemPrompt",
-		);
-	});
+			const loop = createAgentLoop();
+			await expect(loop.run(sampleUserMessage, [], mockLogger)).rejects.toThrow(
+				"AgentLoop requires a non-empty systemPrompt",
+			);
+		},
+	);
 
-	it("should immediately return final text response when LLM responds with text", async () => {
+	it("immediately returns final text response and preserves reasoning when LLM responds with text", async () => {
 		vi.mocked(mockLLM.completeChat).mockResolvedValueOnce({
 			type: "text",
 			content: "The answer is 4.",
@@ -101,29 +95,44 @@ describe("AgentLoop", () => {
 		});
 
 		const loop = createAgentLoop();
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(result.finalText).toBe("The answer is 4.");
-		expect(result.reasoning).toEqual(["Simple math question."]);
 		expect(result.sessionMessages).toHaveLength(2);
 		expect(result.sessionMessages[0]).toEqual(sampleUserMessage);
 		expect(result.sessionMessages[1]).toMatchObject({
 			role: "assistant",
 			content: "The answer is 4.",
 			reasoning: "Simple math question.",
-			userId: 123,
+		});
+		expect(mockLogger.debug).toHaveBeenCalledWith("Model reasoning step", {
+			reasoning: "Simple math question.",
+			iteration: 0,
 		});
 		expect(mockRegistry.executeTool).not.toHaveBeenCalled();
 	});
 
-	it("should use fallback message when text response is empty or whitespace", async () => {
+	it("does not emit debug log when reasoning is omitted or whitespace-only", async () => {
+		vi.mocked(mockLLM.completeChat).mockResolvedValueOnce({
+			type: "text",
+			content: "Done.",
+			reasoning: "   ",
+		});
+
+		const loop = createAgentLoop();
+		await loop.run(sampleUserMessage, [], mockLogger);
+
+		expect(mockLogger.debug).not.toHaveBeenCalled();
+	});
+
+	it("uses fallback message when text response is empty or whitespace", async () => {
 		vi.mocked(mockLLM.completeChat).mockResolvedValueOnce({
 			type: "text",
 			content: "   ",
 		});
 
 		const loop = createAgentLoop();
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(result.finalText).toBe("I apologize, but I was unable to formulate a response.");
 		expect(result.sessionMessages[1]).toMatchObject({
@@ -132,7 +141,7 @@ describe("AgentLoop", () => {
 		});
 	});
 
-	it("should execute tool and feed result back to LLM before delivering final response", async () => {
+	it("executes tool with caller context and feeds result back to LLM before delivering final response", async () => {
 		const validCall: ValidToolCallRequest = {
 			type: "valid",
 			id: "call-1",
@@ -154,22 +163,18 @@ describe("AgentLoop", () => {
 		vi.mocked(mockRegistry.executeTool).mockResolvedValueOnce({ content: "4", isTerminal: false });
 
 		const loop = createAgentLoop();
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
+		expect(mockRegistry.getToolDefinitions).toHaveBeenCalledTimes(1);
 		expect(mockRegistry.executeTool).toHaveBeenCalledWith(
 			"calculator",
 			{ expr: "2+2" },
-			{
-				userId: 123,
-			},
+			{ userId: 123 },
 		);
 		expect(mockLLM.completeChat).toHaveBeenCalledTimes(2);
 
 		expect(result.finalText).toBe("Result is 4.");
-		expect(result.reasoning).toEqual(["Let me calculate that."]);
 		expect(result.sessionMessages).toHaveLength(4);
-
-		// Turn structure verification
 		expect(result.sessionMessages[0]).toEqual(sampleUserMessage);
 		expect(result.sessionMessages[1]).toMatchObject({
 			role: "assistant",
@@ -179,7 +184,6 @@ describe("AgentLoop", () => {
 		expect(result.sessionMessages[2]).toMatchObject({
 			role: "tool",
 			toolCallId: "call-1",
-			name: "calculator",
 			content: "4",
 		});
 		expect(result.sessionMessages[3]).toMatchObject({
@@ -188,37 +192,7 @@ describe("AgentLoop", () => {
 		});
 	});
 
-	it("passes caller userId in ToolExecutionContext to registry.executeTool", async () => {
-		vi.mocked(mockLLM.completeChat)
-			.mockResolvedValueOnce({
-				type: "tool_calls",
-				toolCalls: [
-					{
-						type: "valid",
-						id: "call-context-1",
-						name: "calculator",
-						arguments: { expr: "1+1" },
-					},
-				],
-			})
-			.mockResolvedValueOnce({
-				type: "text",
-				content: "2",
-			});
-
-		vi.mocked(mockRegistry.executeTool).mockResolvedValueOnce({ content: "2", isTerminal: false });
-
-		const loop = createAgentLoop();
-		await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
-
-		expect(mockRegistry.executeTool).toHaveBeenCalledWith(
-			"calculator",
-			{ expr: "1+1" },
-			{ userId: 123 },
-		);
-	});
-
-	it("should accumulate all intermediate reasoning across multiple tool call iterations in reasoning array", async () => {
+	it("persists per-step reasoning across multiple tool call iterations in sessionMessages", async () => {
 		const call1: ValidToolCallRequest = {
 			type: "valid",
 			id: "call-1",
@@ -256,16 +230,9 @@ describe("AgentLoop", () => {
 			.mockResolvedValueOnce({ content: "8", isTerminal: false });
 
 		const loop = createAgentLoop();
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(result.finalText).toBe("The final result is 8.");
-		expect(result.reasoning).toEqual([
-			"Thought 1: evaluate inner addition",
-			"Thought 2: evaluate multiplication",
-			"Thought 3: formulate final answer",
-		]);
-
-		// Verify content was preserved on assistant tool call messages
 		expect(result.sessionMessages[1]).toMatchObject({
 			role: "assistant",
 			content: "Calculating 2+2 first.",
@@ -276,9 +243,14 @@ describe("AgentLoop", () => {
 			content: "Now calculating 4*2.",
 			reasoning: "Thought 2: evaluate multiplication",
 		});
+		expect(result.sessionMessages[5]).toMatchObject({
+			role: "assistant",
+			content: "The final result is 8.",
+			reasoning: "Thought 3: formulate final answer",
+		});
 	});
 
-	it("should execute multiple tool calls concurrently via Promise.all", async () => {
+	it("executes multiple tool calls concurrently via Promise.all", async () => {
 		const call1: ValidToolCallRequest = {
 			type: "valid",
 			id: "call-1",
@@ -311,7 +283,7 @@ describe("AgentLoop", () => {
 			});
 
 		const loop = createAgentLoop();
-		await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(callOrder[0]).toBe("start:1+1");
 		expect(callOrder[1]).toBe("start:2+2");
@@ -331,7 +303,7 @@ describe("AgentLoop", () => {
 		});
 	});
 
-	it("should handle malformed tool calls without calling tool registry", async () => {
+	it("handles malformed tool calls without calling tool registry", async () => {
 		const malformedCall: MalformedToolCallRequest = {
 			type: "malformed",
 			id: "call-malformed",
@@ -351,7 +323,7 @@ describe("AgentLoop", () => {
 			});
 
 		const loop = createAgentLoop();
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(mockRegistry.executeTool).not.toHaveBeenCalled();
 		expect(mockLogger.warn).toHaveBeenCalledWith("Tool call arguments were malformed", {
@@ -362,51 +334,62 @@ describe("AgentLoop", () => {
 		expect(result.sessionMessages[2]).toMatchObject({
 			role: "tool",
 			toolCallId: "call-malformed",
-			name: "calculator",
 			content:
 				"Error executing tool 'calculator': Failed to parse tool arguments: Unexpected end of JSON",
 		});
 		expect(result.finalText).toBe("I had a syntax error in tool parameters.");
 	});
 
-	it("should catch tool execution errors, log warning, and feed error message to model", async () => {
-		const validCall: ValidToolCallRequest = {
-			type: "valid",
-			id: "call-error",
-			name: "calculator",
-			arguments: { expr: "1/0" },
-		};
+	it.each([
+		{
+			label: "Error instance",
+			thrown: new Error("Division by zero error"),
+			expectedText: "Division by zero error",
+		},
+		{
+			label: "non-Error value",
+			thrown: "string failure",
+			expectedText: "string failure",
+		},
+	])(
+		"catches tool execution errors ($label), logs warning, and feeds error message to model",
+		async ({ thrown, expectedText }) => {
+			const validCall: ValidToolCallRequest = {
+				type: "valid",
+				id: "call-error",
+				name: "calculator",
+				arguments: { expr: "1/0" },
+			};
 
-		const toolError = new Error("Division by zero error");
-		vi.mocked(mockRegistry.executeTool).mockRejectedValueOnce(toolError);
+			vi.mocked(mockRegistry.executeTool).mockRejectedValueOnce(thrown);
 
-		vi.mocked(mockLLM.completeChat)
-			.mockResolvedValueOnce({
-				type: "tool_calls",
-				toolCalls: [validCall],
-			})
-			.mockResolvedValueOnce({
-				type: "text",
-				content: "Division by zero is undefined.",
+			vi.mocked(mockLLM.completeChat)
+				.mockResolvedValueOnce({
+					type: "tool_calls",
+					toolCalls: [validCall],
+				})
+				.mockResolvedValueOnce({
+					type: "text",
+					content: "Division by zero is undefined.",
+				});
+
+			const loop = createAgentLoop();
+			const result = await loop.run(sampleUserMessage, [], mockLogger);
+
+			expect(mockLogger.warn).toHaveBeenCalledWith("Tool execution failed", {
+				error: thrown,
+				toolName: "calculator",
 			});
+			expect(result.sessionMessages[2]).toMatchObject({
+				role: "tool",
+				toolCallId: "call-error",
+				content: `Error executing tool 'calculator': ${expectedText}`,
+			});
+			expect(result.finalText).toBe("Division by zero is undefined.");
+		},
+	);
 
-		const loop = createAgentLoop();
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
-
-		expect(mockLogger.warn).toHaveBeenCalledWith("Tool execution failed", {
-			error: toolError,
-			toolName: "calculator",
-		});
-		expect(result.sessionMessages[2]).toMatchObject({
-			role: "tool",
-			toolCallId: "call-error",
-			name: "calculator",
-			content: "Error executing tool 'calculator': Division by zero error",
-		});
-		expect(result.finalText).toBe("Division by zero is undefined.");
-	});
-
-	it("should trigger circuit breaker when max iterations is reached by omitting tools", async () => {
+	it("triggers circuit breaker when max iterations is reached by omitting tools", async () => {
 		const loopCall: ValidToolCallRequest = {
 			type: "valid",
 			id: "call-loop",
@@ -432,18 +415,44 @@ describe("AgentLoop", () => {
 			});
 
 		const loop = createAgentLoop({ maxToolIterations: 2 });
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(mockLLM.completeChat).toHaveBeenCalledTimes(3);
 		expect(vi.mocked(mockLLM.completeChat).mock.calls[2][0].tools).toEqual([]);
 		expect(mockLogger.warn).toHaveBeenCalledWith("Max tool iterations reached, forcing synthesis", {
 			maxIterations: 2,
 		});
+		expect(mockLogger.debug).toHaveBeenCalledWith("Model circuit-breaker reasoning step", {
+			reasoning: "Max iterations reached.",
+		});
 		expect(result.finalText).toBe("Forced synthesis final answer.");
-		expect(result.reasoning).toEqual(["Max iterations reached."]);
+		expect(result.sessionMessages[result.sessionMessages.length - 1]).toMatchObject({
+			role: "assistant",
+			content: "Forced synthesis final answer.",
+			reasoning: "Max iterations reached.",
+		});
 	});
 
-	it("should provide fallback text when forced synthesis returns empty string", async () => {
+	it.each([
+		{
+			label: "blank text response",
+			forcedResponse: { type: "text" as const, content: "   " },
+		},
+		{
+			label: "unexpected tool_calls response",
+			forcedResponse: {
+				type: "tool_calls" as const,
+				toolCalls: [
+					{
+						type: "valid" as const,
+						id: "call-extra",
+						name: "calculator",
+						arguments: {},
+					},
+				],
+			},
+		},
+	])("provides fallback text when forced synthesis returns $label", async ({ forcedResponse }) => {
 		const loopCall: ValidToolCallRequest = {
 			type: "valid",
 			id: "call-loop",
@@ -458,13 +467,10 @@ describe("AgentLoop", () => {
 				type: "tool_calls",
 				toolCalls: [loopCall],
 			})
-			.mockResolvedValueOnce({
-				type: "text",
-				content: "   ",
-			});
+			.mockResolvedValueOnce(forcedResponse);
 
 		const loop = createAgentLoop({ maxToolIterations: 1 });
-		const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+		const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 		expect(result.finalText).toBe(
 			"I've reached the maximum number of tool iterations and was unable to complete your request.",
@@ -472,7 +478,7 @@ describe("AgentLoop", () => {
 	});
 
 	describe("Early Termination (All-or-Nothing)", () => {
-		it("should terminate immediately when single terminal tool succeeds", async () => {
+		it("terminates immediately when single terminal tool succeeds", async () => {
 			const validCall: ValidToolCallRequest = {
 				type: "valid",
 				id: "call-term-1",
@@ -491,7 +497,7 @@ describe("AgentLoop", () => {
 			});
 
 			const loop = createAgentLoop();
-			const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+			const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 			expect(mockLLM.completeChat).toHaveBeenCalledTimes(1);
 			expect(result.finalText).toBe("*LUNCH MENU*");
@@ -502,7 +508,7 @@ describe("AgentLoop", () => {
 			});
 		});
 
-		it("should terminate immediately and join outputs when multiple terminal tools succeed", async () => {
+		it("terminates immediately and joins outputs when multiple terminal tools succeed", async () => {
 			const call1: ValidToolCallRequest = {
 				type: "valid",
 				id: "call-1",
@@ -526,13 +532,14 @@ describe("AgentLoop", () => {
 				.mockResolvedValueOnce({ content: "Card B", isTerminal: true });
 
 			const loop = createAgentLoop();
-			const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+			const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 			expect(mockLLM.completeChat).toHaveBeenCalledTimes(1);
 			expect(result.finalText).toBe("Card A\n\n---\n\nCard B");
+			expect(result.sessionMessages).toHaveLength(5);
 		});
 
-		it("should suppress short-circuit and proceed to turn 2 on mixed terminal and non-terminal tools", async () => {
+		it("suppresses short-circuit and proceeds to turn 2 on mixed terminal and non-terminal tools", async () => {
 			const termCall: ValidToolCallRequest = {
 				type: "valid",
 				id: "call-term",
@@ -561,13 +568,48 @@ describe("AgentLoop", () => {
 				.mockResolvedValueOnce({ content: '{"fact": 123}', isTerminal: false });
 
 			const loop = createAgentLoop();
-			const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+			const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 			expect(mockLLM.completeChat).toHaveBeenCalledTimes(2);
 			expect(result.finalText).toBe("Synthesized multi-tool answer.");
 		});
 
-		it("should suppress short-circuit when a terminal tool succeeds but another tool has malformed arguments", async () => {
+		it("suppresses short-circuit when a terminal tool succeeds but another tool throws a runtime error", async () => {
+			const termCall: ValidToolCallRequest = {
+				type: "valid",
+				id: "call-term",
+				name: "card_tool",
+				arguments: {},
+			};
+			const failingCall: ValidToolCallRequest = {
+				type: "valid",
+				id: "call-failing",
+				name: "query_tool",
+				arguments: {},
+			};
+
+			vi.mocked(mockLLM.completeChat)
+				.mockResolvedValueOnce({
+					type: "tool_calls",
+					toolCalls: [termCall, failingCall],
+				})
+				.mockResolvedValueOnce({
+					type: "text",
+					content: "Encountered a database timeout while fetching details.",
+				});
+
+			vi.mocked(mockRegistry.executeTool)
+				.mockResolvedValueOnce({ content: "Card A", isTerminal: true })
+				.mockRejectedValueOnce(new Error("Database timeout"));
+
+			const loop = createAgentLoop();
+			const result = await loop.run(sampleUserMessage, [], mockLogger);
+
+			expect(mockLLM.completeChat).toHaveBeenCalledTimes(2);
+			expect(result.finalText).toBe("Encountered a database timeout while fetching details.");
+		});
+
+		it("suppresses short-circuit when a terminal tool succeeds but another tool has malformed arguments", async () => {
 			const termCall: ValidToolCallRequest = {
 				type: "valid",
 				id: "call-term",
@@ -598,7 +640,7 @@ describe("AgentLoop", () => {
 			});
 
 			const loop = createAgentLoop();
-			const result = await loop.run(sampleUserMessage, [], defaultTools, mockLogger);
+			const result = await loop.run(sampleUserMessage, [], mockLogger);
 
 			expect(mockLLM.completeChat).toHaveBeenCalledTimes(2);
 			expect(result.finalText).toBe("Handled malformed error with terminal tool.");
@@ -606,7 +648,7 @@ describe("AgentLoop", () => {
 	});
 
 	describe("Temporal Grounding Injection", () => {
-		it("should inject user message timestamp formatted in IST into system prompt for completeChat", async () => {
+		it("injects user message timestamp formatted in IST into system prompt for completeChat", async () => {
 			const customTimestamp = new Date("2026-10-09T14:30:00Z");
 			const testUserMessage: UserMessage = {
 				id: "msg-time-1",
@@ -617,11 +659,7 @@ describe("AgentLoop", () => {
 				timestamp: customTimestamp,
 			};
 
-			const expectedISTString = customTimestamp.toLocaleString("en-IN", {
-				timeZone: "Asia/Kolkata",
-				dateStyle: "full",
-				timeStyle: "medium",
-			});
+			const expectedISTString = formatISTLocaleTimestamp(customTimestamp);
 
 			vi.mocked(mockPromptRegistry.getPrompt).mockResolvedValueOnce({
 				id: 1,
@@ -635,17 +673,16 @@ describe("AgentLoop", () => {
 			});
 
 			const loop = createAgentLoop();
-			await loop.run(testUserMessage, [], defaultTools, mockLogger);
+			await loop.run(testUserMessage, [], mockLogger);
 
 			expect(mockLLM.completeChat).toHaveBeenCalledTimes(1);
 			const passedSystemPrompt = vi.mocked(mockLLM.completeChat).mock.calls[0][0].systemPrompt;
-			expect(passedSystemPrompt).toContain(`[Current Time (IST): ${expectedISTString}]`);
 			expect(passedSystemPrompt).toBe(
 				`System instructions.\n\n[Current Time (IST): ${expectedISTString}]`,
 			);
 		});
 
-		it("should pass formatted IST temporal grounding during circuit breaker forced synthesis", async () => {
+		it("passes formatted IST temporal grounding during circuit breaker forced synthesis", async () => {
 			const customTimestamp = new Date("2026-10-09T14:30:00Z");
 			const testUserMessage: UserMessage = {
 				id: "msg-cb-1",
@@ -656,11 +693,7 @@ describe("AgentLoop", () => {
 				timestamp: customTimestamp,
 			};
 
-			const expectedISTString = customTimestamp.toLocaleString("en-IN", {
-				timeZone: "Asia/Kolkata",
-				dateStyle: "full",
-				timeStyle: "medium",
-			});
+			const expectedISTString = formatISTLocaleTimestamp(customTimestamp);
 
 			const loopCall: ValidToolCallRequest = {
 				type: "valid",
@@ -688,7 +721,7 @@ describe("AgentLoop", () => {
 				});
 
 			const loop = createAgentLoop({ maxToolIterations: 1 });
-			await loop.run(testUserMessage, [], defaultTools, mockLogger);
+			await loop.run(testUserMessage, [], mockLogger);
 
 			expect(mockLLM.completeChat).toHaveBeenCalledTimes(2);
 			expect(vi.mocked(mockLLM.completeChat).mock.calls[0][0].systemPrompt).toBe(

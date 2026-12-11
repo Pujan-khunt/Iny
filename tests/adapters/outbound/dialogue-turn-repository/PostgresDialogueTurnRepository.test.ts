@@ -50,11 +50,8 @@ describe("PostgresDialogueTurnRepository", () => {
 					timestamp: new Date(dateStr),
 				},
 				{
-					id: `${label}-m2`,
-					userId,
 					role: "assistant",
 					content: `Answer ${label}`,
-					timestamp: new Date(new Date(dateStr).getTime() + 1000),
 				},
 			],
 		};
@@ -110,11 +107,8 @@ describe("PostgresDialogueTurnRepository", () => {
 			completedAt: new Date(),
 			messages: [
 				{
-					id: "bad-m1",
-					userId: 1,
 					role: "assistant",
 					content: "orphaned",
-					timestamp: new Date(),
 				},
 			],
 		};
@@ -137,27 +131,17 @@ describe("PostgresDialogueTurnRepository", () => {
 					timestamp: new Date("2026-09-29T11:00:00Z"),
 				},
 				{
-					id: "m2",
-					userId: 42,
 					role: "assistant",
 					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: { expr: "2+2" } }],
-					timestamp: new Date("2026-09-29T11:00:01Z"),
 				},
 				{
-					id: "m3",
-					userId: 42,
 					role: "tool",
 					toolCallId: "c1",
-					name: "calc",
 					content: "4",
-					timestamp: new Date("2026-09-29T11:00:02Z"),
 				},
 				{
-					id: "m4",
-					userId: 42,
 					role: "assistant",
 					content: "The result is 4.",
-					timestamp: new Date("2026-09-29T11:00:03Z"),
 				},
 			],
 		};

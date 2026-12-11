@@ -50,10 +50,9 @@ export class PostgresDialogueTurnRepository implements DialogueTurnRepositoryPor
 			const turns: DialogueTurn[] = rows.map((row: DialogueTurnRow) => ({
 				id: row.id,
 				userId: row.userId,
-				messages: row.messages.map((m: Message) => ({
-					...m,
-					...(m.timestamp ? { timestamp: new Date(m.timestamp) } : {}),
-				})),
+				messages: row.messages.map((m: Message) =>
+					m.role === "user" ? { ...m, timestamp: new Date(m.timestamp) } : m,
+				),
 				startedAt: new Date(row.startedAt),
 				completedAt: new Date(row.completedAt),
 			}));

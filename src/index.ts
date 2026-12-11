@@ -18,7 +18,6 @@ import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer
 import * as passes from "./core/services/pipelinePasses";
 import { AgentLoop } from "./core/services/AgentLoop";
 import { IngestMessMessage } from "./core/use-cases/IngestMessMessage";
-import { HandleInboundMessNotice } from "./core/use-cases/HandleInboundMessNotice";
 import { HandleIncomingUserMessage } from "./core/use-cases/HandleIncomingUserMessage";
 import { ConversationContextLoader } from "./core/services/ConversationContextLoader";
 import * as tools from "./tools";
@@ -64,7 +63,6 @@ const ingestMessMessage = new IngestMessMessage(
 	messIngestionRepository,
 	logMod("food-ingestion"),
 );
-const handleInboundNotice = new HandleInboundMessNotice(messInboxAdapter, logMod("inbound-notice"));
 const workerLogger = logMod("food-worker");
 const worker = new FoodIngestionWorker(
 	messInboxAdapter,
@@ -87,22 +85,14 @@ const sessions = new wa.PostgresBaileysSessionManager(db, logger, "default"),
 const loop = new AgentLoop(deepseekLLMAdapter, registry, promptRegistryAdapter, {
 	maxToolIterations: config.MAX_TOOL_ITERATIONS,
 });
-const context = new ConversationContextLoader(turns, logger, {
+const context = new ConversationContextLoader(turns, {
 	maxTurns: config.MAX_HISTORY_TURNS,
 	ttlMs: config.HISTORY_TTL_HOURS * 3_600_000,
 });
-const handleUser = new HandleIncomingUserMessage(
-	sender,
-	feedback,
-	turns,
-	context,
-	loop,
-	registry,
-	logger,
-);
+const handleUser = new HandleIncomingUserMessage(sender, feedback, turns, context, loop, logger);
 const foodAnnouncementAdapter = new FoodAnnouncementInboundAdapter({
 	targetGroupJid: config.FOOD_ANNOUNCEMENTS_GROUP_JID,
-	useCase: handleInboundNotice,
+	inbox: messInboxAdapter,
 	logger: logMod("food-announcements"),
 });
 const router = new rMod.WhatsAppMessageRouter(

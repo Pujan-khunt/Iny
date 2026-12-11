@@ -18,11 +18,8 @@ describe("extractTurnMetadata", () => {
 					timestamp: new Date(),
 				},
 				{
-					id: "m2",
-					userId: 1,
 					role: "assistant",
 					content: "Hello! How can I help?",
-					timestamp: new Date(),
 				},
 			],
 		};
@@ -48,39 +45,25 @@ describe("extractTurnMetadata", () => {
 					timestamp: new Date(),
 				},
 				{
-					id: "m2",
-					userId: 1,
 					role: "assistant",
 					toolCalls: [
 						{ type: "valid", id: "c1", name: "CalculatorTool", arguments: { expr: "2+2" } },
 						{ type: "valid", id: "c2", name: "CalculatorTool", arguments: { expr: "3+3" } },
 					],
-					timestamp: new Date(),
 				},
 				{
-					id: "m3",
-					userId: 1,
 					role: "tool",
 					toolCallId: "c1",
-					name: "CalculatorTool",
 					content: "4",
-					timestamp: new Date(),
 				},
 				{
-					id: "m4",
-					userId: 1,
 					role: "tool",
 					toolCallId: "c2",
-					name: "CalculatorTool",
 					content: "6",
-					timestamp: new Date(),
 				},
 				{
-					id: "m5",
-					userId: 1,
 					role: "assistant",
 					content: "Results are 4 and 6.",
-					timestamp: new Date(),
 				},
 			],
 		};
@@ -107,31 +90,21 @@ describe("extractTurnMetadata", () => {
 					timestamp: new Date(),
 				},
 				{
-					id: "m2",
-					userId: 1,
 					role: "assistant",
 					reasoning: "Need to check location first.",
 					toolCalls: [
 						{ type: "valid", id: "c1", name: "GetWeather", arguments: { city: "Tokyo" } },
 					],
-					timestamp: new Date(),
 				},
 				{
-					id: "m3",
-					userId: 1,
 					role: "tool",
 					toolCallId: "c1",
-					name: "GetWeather",
 					content: "Sunny 22C",
-					timestamp: new Date(),
 				},
 				{
-					id: "m4",
-					userId: 1,
 					role: "assistant",
 					reasoning: "Synthesizing weather summary.",
 					content: "The weather in Tokyo is sunny at 22C.",
-					timestamp: new Date(),
 				},
 			],
 		};

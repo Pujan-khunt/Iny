@@ -1,11 +1,10 @@
 /**
  * Driving inbound adapter capturing official food announcement group messages,
- * downloading attached media lazily, and queueing jobs via HandleInboundMessNotice.
+ * downloading attached media lazily, and queueing jobs into `MessInboxPort`.
  * Invariant: Never sends outbound replies to the food announcement group.
  */
 import type { LoggerPort } from "../../../core/ports/LoggerPort";
-import type { NewMessJob } from "../../../core/ports/MessInboxPort";
-import type { HandleInboundMessNotice } from "../../../core/use-cases/HandleInboundMessNotice";
+import type { MessInboxPort, NewMessJob } from "../../../core/ports/MessInboxPort";
 import {
 	NormalizedWhatsAppMessage,
 	WhatsAppMessageHandler,
@@ -15,7 +14,7 @@ import {
 /** Configured group scope and required food capture collaborators. */
 export interface FoodAnnouncementInboundAdapterOptions {
 	readonly targetGroupJid: string;
-	readonly useCase: HandleInboundMessNotice;
+	readonly inbox: MessInboxPort;
 	readonly logger: LoggerPort;
 }
 
@@ -24,13 +23,13 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify", "append"] as const;
 
 	private readonly targetGroupJid: string;
-	private readonly useCase: HandleInboundMessNotice;
+	private readonly inbox: MessInboxPort;
 	private readonly logger: LoggerPort;
 
-	/** Receives configured group scope, inbound queueing use case, and logger. */
+	/** Receives configured group scope, mess inbox port, and logger. */
 	constructor(options: FoodAnnouncementInboundAdapterOptions) {
 		this.targetGroupJid = options.targetGroupJid;
-		this.useCase = options.useCase;
+		this.inbox = options.inbox;
 		this.logger = options.logger;
 	}
 
@@ -78,7 +77,8 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 				});
 			}
 			phase = "capture";
-			await this.useCase.onNewMessage(this.buildEnqueueParams(message, mediaBytes));
+			this.logger.info("Enqueuing new mess job", { messageId: message.messageId });
+			await this.inbox.addJob(this.buildEnqueueParams(message, mediaBytes));
 		} catch (error) {
 			this.logger.error("Food announcement handling failed", {
 				error,

@@ -16,11 +16,8 @@ describe("assertValidDialogueTurn", () => {
 	};
 
 	const assistantMessage: AssistantTextMessage = {
-		id: "m2",
-		userId: 1,
 		role: "assistant",
 		content: "It is 10.",
-		timestamp: new Date("2026-09-29T10:00:02Z"),
 	};
 
 	const validTurn: DialogueTurn = {
@@ -57,13 +54,9 @@ describe("assertValidDialogueTurn", () => {
 				messages: [
 					userMessage,
 					{
-						id: "m2",
-						userId: 1,
 						role: "tool",
 						toolCallId: "t1",
-						name: "calc",
 						content: "10",
-						timestamp: new Date("2026-09-29T10:00:01Z"),
 					},
 				],
 			},
@@ -76,11 +69,8 @@ describe("assertValidDialogueTurn", () => {
 				messages: [
 					userMessage,
 					{
-						id: "m2",
-						userId: 1,
 						role: "assistant",
 						toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: {} }],
-						timestamp: new Date("2026-09-29T10:00:01Z"),
 					},
 				],
 			},

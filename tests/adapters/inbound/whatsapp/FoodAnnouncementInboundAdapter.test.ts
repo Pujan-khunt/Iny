@@ -18,7 +18,6 @@ import type { PromptRegistryPort } from "../../../../src/core/ports/PromptRegist
 import type { UserIdentityPort } from "../../../../src/core/ports/UserIdentityPort";
 import { AgentLoop } from "../../../../src/core/services/AgentLoop";
 import { ConversationContextLoader } from "../../../../src/core/services/ConversationContextLoader";
-import { HandleInboundMessNotice } from "../../../../src/core/use-cases/HandleInboundMessNotice";
 import { HandleIncomingUserMessage } from "../../../../src/core/use-cases/HandleIncomingUserMessage";
 import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
 
@@ -37,33 +36,30 @@ function createMockLogger(): LoggerPort {
 describe("FoodAnnouncementInboundAdapter", () => {
 	const targetGroupJid = "120363045678901234@g.us";
 
-	function createAdapter(useCase: HandleInboundMessNotice, logger: LoggerPort) {
+	function createAdapter(inbox: MessInboxPort, logger: LoggerPort) {
 		return new FoodAnnouncementInboundAdapter({
 			targetGroupJid,
-			useCase,
+			inbox,
 			logger,
 		});
 	}
 
-	function createUseCaseSpy() {
-		const inbox: MessInboxPort = {
+	function createMockInbox(): MessInboxPort {
+		return {
 			addJob: vi.fn().mockResolvedValue("msg-id"),
 			claimNextJob: vi.fn().mockResolvedValue(null),
 		};
-		const useCase = new HandleInboundMessNotice(inbox, createMockLogger());
-		vi.spyOn(useCase, "onNewMessage");
-		return useCase;
 	}
 
 	it("has name food-announcement and accepts notify and append upserts", () => {
-		const adapter = createAdapter(createUseCaseSpy(), createMockLogger());
+		const adapter = createAdapter(createMockInbox(), createMockLogger());
 		expect(adapter.name).toBe("food-announcement");
 		expect(adapter.acceptedUpsertTypes).toEqual(["notify", "append"]);
 	});
 
 	describe("matches", () => {
 		it("matches target group document message", () => {
-			const adapter = createAdapter(createUseCaseSpy(), createMockLogger());
+			const adapter = createAdapter(createMockInbox(), createMockLogger());
 			const msg: NormalizedWhatsAppMessage = {
 				messageId: "food-doc-1",
 				chatJid: targetGroupJid,
@@ -87,7 +83,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("matches target group image message", () => {
-			const adapter = createAdapter(createUseCaseSpy(), createMockLogger());
+			const adapter = createAdapter(createMockInbox(), createMockLogger());
 			const msg: NormalizedWhatsAppMessage = {
 				messageId: "food-img-1",
 				chatJid: targetGroupJid,
@@ -107,7 +103,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("matches target group text message", () => {
-			const adapter = createAdapter(createUseCaseSpy(), createMockLogger());
+			const adapter = createAdapter(createMockInbox(), createMockLogger());
 			const msg: NormalizedWhatsAppMessage = {
 				messageId: "food-txt-1",
 				chatJid: targetGroupJid,
@@ -127,7 +123,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("rejects text messages with empty or whitespace-only content", () => {
-			const adapter = createAdapter(createUseCaseSpy(), createMockLogger());
+			const adapter = createAdapter(createMockInbox(), createMockLogger());
 			const emptyMsg: NormalizedWhatsAppMessage = {
 				messageId: "food-empty-1",
 				chatJid: targetGroupJid,
@@ -153,7 +149,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("rejects direct messages and messages from other groups", () => {
-			const adapter = createAdapter(createUseCaseSpy(), createMockLogger());
+			const adapter = createAdapter(createMockInbox(), createMockLogger());
 			const directMsg: NormalizedWhatsAppMessage = {
 				messageId: "dm-1",
 				chatJid: "919876543210@s.whatsapp.net",
@@ -182,7 +178,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 
 		it("rejects unsupported message type and logs diagnostic reason with rawKeys", () => {
 			const mockLogger = createMockLogger();
-			const adapter = createAdapter(createUseCaseSpy(), mockLogger);
+			const adapter = createAdapter(createMockInbox(), mockLogger);
 			const unsupportedMsg: NormalizedWhatsAppMessage = {
 				messageId: "food-unsupported-1",
 				chatJid: targetGroupJid,
@@ -219,9 +215,9 @@ describe("FoodAnnouncementInboundAdapter", () => {
 
 	describe("handle", () => {
 		it("downloads media and enqueues NewMessJob for document messages", async () => {
-			const useCase = createUseCaseSpy();
+			const inbox = createMockInbox();
 			const mockLogger = createMockLogger();
-			const adapter = createAdapter(useCase, mockLogger);
+			const adapter = createAdapter(inbox, mockLogger);
 
 			const fakeBuffer = Buffer.from("pdf-bytes");
 			const downloadMedia = vi.fn().mockResolvedValue(fakeBuffer);
@@ -255,7 +251,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 					bufferSize: fakeBuffer.length,
 				},
 			);
-			expect(useCase.onNewMessage).toHaveBeenCalledWith({
+			expect(inbox.addJob).toHaveBeenCalledWith({
 				messageId: "food-doc-1",
 				senderJid: "919876543210@s.whatsapp.net",
 				messageType: "media",
@@ -267,9 +263,9 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("downloads media and enqueues NewMessJob for image messages", async () => {
-			const useCase = createUseCaseSpy();
+			const inbox = createMockInbox();
 			const mockLogger = createMockLogger();
-			const adapter = createAdapter(useCase, mockLogger);
+			const adapter = createAdapter(inbox, mockLogger);
 
 			const fakeBuffer = Buffer.from("image-bytes");
 			const downloadMedia = vi.fn().mockResolvedValue(fakeBuffer);
@@ -290,7 +286,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 
 			await adapter.handle(msg);
 
-			expect(useCase.onNewMessage).toHaveBeenCalledWith({
+			expect(inbox.addJob).toHaveBeenCalledWith({
 				messageId: "food-img-1",
 				senderJid: "123456789012345@lid",
 				messageType: "media",
@@ -302,9 +298,9 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("skips media download and omits media fields for text messages", async () => {
-			const useCase = createUseCaseSpy();
+			const inbox = createMockInbox();
 			const mockLogger = createMockLogger();
-			const adapter = createAdapter(useCase, mockLogger);
+			const adapter = createAdapter(inbox, mockLogger);
 
 			const downloadMedia = vi.fn().mockResolvedValue(null);
 			const msg: NormalizedWhatsAppMessage = {
@@ -325,7 +321,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 			await adapter.handle(msg);
 
 			expect(downloadMedia).not.toHaveBeenCalled();
-			expect(useCase.onNewMessage).toHaveBeenCalledWith({
+			expect(inbox.addJob).toHaveBeenCalledWith({
 				messageId: "food-text-1",
 				senderJid: "919876543210@s.whatsapp.net",
 				messageType: "text",
@@ -335,9 +331,9 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		});
 
 		it("throws with download phase logged when media download returns null", async () => {
-			const useCase = createUseCaseSpy();
+			const inbox = createMockInbox();
 			const mockLogger = createMockLogger();
-			const adapter = createAdapter(useCase, mockLogger);
+			const adapter = createAdapter(inbox, mockLogger);
 
 			const msg: NormalizedWhatsAppMessage = {
 				messageId: "food-fail-1",
@@ -357,7 +353,7 @@ describe("FoodAnnouncementInboundAdapter", () => {
 			await expect(adapter.handle(msg)).rejects.toThrow(
 				"Food announcement media download returned no content",
 			);
-			expect(useCase.onNewMessage).not.toHaveBeenCalled();
+			expect(inbox.addJob).not.toHaveBeenCalled();
 			expect(mockLogger.error).toHaveBeenCalledWith("Food announcement handling failed", {
 				error: expect.any(Error),
 				messageId: "food-fail-1",
@@ -406,7 +402,7 @@ describe("WhatsApp food router integration through PostgresMessInboxAdapter", ()
 		);
 		const foodAdapter = new FoodAnnouncementInboundAdapter({
 			targetGroupJid: group,
-			useCase: new HandleInboundMessNotice(inboxAdapter, logger),
+			inbox: inboxAdapter,
 			logger,
 		});
 
@@ -441,9 +437,8 @@ describe("WhatsApp food router integration through PostgresMessInboxAdapter", ()
 			sender,
 			feedback,
 			turns,
-			new ConversationContextLoader(turns, logger),
+			new ConversationContextLoader(turns),
 			new AgentLoop(llm, registry, promptRegistry),
-			registry,
 			logger,
 		);
 

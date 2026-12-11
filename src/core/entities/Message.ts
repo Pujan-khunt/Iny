@@ -6,26 +6,23 @@
 
 import type { ToolCallRequest } from "./ToolCallRequest";
 
-interface BaseMessage {
+/** An inbound message sent by the user. Always starts a DialogueTurn. */
+export interface UserMessage {
 	readonly id: string;
 	/** Canonical numeric identifier of the enrolled user this message belongs to. */
 	readonly userId: number;
-	readonly timestamp: Date;
-}
-
-/** An inbound message sent by the user. Always starts a DialogueTurn. */
-export interface UserMessage extends BaseMessage {
-	readonly role: "user";
 	/** Transport routing address (e.g. WhatsApp JID) for replies and interactive feedback. */
 	readonly replyTo: string;
+	readonly role: "user";
 	readonly content: string;
+	readonly timestamp: Date;
 }
 
 /**
  * A final natural language response from the assistant delivered to the user.
  * Always concludes a DialogueTurn.
  */
-export interface AssistantTextMessage extends BaseMessage {
+export interface AssistantTextMessage {
 	readonly role: "assistant";
 	readonly content: string;
 	readonly reasoning?: string;
@@ -37,7 +34,7 @@ export interface AssistantTextMessage extends BaseMessage {
  * An intermediate assistant response requesting one or more tool calls.
  * Never delivered to the user. Must be followed by ToolResultMessage results.
  */
-export interface AssistantToolCallMessage extends BaseMessage {
+export interface AssistantToolCallMessage {
 	readonly role: "assistant";
 	readonly content?: string;
 	readonly reasoning?: string;
@@ -47,11 +44,10 @@ export interface AssistantToolCallMessage extends BaseMessage {
 export type AssistantMessage = AssistantTextMessage | AssistantToolCallMessage;
 
 /** The output of a tool execution fed back into the model context. */
-export interface ToolResultMessage extends BaseMessage {
+export interface ToolResultMessage {
 	readonly role: "tool";
 	/** Links this execution result to the originating ToolCallRequest id. */
 	readonly toolCallId: string;
-	readonly name: string;
 	readonly content: string;
 }
 

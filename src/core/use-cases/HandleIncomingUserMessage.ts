@@ -1,24 +1,37 @@
-import { UserMessage } from "../entities/Message";
+/**
+ * Orchestrating use case for inbound direct user messages.
+ * Coordinates best-effort chat feedback, conversation context loading,
+ * agent reasoning execution, reply delivery, and dialogue turn persistence.
+ */
+
 import type { NewDialogueTurn } from "../entities/DialogueTurn";
-import { MessageSenderPort } from "../ports/MessageSenderPort";
-import { MessageFeedbackPort } from "../ports/MessageFeedbackPort";
-import type { DialogueTurnRepositoryPort } from "../ports/DialogueTurnRepositoryPort";
-import { ConversationContextLoader } from "../services/ConversationContextLoader";
-import { ToolRegistryPort } from "../ports/ToolRegistryPort";
-import { LoggerPort } from "../ports/LoggerPort";
-import { AgentLoop, AgentLoopResult } from "../services/AgentLoop";
+import type { UserMessage } from "../entities/Message";
 import {
-	LLMError,
 	LLMAuthenticationError,
+	LLMError,
 	LLMInsufficientBalanceError,
 	LLMRateLimitError,
 	LLMServerOverloadedError,
 } from "../errors/LLMErrors";
+import type { DialogueTurnRepositoryPort } from "../ports/DialogueTurnRepositoryPort";
+import type { LoggerPort } from "../ports/LoggerPort";
+import type { MessageFeedbackPort } from "../ports/MessageFeedbackPort";
+import type { MessageSenderPort } from "../ports/MessageSenderPort";
+import type { AgentLoop, AgentLoopResult } from "../services/AgentLoop";
+import type { ConversationContextLoader } from "../services/ConversationContextLoader";
 
-/**
- * Orchestrating use case coordinating context retrieval, interactive feedback,
- * agent reasoning loop execution, transport delivery, and turn persistence.
- */
+const PROCESSING_REACTION = "👀";
+const RATE_LIMIT_FALLBACK_TEXT =
+	"Iny is experiencing heavy traffic right now. Please try again in a moment.";
+const GENERIC_ERROR_FALLBACK_TEXT = "An error occurred during processing.";
+
+function getFallbackText(error: unknown): string {
+	if (error instanceof LLMRateLimitError || error instanceof LLMServerOverloadedError) {
+		return RATE_LIMIT_FALLBACK_TEXT;
+	}
+	return GENERIC_ERROR_FALLBACK_TEXT;
+}
+
 export class HandleIncomingUserMessage {
 	constructor(
 		private readonly sender: MessageSenderPort,
@@ -26,32 +39,25 @@ export class HandleIncomingUserMessage {
 		private readonly dialogueTurnRepository: DialogueTurnRepositoryPort,
 		private readonly contextLoader: ConversationContextLoader,
 		private readonly agentLoop: AgentLoop,
-		private readonly toolRegistry: ToolRegistryPort,
 		private readonly logger: LoggerPort,
 	) {}
 
-	/**
-	 * Executes the end-to-end processing pipeline for an incoming user message.
-	 *
-	 * @param message The verified inbound user message.
-	 * @returns Promise resolving once processing and dispatch complete.
-	 */
+	/** Executes the end-to-end processing pipeline for an incoming user message. */
 	async execute(message: UserMessage): Promise<void> {
 		const startedAt = new Date();
 		const log = this.logger.child({ userId: message.userId, messageId: message.id });
 		log.info("Processing incoming message");
 
 		await this.safeInitialFeedback(message.replyTo, message.id, log);
-		const history = await this.contextLoader.loadContext(message.userId);
+		const history = await this.contextLoader.loadContext(message.userId, log);
 
 		let loopResult: AgentLoopResult;
 		try {
-			const tools = this.toolRegistry.getToolDefinitions();
-			loopResult = await this.agentLoop.run(message, history, tools, log);
+			loopResult = await this.agentLoop.run(message, history, log);
 		} catch (reasoningError) {
-			this.handleReasoningError(reasoningError, log);
+			this.logReasoningError(reasoningError, log);
 			await this.safeFinalFeedback(message.replyTo, message.id, log);
-			await this.safeSendFallback(message.replyTo, reasoningError, log);
+			await this.sendFallbackReply(message.replyTo, reasoningError, log);
 			return;
 		}
 
@@ -84,7 +90,7 @@ export class HandleIncomingUserMessage {
 		}
 	}
 
-	private handleReasoningError(error: unknown, log: LoggerPort): void {
+	private logReasoningError(error: unknown, log: LoggerPort): void {
 		const isAuth =
 			error instanceof LLMAuthenticationError || error instanceof LLMInsufficientBalanceError;
 		const ctx = {
@@ -98,13 +104,9 @@ export class HandleIncomingUserMessage {
 		}
 	}
 
-	private async safeSendFallback(replyTo: string, error: unknown, log: LoggerPort): Promise<void> {
+	private async sendFallbackReply(replyTo: string, error: unknown, log: LoggerPort): Promise<void> {
 		try {
-			const text =
-				error instanceof LLMRateLimitError || error instanceof LLMServerOverloadedError
-					? "Iny is experiencing heavy traffic right now. Please try again in a moment."
-					: "An error occurred during processing.";
-			await this.sender.sendMessage(replyTo, text);
+			await this.sender.sendMessage(replyTo, getFallbackText(error));
 		} catch (fallbackError) {
 			log.error("Failed to send error notification to user", { error: fallbackError });
 			throw fallbackError;
@@ -119,7 +121,7 @@ export class HandleIncomingUserMessage {
 		const results = await Promise.allSettled([
 			this.feedback.sendReadReceipt(replyTo, messageId),
 			this.feedback.sendTypingIndicator(replyTo, "typing"),
-			this.feedback.sendReaction(replyTo, messageId, "👀"),
+			this.feedback.sendReaction(replyTo, messageId, PROCESSING_REACTION),
 		]);
 		this.logSettledErrors(results, "Auxiliary initial message feedback failed", log);
 	}
@@ -141,11 +143,9 @@ export class HandleIncomingUserMessage {
 		message: string,
 		log: LoggerPort,
 	): void {
-		for (const res of results) {
-			if (res.status === "rejected") {
-				log.info(message, {
-					error: res.reason instanceof Error ? res.reason.message : String(res.reason),
-				});
+		for (const result of results) {
+			if (result.status === "rejected") {
+				log.warn(message, { error: result.reason });
 			}
 		}
 	}

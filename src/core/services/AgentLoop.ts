@@ -1,70 +1,79 @@
-import { Message, UserMessage, ToolResultMessage } from "../entities/Message";
-import { ToolCallRequest } from "../entities/ToolCallRequest";
+/**
+ * Bounded multi-turn LLM reasoning and tool-calling loop.
+ * Loads the active system prompt with IST temporal grounding, executes tool batches
+ * in parallel, short-circuits on all-terminal tool batches, and forces a final text
+ * synthesis if the iteration limit is reached.
+ */
+
+import type {
+	AssistantTextMessage,
+	AssistantToolCallMessage,
+	Message,
+	ToolResultMessage,
+	UserMessage,
+} from "../entities/Message";
+import type { ToolCallRequest } from "../entities/ToolCallRequest";
 import type { ChatLLMPort } from "../ports/ChatLLMPort";
-import { ToolRegistryPort, ToolDefinition, ToolResult } from "../ports/ToolRegistryPort";
+import type { LoggerPort } from "../ports/LoggerPort";
 import type { PromptRegistryPort } from "../ports/PromptRegistryPort";
-import { LoggerPort } from "../ports/LoggerPort";
+import type { ToolRegistryPort } from "../ports/ToolRegistryPort";
 import { formatISTLocaleTimestamp } from "../utils/Temporal";
 
-/** Configuration options for the iterative agent loop. */
+const DEFAULT_MAX_TOOL_ITERATIONS = 5;
+const TERMINAL_OUTPUT_SEPARATOR = "\n\n---\n\n";
+const EMPTY_RESPONSE_FALLBACK = "I apologize, but I was unable to formulate a response.";
+const MAX_ITERATIONS_FALLBACK =
+	"I've reached the maximum number of tool iterations and was unable to complete your request.";
+
 export interface AgentLoopConfig {
 	readonly maxToolIterations?: number;
 }
-/** Outcome of the agent loop execution including final text, reasoning, and session history. */
+
 export interface AgentLoopResult {
-	finalText: string;
-	reasoning: string[];
-	sessionMessages: Message[];
+	readonly finalText: string;
+	readonly sessionMessages: readonly Message[];
 }
-interface ToolExecutionOutcome {
+
+interface ToolCallExecution {
 	readonly message: ToolResultMessage;
-	readonly toolResult: ToolResult;
-	readonly isError: boolean;
+	readonly isTerminal: boolean;
 }
-const shouldTerminateEarly = (outcomes: readonly ToolExecutionOutcome[]): boolean =>
-	outcomes.length > 0 && outcomes.every((o) => !o.isError && o.toolResult.isTerminal === true);
-const formatTerminalToolOutputs = (outcomes: readonly ToolExecutionOutcome[]): string =>
-	outcomes.map((o) => o.toolResult.content).join("\n\n---\n\n");
-const toResult = (
-	userId: number,
-	content: string,
-	reasoning: string[],
-	session: Message[],
-	resReasoning?: string,
-): AgentLoopResult => {
-	session.push({
-		id: crypto.randomUUID(),
-		userId,
+
+function createAssistantTextMessage(content: string, reasoning?: string): AssistantTextMessage {
+	return {
 		role: "assistant",
 		content,
-		reasoning: resReasoning,
-		timestamp: new Date(),
-	});
-	return { finalText: content, reasoning, sessionMessages: session };
-};
-const createToolOutcome = (
-	userId: number,
-	tc: ToolCallRequest,
-	content: string,
-	isError: boolean,
-	res?: ToolResult,
-): ToolExecutionOutcome => ({
-	message: {
-		id: crypto.randomUUID(),
-		userId,
-		role: "tool",
-		toolCallId: tc.id,
-		name: tc.name,
-		content,
-		timestamp: new Date(),
-	},
-	toolResult: res ?? { content, isTerminal: false },
-	isError,
-});
+		reasoning,
+	};
+}
 
-/** Multi-turn tool-calling LLM reasoning loop orchestrator. */
+function createAssistantToolCallMessage(
+	toolCalls: readonly ToolCallRequest[],
+	content?: string,
+	reasoning?: string,
+): AssistantToolCallMessage {
+	return {
+		role: "assistant",
+		toolCalls,
+		content,
+		reasoning,
+	};
+}
+
+function createToolResultMessage(toolCallId: string, content: string): ToolResultMessage {
+	return {
+		role: "tool",
+		toolCallId,
+		content,
+	};
+}
+
+function isTerminalBatch(executions: readonly ToolCallExecution[]): boolean {
+	return executions.length > 0 && executions.every((execution) => execution.isTerminal);
+}
+
 export class AgentLoop {
-	private readonly maxIters: number;
+	private readonly maxToolIterations: number;
 
 	constructor(
 		private readonly llm: ChatLLMPort,
@@ -72,110 +81,129 @@ export class AgentLoop {
 		private readonly promptRegistry: PromptRegistryPort,
 		config?: AgentLoopConfig,
 	) {
-		this.maxIters = config?.maxToolIterations ?? 5;
+		this.maxToolIterations = config?.maxToolIterations ?? DEFAULT_MAX_TOOL_ITERATIONS;
 	}
 
-	/** Executes the conversational loop until text is synthesized or iterations expire. */
 	async run(
 		userMessage: UserMessage,
-		history: Message[],
-		tools: readonly ToolDefinition[],
+		history: readonly Message[],
 		log: LoggerPort,
 	): Promise<AgentLoopResult> {
+		const systemPrompt = await this.buildSystemPrompt(userMessage.timestamp);
+		const tools = this.registry.getToolDefinitions();
+		const session: Message[] = [userMessage];
+		const { userId } = userMessage;
+
+		for (let iteration = 0; iteration < this.maxToolIterations; iteration++) {
+			const response = await this.llm.completeChat({
+				systemPrompt,
+				messages: [...history, ...session],
+				tools,
+			});
+
+			if (response.reasoning?.trim()) {
+				log.debug("Model reasoning step", { reasoning: response.reasoning, iteration });
+			}
+
+			if (response.type === "text") {
+				const finalText = response.content.trim() || EMPTY_RESPONSE_FALLBACK;
+				session.push(createAssistantTextMessage(finalText, response.reasoning));
+				return { finalText, sessionMessages: session };
+			}
+
+			session.push(
+				createAssistantToolCallMessage(response.toolCalls, response.content, response.reasoning),
+			);
+
+			const executions = await Promise.all(
+				response.toolCalls.map((toolCall) => this.executeToolCall(userId, toolCall, log)),
+			);
+			session.push(...executions.map((execution) => execution.message));
+
+			if (isTerminalBatch(executions)) {
+				const finalText = executions
+					.map((execution) => execution.message.content)
+					.join(TERMINAL_OUTPUT_SEPARATOR);
+				session.push(createAssistantTextMessage(finalText));
+				return { finalText, sessionMessages: session };
+			}
+		}
+
+		const finalMessage = await this.forceFinalResponse(systemPrompt, [...history, ...session], log);
+		session.push(finalMessage);
+		return { finalText: finalMessage.content, sessionMessages: session };
+	}
+
+	private async buildSystemPrompt(messageTimestamp: Date): Promise<string> {
 		const { promptText } = await this.promptRegistry.getPrompt("agent", "system");
 		if (!promptText.trim()) {
 			throw new Error("AgentLoop requires a non-empty systemPrompt");
 		}
-		const currentTime = formatISTLocaleTimestamp(userMessage.timestamp);
-		const prompt = `${promptText}\n\n[Current Time (IST): ${currentTime}]`;
-		const session: Message[] = [userMessage];
-		const reasoning: string[] = [];
-		const { userId } = userMessage;
-
-		for (let i = 0; i < this.maxIters; i++) {
-			const res = await this.llm.completeChat({
-				systemPrompt: prompt,
-				messages: [...history, ...session],
-				tools,
-			});
-			if (res.reasoning?.trim()) {
-				reasoning.push(res.reasoning);
-				log.debug("Model reasoning step", { reasoning: res.reasoning, iteration: i });
-			}
-			if (res.type === "text") {
-				const text = res.content.trim() || "I apologize, but I was unable to formulate a response.";
-				return toResult(userId, text, reasoning, session, res.reasoning);
-			}
-			session.push({
-				id: crypto.randomUUID(),
-				userId,
-				role: "assistant",
-				toolCalls: res.toolCalls,
-				content: res.content,
-				reasoning: res.reasoning,
-				timestamp: new Date(),
-			});
-			const outcomes = await Promise.all(
-				res.toolCalls.map((tc) => this.executeToolCall(userId, tc, log)),
-			);
-			session.push(...outcomes.map((o) => o.message));
-			if (shouldTerminateEarly(outcomes)) {
-				return toResult(userId, formatTerminalToolOutputs(outcomes), reasoning, session);
-			}
-		}
-
-		const msgs = [...history, ...session];
-		return this.circuitBreaker(userId, msgs, tools, log, reasoning, prompt, session);
+		const currentTime = formatISTLocaleTimestamp(messageTimestamp);
+		return `${promptText}\n\n[Current Time (IST): ${currentTime}]`;
 	}
 
 	private async executeToolCall(
 		userId: number,
-		tc: ToolCallRequest,
+		toolCall: ToolCallRequest,
 		log: LoggerPort,
-	): Promise<ToolExecutionOutcome> {
-		if (tc.type === "malformed") {
+	): Promise<ToolCallExecution> {
+		if (toolCall.type === "malformed") {
 			log.warn("Tool call arguments were malformed", {
-				toolName: tc.name,
-				parseError: tc.parseError,
+				toolName: toolCall.name,
+				parseError: toolCall.parseError,
 			});
-			const err = `Error executing tool '${tc.name}': Failed to parse tool arguments: ${tc.parseError}`;
-			return createToolOutcome(userId, tc, err, true);
+			const errorText = `Error executing tool '${toolCall.name}': Failed to parse tool arguments: ${toolCall.parseError}`;
+			return {
+				message: createToolResultMessage(toolCall.id, errorText),
+				isTerminal: false,
+			};
 		}
+
 		try {
-			log.info("Executing tool call", { toolName: tc.name });
-			const res = await this.registry.executeTool(tc.name, tc.arguments, { userId });
-			return createToolOutcome(userId, tc, res.content, false, res);
+			log.info("Executing tool call", { toolName: toolCall.name });
+			const result = await this.registry.executeTool(toolCall.name, toolCall.arguments, {
+				userId,
+			});
+			return {
+				message: createToolResultMessage(toolCall.id, result.content),
+				isTerminal: result.isTerminal,
+			};
 		} catch (error) {
-			const msg = error instanceof Error ? error.message : String(error);
-			log.warn("Tool execution failed", { error, toolName: tc.name });
-			return createToolOutcome(userId, tc, `Error executing tool '${tc.name}': ${msg}`, true);
+			const errorMessage = error instanceof Error ? error.message : String(error);
+			log.warn("Tool execution failed", { error, toolName: toolCall.name });
+			const errorText = `Error executing tool '${toolCall.name}': ${errorMessage}`;
+			return {
+				message: createToolResultMessage(toolCall.id, errorText),
+				isTerminal: false,
+			};
 		}
 	}
 
-	private async circuitBreaker(
-		userId: number,
-		msgs: Message[],
-		tools: readonly ToolDefinition[],
+	private async forceFinalResponse(
+		systemPrompt: string,
+		messages: readonly Message[],
 		log: LoggerPort,
-		reasoning: string[],
-		prompt: string,
-		session: Message[],
-	): Promise<AgentLoopResult> {
+	): Promise<AssistantTextMessage> {
 		log.warn("Max tool iterations reached, forcing synthesis", {
-			maxIterations: this.maxIters,
+			maxIterations: this.maxToolIterations,
 		});
-		const forced = await this.llm.completeChat({
-			systemPrompt: prompt,
-			messages: msgs,
+
+		const response = await this.llm.completeChat({
+			systemPrompt,
+			messages,
 			tools: [],
 		});
-		if (forced.reasoning?.trim()) {
-			reasoning.push(forced.reasoning);
-			log.debug("Model circuit-breaker reasoning step", { reasoning: forced.reasoning });
+
+		if (response.reasoning?.trim()) {
+			log.debug("Model circuit-breaker reasoning step", { reasoning: response.reasoning });
 		}
-		const fallback =
-			"I've reached the maximum number of tool iterations and was unable to complete your request.";
-		const text = (forced.type === "text" && forced.content.trim()) || fallback;
-		return toResult(userId, text, reasoning, session, forced.reasoning);
+
+		let finalText = MAX_ITERATIONS_FALLBACK;
+		if (response.type === "text" && response.content.trim() !== "") {
+			finalText = response.content.trim();
+		}
+
+		return createAssistantTextMessage(finalText, response.reasoning);
 	}
 }

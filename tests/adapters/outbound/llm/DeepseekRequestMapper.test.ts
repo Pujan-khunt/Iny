@@ -30,19 +30,13 @@ describe("DeepseekRequestMapper", () => {
 
 		it("should map assistant text message with and without reasoning", () => {
 			const textWithoutReasoning: AssistantTextMessage = {
-				id: "2",
-				userId: 1,
 				role: "assistant",
 				content: "General response",
-				timestamp: new Date(),
 			};
 			const textWithReasoning: AssistantTextMessage = {
-				id: "3",
-				userId: 1,
 				role: "assistant",
 				content: "Reasoned response",
 				reasoning: "deep thinking",
-				timestamp: new Date(),
 			};
 
 			const result = mapDomainMessagesToOpenAI("System", [textWithoutReasoning, textWithReasoning]);
@@ -60,12 +54,9 @@ describe("DeepseekRequestMapper", () => {
 		it("should map assistant with reasoning and valid tool calls", () => {
 			const messages: Message[] = [
 				{
-					id: "4",
-					userId: 1,
 					role: "assistant",
 					reasoning: "thinking step",
 					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: { expr: "2+2" } }],
-					timestamp: new Date(),
 				},
 			];
 			const result = mapDomainMessagesToOpenAI("System", messages);
@@ -86,13 +77,10 @@ describe("DeepseekRequestMapper", () => {
 		it("should map assistant with both natural content and reasoning alongside tool calls", () => {
 			const messages: Message[] = [
 				{
-					id: "4b",
-					userId: 1,
 					role: "assistant",
 					content: "Let me run that computation.",
 					reasoning: "Detailed plan",
 					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: { expr: "2+2" } }],
-					timestamp: new Date(),
 				},
 			];
 			const result = mapDomainMessagesToOpenAI("System", messages);
@@ -113,12 +101,9 @@ describe("DeepseekRequestMapper", () => {
 		it("should preserve empty reasoning string as reasoning_content", () => {
 			const messages: Message[] = [
 				{
-					id: "4c",
-					userId: 1,
 					role: "assistant",
 					content: "Direct answer",
 					reasoning: "",
-					timestamp: new Date(),
 				},
 			];
 			const result = mapDomainMessagesToOpenAI("System", messages);
@@ -132,8 +117,6 @@ describe("DeepseekRequestMapper", () => {
 		it("should map assistant with malformed tool call using raw unparsed arguments", () => {
 			const messages: Message[] = [
 				{
-					id: "5",
-					userId: 1,
 					role: "assistant",
 					toolCalls: [
 						{
@@ -144,7 +127,6 @@ describe("DeepseekRequestMapper", () => {
 							parseError: "Unexpected end of JSON input",
 						},
 					],
-					timestamp: new Date(),
 				},
 			];
 			const result = mapDomainMessagesToOpenAI("System", messages);
@@ -161,13 +143,9 @@ describe("DeepseekRequestMapper", () => {
 
 		it("should map tool message to tool role with tool_call_id and content", () => {
 			const toolMsg: ToolResultMessage = {
-				id: "6",
-				userId: 1,
 				role: "tool",
 				toolCallId: "c1",
-				name: "calc",
 				content: "4",
-				timestamp: new Date(),
 			};
 			const result = mapDomainMessagesToOpenAI("System", [toolMsg]);
 			expect(result[1]).toEqual({
@@ -187,11 +165,8 @@ describe("DeepseekRequestMapper", () => {
 				timestamp: new Date("2026-10-30T07:19:00.000Z"), // 12:49 IST
 			};
 			const assistantReply: AssistantTextMessage = {
-				id: "hist-a1",
-				userId: 1,
 				role: "assistant",
 				content: "Here is Friday lunch",
-				timestamp: new Date("2026-10-30T07:19:05.000Z"),
 			};
 			const currentUser: UserMessage = {
 				id: "curr-u1",
@@ -228,11 +203,8 @@ describe("DeepseekRequestMapper", () => {
 				timestamp: new Date("2026-10-30T07:19:00.000Z"),
 			};
 			const historicalReply: AssistantTextMessage = {
-				id: "hist-a2",
-				userId: 1,
 				role: "assistant",
 				content: "Yesterday's answer",
-				timestamp: new Date("2026-10-30T07:19:05.000Z"),
 			};
 			const activeUser: UserMessage = {
 				id: "act-u2",
@@ -243,20 +215,13 @@ describe("DeepseekRequestMapper", () => {
 				timestamp: new Date("2026-10-31T07:03:00.000Z"),
 			};
 			const activeToolCall: AssistantToolCallMessage = {
-				id: "act-tc2",
-				userId: 1,
 				role: "assistant",
 				toolCalls: [{ type: "valid", id: "call_1", name: "query_mess_details", arguments: {} }],
-				timestamp: new Date("2026-10-31T07:03:01.000Z"),
 			};
 			const activeToolResult: ToolResultMessage = {
-				id: "act-tr2",
-				userId: 1,
 				role: "tool",
 				toolCallId: "call_1",
-				name: "query_mess_details",
 				content: '{"menu": "test"}',
-				timestamp: new Date("2026-10-31T07:03:02.000Z"),
 			};
 
 			const result = mapDomainMessagesToOpenAI("System Prompt", [
