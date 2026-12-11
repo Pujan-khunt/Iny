@@ -40,6 +40,12 @@ This living document captures the universal principles guiding our manual refact
 - **Define shared cross-cutting types once:** Export shared infrastructure or contract types from a single canonical module (e.g., `Database`) instead of repeating generic boilerplate or `any` unions across adapters.
 - **Model mutually exclusive states as discriminated unions, not nullable bags:** Whenever fields only apply to specific variants (e.g., `Message` roles, `ToolCallRequest` valid/malformed, `MessInboxJob` text/media), use a discriminated union so TypeScript makes impossible states unrepresentable instead of forcing callers to guard nullable fields.
 - **Match determinism to actual callers:** Inspect all callers before accepting locale-dependent or non-deterministic behavior (such as `toLocaleString`); user-facing outputs (e.g., WhatsApp cards) must be 100% deterministic, while locale formatting is acceptable only for internal prose (e.g., LLM prompt grounding) with a "why" comment.
+- **Split ports by caller capability, not by backing provider:** When one provider serves distinct use cases (e.g., conversational chat vs structured JSON extraction), split it into separate focused ports (`ChatLLMPort`, `JsonLLMPort`) instead of one bloated interface with optional fields or generic wrappers.
+- **Never let `src/core/ports/` import from `src/core/services/`:** Ports may only import from `src/core/entities/` or sibling ports. Pass plain domain DTOs across ports (e.g., `MessIngestionOutcome`), never internal service blackboards like `PipelineContext`.
+- **Keep data structured until the adapter boundary:** Pass typed objects/records through core ports and serialize to wire strings (e.g., `JSON.stringify`, IST timestamps) at the adapter boundary instead of concatenating prompt strings early in core.
+- **Prefer composition over inheritance for contract interfaces:** Compose metadata sub-objects (e.g., `Tool` composing `readonly definition: ToolDefinition`) instead of extending them.
+- **Make always-wired dependencies mandatory:** Don't mark a dependency optional (e.g., `LoggerPort` in `InMemoryToolRegistry`) if it's always provided; making it required eliminates defensive `?.` clutter.
+- **Resolve optional config fields to required internal fields with defaults:** Keep constructor config options optional for caller ergonomics, but assign concrete defaults in the constructor so internal class fields stay non-optional (e.g., `ttlMs: number` defaulted to `DEFAULT_TTL_MS`) and methods avoid unnecessary `undefined` branching.
 
 ## 5. Readability, Naming & Documentation
 
@@ -55,6 +61,8 @@ This living document captures the universal principles guiding our manual refact
 - **Document non-obvious asymmetries:** Whenever sibling fields or operations are handled asymmetrically (e.g., validating bounds on year while only padding month/day because the runtime already guarantees their ranges), add a 1-line "why" comment explaining why the asymmetry is intentional.
 - Keep parsing and transformation functions pure without hidden side effects; carry full diagnostic context in returned values or thrown errors.
 - Treat file and function lengths as smell indicators, never as excuses to squeeze comments, break agreed formatting, or invent pass-through wrappers.
+- **Plain interfaces + unexported base over type-level helpers:** For discriminated unions with shared fields (`NewMessJob`, `MessIngestionOutcome`), use plain `interface` declarations extending an unexported base interface rather than generic `Variant<K, T>` meta-types.
+- **Uniform `readonly`, crisp 1-line JSDoc, and no 1-to-1 type aliases on ports:** Mark all port DTO fields and arrays `readonly`, drop `@param`/`@returns` boilerplate that merely restates TypeScript types, and avoid redundant 1-to-1 aliases (`SaveDialogueTurnParams = NewDialogueTurn`).
 
 ## 6. Testing Iny's Own Behavior
 
@@ -68,3 +76,13 @@ This living document captures the universal principles guiding our manual refact
 
 - Agree on the exact inventory of source and test files in scope before starting a refactor.
 - A refactor is done only when three gates pass: the human owner can explain and modify every line by hand, code quality is clean, and mechanical checks (`vitest`, `eslint`, `prettier`, `tsc`) are green.
+- **Targeted checks per block, full `npm run check:all` at the end:** Run Prettier + targeted Vitest files (and `tsc --noEmit` when types change) after each small block instead of running the full suite on untouched files every turn; reserve `npm run check:all` for the final subsystem gate.
+- **Full subsystem inventory + hostile audit before committing:** Before committing a completed subsystem, list every file in scope (modified or not) for the owner's final read-through, run an independent line-by-line audit for bugs/bloat/inconsistencies, and commit in small, logical Conventional Commits.
+
+## 8. Prompt Design & Production Trace Grounding
+
+- **Ground prompt edits in real production traces and raw source data:** Inspect actual `reasoning_content`, dialogue logs, and real inbound messages (e.g., WhatsApp group exports) before editing prompts so every rule fixes an observed failure mode or wasted reasoning loop rather than a hypothetical one.
+- **Never bend prompts to paper over architectural flaws:** Fix the code instead of explaining internal quirks in the prompt (e.g., pass `sentAt` in IST from `Temporal` instead of asking the LLM to convert UTC; fix `ConversationContextLoader` in code rather than warning the LLM about pruned tool history).
+- **Single ownership between system prompt and tool descriptions:** Keep persona, formatting, cross-tool rules, and small static domain facts (`About Iny`) in the system prompt; keep per-tool parameter rules in each tool's Zod schema descriptions without duplicating them.
+- **Protect Markdown prompts from formatter mangling and AI tells:** Prettier rewrites unquoted `*bold*` to `_bold_`, so quote literal WhatsApp syntax tokens in inline backticks (`` `*bold*` ``); avoid em dashes in bot output and prompts.
+- **Immutable prompt versioning:** Never edit a prompt version already committed or synced to prod (SHA-256 history); bump to `v<N+1>.md` for synced prompts, and refine uncommitted new versions in place during review.

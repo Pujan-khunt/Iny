@@ -20,11 +20,6 @@ This file tracks agreed architectural decisions and cleanup handoffs discovered 
 
 - **Remove unused `registerPrompt` write path:** Prompt registration uses `syncFromDisk()` on boot; remove `registerPrompt` and `findExistingPrompt` in `PostgresPromptRegistryAdapter` and `promptSyncHelper` once their tests are updated or retired.
 
-## DialogueTurn Persistence & Memory
-
-- **Audit persisted assistant/tool message fields:** At runtime, only `UserMessage` reads `id`, `userId`, and `timestamp` (and `ToolResultMessage.name` is not sent to OpenAI); verify whether those fields on assistant/tool messages are genuinely needed in `dialogue_turns.messages` JSONB or can be trimmed.
-- **Evaluate `ConversationContextLoader` tool-call pruning:** Production reasoning traces showed the LLM repeatedly worrying that past menu cards without tool-call records were fabricated; evaluate keeping tool-call records or a cleaner representation during the Core Services pass.
-
 ## MessCardRenderer
 
 - **Simplify and modularize card rendering:** Review `src/tools/MessCardRenderer.ts` in the Tools subsystem pass to simplify its helpers and improve readability (date formatting deduplication with `Temporal.formatNaturalDate` is already complete).
