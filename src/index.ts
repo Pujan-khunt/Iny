@@ -11,7 +11,12 @@ import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemory
 import { DeepseekLLMAdapter } from "./adapters/outbound/llm/DeepseekLLMAdapter";
 import { PostgresDialogueTurnRepository } from "./adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
 import { PostgresUserIdentityAdapter } from "./adapters/outbound/user-identity/postgres/PostgresUserIdentityAdapter";
-import * as wa from "./adapters/outbound/whatsapp";
+import { PostgresBaileysSessionManager } from "./adapters/outbound/whatsapp/PostgresBaileysSessionManager";
+import { BaileysPairingManager } from "./adapters/outbound/whatsapp/BaileysPairingManager";
+import { BaileysConnectionManager } from "./adapters/outbound/whatsapp/BaileysConnectionManager";
+import { BaileysMessageSenderAdapter } from "./adapters/outbound/whatsapp/BaileysMessageSenderAdapter";
+import { BaileysMessageFeedbackAdapter } from "./adapters/outbound/whatsapp/BaileysMessageFeedbackAdapter";
+import { suppressLibsignalLogs } from "./adapters/outbound/whatsapp/suppressLibsignalLogs";
 import * as mess from "./adapters/outbound/mess/postgres";
 import { PostgresPromptRegistryAdapter } from "./adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
@@ -35,7 +40,7 @@ import { FoodIngestionWorker } from "./adapters/inbound/workers/FoodIngestionWor
 import { ApplicationLifecycle } from "./runtime/ApplicationLifecycle";
 
 const config = loadConfig();
-wa.suppressLibsignalLogs();
+suppressLibsignalLogs();
 const logger = PinoLoggerAdapter.createFromConfig(config),
 	logMod = (m: string) => logger.child({ module: m }),
 	registry = new InMemoryToolRegistry(logger);
@@ -80,11 +85,11 @@ const worker = new FoodIngestionWorker(
 	new QueryMessDetailsTool(messRepository, userIdentityAdapter),
 	new SetDefaultMessTool(userIdentityAdapter),
 ].forEach((t) => registry.register(t));
-const sessions = new wa.PostgresBaileysSessionManager(db, logger, "default"),
-	pairing = new wa.BaileysPairingManager(logger),
-	connection = new wa.BaileysConnectionManager(logger, pairing, sessions),
-	sender = new wa.BaileysMessageSenderAdapter(connection, logger),
-	feedback = new wa.BaileysMessageFeedbackAdapter(connection, logger);
+const sessions = new PostgresBaileysSessionManager(db, logger, "default"),
+	pairing = new BaileysPairingManager(logger),
+	connection = new BaileysConnectionManager(logger, pairing, sessions),
+	sender = new BaileysMessageSenderAdapter(connection),
+	feedback = new BaileysMessageFeedbackAdapter(connection);
 const loop = new AgentLoop(deepseekLLMAdapter, registry, promptRegistryAdapter, {
 	maxToolIterations: config.MAX_TOOL_ITERATIONS,
 });
@@ -157,6 +162,7 @@ const lifecycle = new ApplicationLifecycle({
 				await connection.start({
 					session,
 					botPhoneNumber: config.BOT_PHONE_NUMBER,
+					signal,
 				});
 			},
 		},

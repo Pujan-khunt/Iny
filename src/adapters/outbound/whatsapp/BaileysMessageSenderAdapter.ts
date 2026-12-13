@@ -1,28 +1,25 @@
-import { MessageSenderPort } from "../../../core/ports/MessageSenderPort";
-import { LoggerPort } from "../../../core/ports/LoggerPort";
-import { BaileysConnectionManager } from "./BaileysConnectionManager";
-
 /**
- * Outbound transport adapter implementing MessageSenderPort to transmit messages
- * over the active WhatsApp socket connection.
+ * Outbound WhatsApp adapter implementing `MessageSenderPort` over an active Baileys socket.
+ * Bubbles transport errors to the caller so use cases own delivery error logging.
  */
-export class BaileysMessageSenderAdapter implements MessageSenderPort {
-	constructor(
-		private connectionManager: BaileysConnectionManager,
-		private logger: LoggerPort,
-	) {}
+import type { MessageSenderPort } from "../../../core/ports/MessageSenderPort";
 
-	async sendMessage(userId: string, content: string): Promise<void> {
-		const socket = this.connectionManager.getSocket();
+export interface BaileysTextSocket {
+	sendMessage(jid: string, content: { text: string }): Promise<unknown>;
+}
+
+export interface BaileysTextSocketProvider {
+	getSocket(): BaileysTextSocket | null;
+}
+
+export class BaileysMessageSenderAdapter implements MessageSenderPort {
+	constructor(private readonly socketProvider: BaileysTextSocketProvider) {}
+
+	async sendMessage(replyTo: string, content: string): Promise<void> {
+		const socket = this.socketProvider.getSocket();
 		if (!socket) {
 			throw new Error("WhatsApp socket is not connected");
 		}
-
-		try {
-			await socket.sendMessage(userId, { text: content });
-		} catch (err) {
-			this.logger.error("Failed to send WhatsApp message", { error: err, recipientPnJid: userId });
-			throw err;
-		}
+		await socket.sendMessage(replyTo, { text: content });
 	}
 }

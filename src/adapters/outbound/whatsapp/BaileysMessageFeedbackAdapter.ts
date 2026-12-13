@@ -1,52 +1,33 @@
-import type { MessageFeedbackPort, TypingState } from "../../../core/ports/MessageFeedbackPort";
-import type { LoggerPort } from "../../../core/ports/LoggerPort";
-import { BaileysConnectionManager } from "./BaileysConnectionManager";
-
 /**
- * Outbound transport adapter implementing MessageFeedbackPort to deliver
- * interactive conversational feedback over the active WhatsApp socket connection.
+ * Outbound WhatsApp adapter implementing `MessageFeedbackPort` (read receipts, typing state,
+ * and message reactions) over an active Baileys socket.
+ * Bubbles transport errors so callers can treat auxiliary feedback as best-effort warnings.
  */
+import type { MessageFeedbackPort, TypingState } from "../../../core/ports/MessageFeedbackPort";
+
+export interface BaileysFeedbackSocket {
+	readMessages(keys: Array<{ remoteJid: string; id: string }>): Promise<void>;
+	sendPresenceUpdate(type: "composing" | "paused", toJid?: string): Promise<void>;
+	sendMessage(
+		jid: string,
+		content: { react: { text: string; key: { remoteJid: string; id: string } } },
+	): Promise<unknown>;
+}
+
+export interface BaileysFeedbackSocketProvider {
+	getSocket(): BaileysFeedbackSocket | null;
+}
+
 export class BaileysMessageFeedbackAdapter implements MessageFeedbackPort {
-	constructor(
-		private readonly connectionManager: BaileysConnectionManager,
-		private readonly logger: LoggerPort,
-	) {}
+	constructor(private readonly socketProvider: BaileysFeedbackSocketProvider) {}
 
 	async sendReadReceipt(replyTo: string, messageId: string): Promise<void> {
-		const socket = this.connectionManager.getSocket();
-		if (!socket) {
-			throw new Error("WhatsApp socket is not connected");
-		}
-
-		try {
-			await socket.readMessages([{ remoteJid: replyTo, id: messageId }]);
-		} catch (err) {
-			this.logger.error("Failed to send WhatsApp read receipt", {
-				error: err,
-				recipientPnJid: replyTo,
-				messageId,
-			});
-			throw err;
-		}
+		await this.requireSocket().readMessages([{ remoteJid: replyTo, id: messageId }]);
 	}
 
 	async sendTypingIndicator(replyTo: string, state: TypingState): Promise<void> {
-		const socket = this.connectionManager.getSocket();
-		if (!socket) {
-			throw new Error("WhatsApp socket is not connected");
-		}
-
 		const presence = state === "typing" ? "composing" : "paused";
-		try {
-			await socket.sendPresenceUpdate(presence, replyTo);
-		} catch (err) {
-			this.logger.error("Failed to send WhatsApp presence update", {
-				error: err,
-				recipientPnJid: replyTo,
-				presence,
-			});
-			throw err;
-		}
+		await this.requireSocket().sendPresenceUpdate(presence, replyTo);
 	}
 
 	async sendReaction(replyTo: string, messageId: string, reaction: string): Promise<void> {
@@ -57,31 +38,24 @@ export class BaileysMessageFeedbackAdapter implements MessageFeedbackPort {
 		await this.transmitReaction(replyTo, messageId, "");
 	}
 
+	private requireSocket(): BaileysFeedbackSocket {
+		const socket = this.socketProvider.getSocket();
+		if (!socket) {
+			throw new Error("WhatsApp socket is not connected");
+		}
+		return socket;
+	}
+
 	private async transmitReaction(
 		replyTo: string,
 		messageId: string,
 		reaction: string,
 	): Promise<void> {
-		const socket = this.connectionManager.getSocket();
-		if (!socket) {
-			throw new Error("WhatsApp socket is not connected");
-		}
-
-		try {
-			await socket.sendMessage(replyTo, {
-				react: {
-					text: reaction,
-					key: { remoteJid: replyTo, id: messageId },
-				},
-			});
-		} catch (err) {
-			this.logger.error("Failed to send WhatsApp reaction", {
-				error: err,
-				recipientPnJid: replyTo,
-				messageId,
-				reaction,
-			});
-			throw err;
-		}
+		await this.requireSocket().sendMessage(replyTo, {
+			react: {
+				text: reaction,
+				key: { remoteJid: replyTo, id: messageId },
+			},
+		});
 	}
 }

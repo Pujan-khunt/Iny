@@ -1,32 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { BaileysMessageSenderAdapter } from "../../../../src/adapters/outbound/whatsapp/BaileysMessageSenderAdapter";
-import { BaileysConnectionManager } from "../../../../src/adapters/outbound/whatsapp/BaileysConnectionManager";
-import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
+import {
+	BaileysMessageSenderAdapter,
+	type BaileysTextSocket,
+	type BaileysTextSocketProvider,
+} from "../../../../src/adapters/outbound/whatsapp/BaileysMessageSenderAdapter";
 
 describe("BaileysMessageSenderAdapter", () => {
-	let mockLogger: LoggerPort;
-	let mockSocket: { sendMessage: ReturnType<typeof vi.fn> };
-	let mockConnManager: BaileysConnectionManager;
+	let mockSocket: BaileysTextSocket;
+	let mockProvider: BaileysTextSocketProvider;
 
 	beforeEach(() => {
-		mockLogger = {
-			debug: vi.fn(),
-			info: vi.fn(),
-			warn: vi.fn(),
-			error: vi.fn(),
-			fatal: vi.fn(),
-			child: vi.fn().mockReturnThis(),
-		};
 		mockSocket = {
 			sendMessage: vi.fn().mockResolvedValue({}),
 		};
-		mockConnManager = {
+		mockProvider = {
 			getSocket: vi.fn().mockReturnValue(mockSocket),
-		} as unknown as BaileysConnectionManager;
+		};
 	});
 
 	it("should deliver text message via active socket", async () => {
-		const sender = new BaileysMessageSenderAdapter(mockConnManager, mockLogger);
+		const sender = new BaileysMessageSenderAdapter(mockProvider);
 
 		await sender.sendMessage("919876543210@s.whatsapp.net", "Hello user");
 
@@ -35,10 +28,9 @@ describe("BaileysMessageSenderAdapter", () => {
 		});
 	});
 
-	it("should throw an error when WhatsApp socket is not connected", async () => {
-		(mockConnManager.getSocket as any).mockReturnValue(null);
-
-		const sender = new BaileysMessageSenderAdapter(mockConnManager, mockLogger);
+	it("should throw when WhatsApp socket is not connected", async () => {
+		vi.mocked(mockProvider.getSocket).mockReturnValue(null);
+		const sender = new BaileysMessageSenderAdapter(mockProvider);
 
 		await expect(sender.sendMessage("919876543210@s.whatsapp.net", "Hello")).rejects.toThrow(
 			"WhatsApp socket is not connected",
@@ -46,18 +38,12 @@ describe("BaileysMessageSenderAdapter", () => {
 		expect(mockSocket.sendMessage).not.toHaveBeenCalled();
 	});
 
-	it("should log error and rethrow when socket.sendMessage fails", async () => {
-		const sendError = new Error("Transport write failure");
-		mockSocket.sendMessage.mockRejectedValue(sendError);
-
-		const sender = new BaileysMessageSenderAdapter(mockConnManager, mockLogger);
+	it("should rethrow transport failures from socket.sendMessage", async () => {
+		vi.mocked(mockSocket.sendMessage).mockRejectedValue(new Error("Transport write failure"));
+		const sender = new BaileysMessageSenderAdapter(mockProvider);
 
 		await expect(sender.sendMessage("919876543210@s.whatsapp.net", "Hello Iny")).rejects.toThrow(
 			"Transport write failure",
 		);
-		expect(mockLogger.error).toHaveBeenCalledWith("Failed to send WhatsApp message", {
-			error: sendError,
-			recipientPnJid: "919876543210@s.whatsapp.net",
-		});
 	});
 });
