@@ -13,8 +13,10 @@ import {
 	type MessAnnouncementRecord,
 } from "../../../../core/services/MessOverlayResolver";
 import type {
+	DishUpdatePayload,
+	LocationSplitPayload,
 	MealSwapPayload,
-	MessAnnouncementPayload,
+	TimingAdjustmentPayload,
 } from "../../../../core/entities/MessAnnouncement";
 import type { Database } from "../../databaseSchemas";
 import { messAnnouncements, messMeals } from "./schema";
@@ -32,16 +34,39 @@ function mapAnnouncementRow(row: typeof messAnnouncements.$inferSelect): MessAnn
 	if (typeof row.details !== "object" || row.details === null) {
 		throw new Error(`Invalid announcement JSONB details payload on row ${row.id}`);
 	}
-	return {
+	const base = {
 		id: row.id,
-		messageId: row.messageId,
 		mealDate: row.mealDate,
 		mealSlot: row.mealSlot,
 		vendor: row.vendor,
-		announcementType: row.announcementType,
-		details: row.details as MessAnnouncementPayload,
 		ingestedAt: row.ingestedAt,
 	};
+	switch (row.announcementType) {
+		case "location_split":
+			return {
+				...base,
+				announcementType: "location_split",
+				details: row.details as LocationSplitPayload,
+			};
+		case "timing_adjustment":
+			return {
+				...base,
+				announcementType: "timing_adjustment",
+				details: row.details as TimingAdjustmentPayload,
+			};
+		case "dish_update":
+			return {
+				...base,
+				announcementType: "dish_update",
+				details: row.details as DishUpdatePayload,
+			};
+		case "meal_swap":
+			return {
+				...base,
+				announcementType: "meal_swap",
+				details: row.details as MealSwapPayload,
+			};
+	}
 }
 
 export class PostgresMessRepository implements MessRepositoryPort {
@@ -129,15 +154,15 @@ export class PostgresMessRepository implements MessRepositoryPort {
 			if (announcement.announcementType !== "meal_swap") {
 				continue;
 			}
-			const details = announcement.details as MealSwapPayload;
-			const key = toPeerSlotKey(details.swappedWithDate, details.swappedWithSlot);
+			const { swappedWithDate, swappedWithSlot } = announcement.details;
+			const key = toPeerSlotKey(swappedWithDate, swappedWithSlot);
 			if (seenKeys.has(key)) {
 				continue;
 			}
 			seenKeys.add(key);
 			const pairPredicate = and(
-				eq(messMeals.mealDate, details.swappedWithDate),
-				eq(messMeals.mealSlot, details.swappedWithSlot),
+				eq(messMeals.mealDate, swappedWithDate),
+				eq(messMeals.mealSlot, swappedWithSlot),
 			);
 			if (pairPredicate) {
 				peerConditions.push(pairPredicate);

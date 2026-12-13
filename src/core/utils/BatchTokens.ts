@@ -4,6 +4,9 @@
  * shorthands (e.g. "2029 A,C", "Batch A & B of 2028"), and validates against active cohorts.
  */
 
+export const ALL_BATCHES_TOKEN = "ALL_BATCHES";
+export const ALL_OTHER_BATCHES_TOKEN = "ALL_OTHER_BATCHES";
+
 const VALID_BATCH_TOKENS: ReadonlySet<string> = new Set([
 	"2027",
 	"2028",
@@ -19,8 +22,8 @@ const VALID_BATCH_TOKENS: ReadonlySet<string> = new Set([
 	"2030 C",
 	"2030 D",
 	"2030 E",
-	"ALL_BATCHES",
-	"ALL_OTHER_BATCHES",
+	ALL_BATCHES_TOKEN,
+	ALL_OTHER_BATCHES_TOKEN,
 ]);
 
 const ADMISSION_TO_GRADUATION_YEAR: Readonly<Record<string, string>> = {
@@ -39,7 +42,7 @@ function toGraduationYear(year: string): string {
 
 function expandSingleToken(raw: string): string[] {
 	const trimmed = raw.trim();
-	if (trimmed === "" || trimmed === "ALL_BATCHES" || trimmed === "ALL_OTHER_BATCHES") {
+	if (trimmed === "" || trimmed === ALL_BATCHES_TOKEN || trimmed === ALL_OTHER_BATCHES_TOKEN) {
 		return [trimmed];
 	}
 
