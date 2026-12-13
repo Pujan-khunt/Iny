@@ -1,3 +1,7 @@
+/**
+ * Coordinates the Baileys WebSocket lifecycle: WA Web version negotiation, socket creation,
+ * credential saving, first-time pairing, disconnect recovery, and clean shutdown.
+ */
 import { Boom } from "@hapi/boom";
 import makeWASocket, {
 	DisconnectReason,
@@ -6,93 +10,67 @@ import makeWASocket, {
 	fetchLatestWaWebVersion,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { LoggerPort } from "../../../core/ports/LoggerPort";
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import { BaileysPairingManager } from "./BaileysPairingManager";
-import { BaileysSession, BaileysSessionManagerPort } from "./PostgresBaileysSessionManager";
+import type { BaileysSession, BaileysSessionManagerPort } from "./PostgresBaileysSessionManager";
 
-/**
- * Configuration options for initializing a Baileys WhatsApp connection.
- */
+const DEFAULT_RECONNECT_DELAY_MS = 3_000;
+
+export interface BaileysConnectionManagerOptions {
+	readonly reconnectDelayMs?: number;
+}
+
 export interface StartConnectionOptions {
-	/** Authenticated session state and credential management helpers. */
-	session: BaileysSession;
-	/** Primary bot phone number used to request pairing code when unregistered. */
-	botPhoneNumber: string;
+	readonly session: BaileysSession;
+	readonly botPhoneNumber: string;
+	readonly signal?: AbortSignal;
 }
 
-/**
- * Policy decision determining reconnection behavior and credential purge requirements on socket close.
- */
 export interface ConnectionCloseDecision {
-	/** True if the connection manager should schedule an automated reconnection attempt. */
-	shouldReconnect: boolean;
-	/** True if persisted session credentials are invalid/logged-out and must be deleted. */
-	purgeSession: boolean;
+	readonly shouldReconnect: boolean;
+	readonly purgeSession: boolean;
+	readonly delayMs?: number;
 }
 
-/**
- * Event subscriber callback signature for typed Baileys event notifications.
- */
 export type BaileysEventHandler<T extends keyof BaileysEventMap> = (
 	data: BaileysEventMap[T],
 ) => Promise<void> | void;
 
 interface SubscriberEntry {
-	original: unknown;
-	invoke: (data: unknown) => Promise<void> | void;
+	readonly original: unknown;
+	readonly invoke: (data: unknown) => Promise<void> | void;
 }
 
-/**
- * Coordinates Baileys WebSocket lifecycle, phone pairing, event dispatching,
- * and disconnect error recovery policies.
- */
 export class BaileysConnectionManager {
 	private socket: WASocket | null = null;
 	private isShuttingDown = false;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-	private subscribers = new Map<keyof BaileysEventMap, SubscriberEntry[]>();
+	private readonly subscribers = new Map<keyof BaileysEventMap, SubscriberEntry[]>();
+	private readonly reconnectDelayMs: number;
 
-	/**
-	 * @param logger Leveled structured logger port.
-	 * @param pairingManager Manager responsible for pairing code requests during onboarding.
-	 * @param sessionManager Port managing persistence and purging of WhatsApp auth state.
-	 */
 	constructor(
-		private logger: LoggerPort,
-		private pairingManager: BaileysPairingManager,
-		private sessionManager: BaileysSessionManagerPort,
-	) {}
+		private readonly logger: LoggerPort,
+		private readonly pairingManager: BaileysPairingManager,
+		private readonly sessionManager: BaileysSessionManagerPort,
+		options: BaileysConnectionManagerOptions = {},
+	) {
+		this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
+	}
 
-	/**
-	 * Checks whether an active WhatsApp socket connection exists.
-	 */
+	/** Returns `true` when an active socket reference is currently held. */
 	isConnected(): boolean {
 		return this.socket !== null;
 	}
 
-	/**
-	 * Directly sets or clears the active socket instance.
-	 */
-	setSocket(socket: WASocket | null): void {
-		this.socket = socket;
-	}
-
-	/**
-	 * Retrieves the active socket instance, or null if disconnected.
-	 */
+	/** Returns the active `WASocket`, or `null` when disconnected. */
 	getSocket(): WASocket | null {
 		return this.socket;
 	}
 
-	/**
-	 * Disconnects the active socket and cancels any pending reconnection attempts.
-	 */
+	/** Closes the active socket and cancels any pending reconnect timer. */
 	disconnect(): void {
 		this.isShuttingDown = true;
-		if (this.reconnectTimer) {
-			clearTimeout(this.reconnectTimer);
-			this.reconnectTimer = null;
-		}
+		this.clearReconnectTimer();
 		if (this.socket) {
 			this.socket.end(undefined);
 			this.socket = null;
@@ -100,12 +78,8 @@ export class BaileysConnectionManager {
 	}
 
 	/**
-	 * Subscribes to a specific Baileys event across current and future socket reconnections.
-	 * Handlers run with fault isolation via Promise.allSettled.
-	 *
-	 * @param event The Baileys event name to listen for.
-	 * @param handler Async or sync callback invoked when the event occurs.
-	 * @returns An unsubscription function.
+	 * Registers a listener for a Baileys event across current and future socket reconnects.
+	 * Returns an unsubscribe callback.
 	 */
 	subscribe<T extends keyof BaileysEventMap>(
 		event: T,
@@ -119,23 +93,23 @@ export class BaileysConnectionManager {
 		this.subscribers.set(event, current);
 
 		return () => {
-			const handlers = this.subscribers.get(event) ?? [];
-			this.subscribers.set(
-				event,
-				handlers.filter((h) => h.original !== handler),
-			);
+			const handlers = this.subscribers.get(event);
+			if (!handlers) return;
+			const remaining = handlers.filter((h) => h.original !== handler);
+			if (remaining.length === 0) {
+				this.subscribers.delete(event);
+			} else {
+				this.subscribers.set(event, remaining);
+			}
 		};
 	}
 
 	/**
-	 * Evaluates a socket disconnect error to decide whether to reconnect or purge credentials:
-	 * - 401 (loggedOut): Purges session credentials; does not reconnect.
-	 * - 400 (badSession): Corrupted session; does not reconnect without manual intervention.
-	 * - 515 (restartRequired): Server requests restart; reconnects immediately.
-	 * - Transient disconnects (network drop): Logs warning and triggers scheduled reconnection.
-	 *
-	 * @param lastDisconnectError The error received from Baileys connection.update.
-	 * @returns Policy decision with shouldReconnect and purgeSession flags.
+	 * Classifies a socket close error into reconnect and credential-purge policy:
+	 * - `loggedOut` (401): purge credentials and stop.
+	 * - `badSession` (500): halt without purging so corrupted state can be inspected.
+	 * - `restartRequired` (515): reconnect immediately (0ms delay).
+	 * - Other errors: reconnect after `reconnectDelayMs`.
 	 */
 	handleConnectionClose(lastDisconnectError: unknown): ConnectionCloseDecision {
 		const statusCode = (lastDisconnectError as Boom)?.output?.statusCode;
@@ -156,44 +130,60 @@ export class BaileysConnectionManager {
 
 		if (statusCode === DisconnectReason.restartRequired) {
 			this.logger.info("WhatsApp restart required by server. Reconnecting immediately.");
-			return { shouldReconnect: true, purgeSession: false };
+			return { shouldReconnect: true, purgeSession: false, delayMs: 0 };
 		}
 
 		this.logger.warn("WhatsApp connection closed. Attempting reconnect.", {
 			error: lastDisconnectError,
 			...(statusCode !== undefined ? { statusCode } : {}),
 		});
-		return { shouldReconnect: true, purgeSession: false };
+		return { shouldReconnect: true, purgeSession: false, delayMs: this.reconnectDelayMs };
 	}
 
 	/**
-	 * Starts the Baileys WebSocket connection and begins event processing.
-	 * Automatically coordinates pairing code generation, credential saving,
-	 * subscriber dispatching, and reconnection on unexpected disconnects.
-	 *
-	 * @param options Connection options including session state and bot phone number.
+	 * Negotiates the WA Web version, opens a `WASocket`, and wires credential persistence,
+	 * pairing, reconnect handling, and subscriber fan-out.
 	 */
 	async start(options: StartConnectionOptions): Promise<void> {
+		if (options.signal?.aborted) {
+			return;
+		}
+		this.clearReconnectTimer();
+		if (this.socket) {
+			this.socket.end(undefined);
+			this.socket = null;
+		}
 		this.isShuttingDown = false;
+
 		// Baileys ships a hardcoded WA Web revision that WhatsApp eventually rejects
 		// with 405 "Connection Failure"; fetch the live revision on every attempt.
-		const { version, isLatest, error } = await fetchLatestWaWebVersion();
+		const { version, isLatest, error } = await fetchLatestWaWebVersion(
+			options.signal ? { signal: options.signal } : undefined,
+		);
+		if (this.isShuttingDown || options.signal?.aborted) {
+			return;
+		}
 		if (!isLatest) {
 			this.logger.warn("Could not fetch latest WhatsApp Web version; using bundled default", {
 				error,
 			});
 		}
+
 		const sock = makeWASocket({
 			version,
 			auth: options.session.state,
+			// Silence Baileys' own noisy stdout Pino logger; lifecycle logs go through LoggerPort.
 			logger: pino({ level: "silent" }),
 		});
-
-		this.setSocket(sock);
+		this.socket = sock;
 
 		sock.ev.process(async (events) => {
 			if (events["creds.update"]) {
-				await options.session.saveCreds();
+				try {
+					await options.session.saveCreds();
+				} catch (err) {
+					this.logger.error("Failed to persist WhatsApp credentials", { error: err });
+				}
 			}
 
 			if (events["connection.update"]) {
@@ -206,43 +196,89 @@ export class BaileysConnectionManager {
 				if (connection === "open") {
 					this.logger.info("WhatsApp connection opened successfully");
 				} else if (connection === "close") {
-					this.setSocket(null);
-					if (this.isShuttingDown) {
-						this.logger.info("WhatsApp connection closed during shutdown");
-						return;
-					}
-					const decision = this.handleConnectionClose(lastDisconnect?.error);
-					if (decision.purgeSession) {
-						try {
-							await this.sessionManager.purgeSession();
-						} catch (err) {
-							this.logger.error("Failed to purge session credentials", { error: err });
-						}
-					}
-					if (decision.shouldReconnect) {
-						this.logger.info("Restarting in 3 seconds");
-						this.reconnectTimer = setTimeout(() => this.start(options), 3000);
-					}
+					await this.onSocketClose(sock, lastDisconnect?.error, options);
 				}
 			}
 
-			for (const [eventName, handlers] of this.subscribers.entries()) {
-				const eventData = events[eventName];
-				if (eventData && handlers.length > 0) {
-					const results = await Promise.allSettled(
-						handlers.map(async (entry) => entry.invoke(eventData)),
-					);
-
-					for (const result of results) {
-						if (result.status === "rejected") {
-							this.logger.error(`Handler failed for event "${String(eventName)}"`, {
-								error: result.reason,
-								eventName,
-							});
-						}
-					}
-				}
-			}
+			await this.dispatchToSubscribers(events);
 		});
+	}
+
+	private async onSocketClose(
+		sock: WASocket,
+		lastDisconnectError: unknown,
+		options: StartConnectionOptions,
+	): Promise<void> {
+		if (this.isShuttingDown) {
+			if (this.socket === sock) {
+				this.socket = null;
+			}
+			this.logger.info("WhatsApp connection closed during shutdown");
+			return;
+		}
+
+		// Ignore a delayed close from an older socket that was already replaced by start().
+		if (this.socket !== null && this.socket !== sock) {
+			return;
+		}
+		this.socket = null;
+
+		const decision = this.handleConnectionClose(lastDisconnectError);
+		if (decision.purgeSession) {
+			try {
+				await this.sessionManager.purgeSession();
+			} catch (err) {
+				this.logger.error("Failed to purge session credentials", { error: err });
+			}
+		}
+
+		if (decision.shouldReconnect && !this.isShuttingDown && !options.signal?.aborted) {
+			this.scheduleReconnect(options, decision.delayMs ?? this.reconnectDelayMs);
+		}
+	}
+
+	private scheduleReconnect(options: StartConnectionOptions, delayMs: number): void {
+		this.clearReconnectTimer();
+		this.logger.info("Scheduling WhatsApp reconnect", { delayMs });
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
+			if (this.isShuttingDown || options.signal?.aborted) {
+				return;
+			}
+			void this.start(options).catch((err) => {
+				this.logger.error("WhatsApp reconnect attempt failed", { error: err });
+				if (!this.isShuttingDown && !options.signal?.aborted) {
+					this.scheduleReconnect(options, this.reconnectDelayMs);
+				}
+			});
+		}, delayMs);
+	}
+
+	private clearReconnectTimer(): void {
+		if (this.reconnectTimer !== null) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
+	}
+
+	private async dispatchToSubscribers(events: Partial<BaileysEventMap>): Promise<void> {
+		for (const [eventName, handlers] of this.subscribers.entries()) {
+			const eventData = events[eventName];
+			if (!eventData || handlers.length === 0) {
+				continue;
+			}
+
+			const results = await Promise.allSettled(
+				handlers.map(async (entry) => entry.invoke(eventData)),
+			);
+			for (const result of results) {
+				if (result.status === "rejected") {
+					this.logger.error(`Handler failed for event "${String(eventName)}"`, {
+						error: result.reason,
+						eventName,
+					});
+				}
+			}
+		}
 	}
 }

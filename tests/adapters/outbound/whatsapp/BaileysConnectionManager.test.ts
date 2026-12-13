@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Boom } from "@hapi/boom";
-import makeWASocket, { DisconnectReason } from "@whiskeysockets/baileys";
-import { BaileysConnectionManager } from "../../../../src/adapters/outbound/whatsapp/BaileysConnectionManager";
+import makeWASocket, { DisconnectReason, fetchLatestWaWebVersion } from "@whiskeysockets/baileys";
+import {
+	BaileysConnectionManager,
+	type StartConnectionOptions,
+} from "../../../../src/adapters/outbound/whatsapp/BaileysConnectionManager";
 import { BaileysPairingManager } from "../../../../src/adapters/outbound/whatsapp/BaileysPairingManager";
-import { BaileysSessionManagerPort } from "../../../../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
-import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
+import type { BaileysSessionManagerPort } from "../../../../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
+import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 
 vi.mock("@whiskeysockets/baileys", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@whiskeysockets/baileys")>();
@@ -20,6 +23,40 @@ vi.mock("@whiskeysockets/baileys", async (importOriginal) => {
 	};
 });
 
+type ProcessHandler = (events: Record<string, unknown>) => Promise<void>;
+
+function createMockSocket(registered = false) {
+	let processHandler: ProcessHandler | null = null;
+	const socket = {
+		sendMessage: vi.fn().mockResolvedValue({}),
+		end: vi.fn(),
+		authState: { creds: { registered } },
+		ev: {
+			process: vi.fn().mockImplementation((handler: ProcessHandler) => {
+				processHandler = handler;
+			}),
+		},
+		getProcessHandler: (): ProcessHandler => {
+			if (!processHandler) {
+				throw new Error("sock.ev.process was not registered");
+			}
+			return processHandler;
+		},
+	};
+	return socket;
+}
+
+function makeOptions(overrides: Partial<StartConnectionOptions> = {}): StartConnectionOptions {
+	return {
+		session: {
+			state: { creds: { registered: true } as never, keys: {} as never },
+			saveCreds: vi.fn().mockResolvedValue(undefined),
+		},
+		botPhoneNumber: "919876543210",
+		...overrides,
+	};
+}
+
 describe("BaileysConnectionManager", () => {
 	let mockLogger: LoggerPort;
 	let mockPairingManager: BaileysPairingManager;
@@ -27,6 +64,10 @@ describe("BaileysConnectionManager", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		vi.mocked(fetchLatestWaWebVersion).mockResolvedValue({
+			version: [2, 3000, 1],
+			isLatest: true,
+		});
 		mockLogger = {
 			debug: vi.fn(),
 			info: vi.fn(),
@@ -42,48 +83,30 @@ describe("BaileysConnectionManager", () => {
 		};
 	});
 
-	describe("connection status", () => {
+	function createManager(reconnectDelayMs?: number): BaileysConnectionManager {
+		return new BaileysConnectionManager(
+			mockLogger,
+			mockPairingManager,
+			mockSessionManager,
+			reconnectDelayMs !== undefined ? { reconnectDelayMs } : undefined,
+		);
+	}
+
+	describe("connection status & disconnect", () => {
 		it("should report disconnected initially", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			expect(manager.isConnected()).toBe(false);
-		});
-
-		it("should report connected when a socket is set, and disconnected when cleared", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const mockSocket = {
-				sendMessage: vi.fn(),
-				ev: { on: vi.fn(), process: vi.fn() },
-			};
-
-			manager.setSocket(mockSocket as any);
-			expect(manager.isConnected()).toBe(true);
-			expect(manager.getSocket()).toBe(mockSocket);
-
-			manager.setSocket(null);
+			const manager = createManager();
 			expect(manager.isConnected()).toBe(false);
 			expect(manager.getSocket()).toBeNull();
 		});
 
-		it("should end socket and clear reference on disconnect()", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const mockSocket = {
-				end: vi.fn(),
-			};
+		it("should end socket and clear reference on disconnect()", async () => {
+			const mockSocket = createMockSocket();
+			vi.mocked(makeWASocket).mockReturnValue(mockSocket as never);
+			const manager = createManager();
 
-			manager.setSocket(mockSocket as any);
+			await manager.start(makeOptions());
 			expect(manager.isConnected()).toBe(true);
+			expect(manager.getSocket()).toBe(mockSocket);
 
 			manager.disconnect();
 
@@ -94,37 +117,27 @@ describe("BaileysConnectionManager", () => {
 	});
 
 	describe("handleConnectionClose", () => {
-		it("should recommend immediate reconnect on DisconnectReason.restartRequired (515)", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
+		it("should recommend immediate 0ms reconnect on DisconnectReason.restartRequired (515)", () => {
+			const manager = createManager();
 			const boomError = new Boom("Restart required", {
 				statusCode: DisconnectReason.restartRequired,
 			});
 
 			const result = manager.handleConnectionClose(boomError);
-			expect(result.shouldReconnect).toBe(true);
-			expect(result.purgeSession).toBe(false);
+			expect(result).toEqual({ shouldReconnect: true, purgeSession: false, delayMs: 0 });
 			expect(mockLogger.info).toHaveBeenCalledWith(
 				"WhatsApp restart required by server. Reconnecting immediately.",
 			);
 		});
 
-		it("should recommend reconnect on transient connectionClosed (428) or timedOut (408)", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
+		it("should recommend scheduled reconnect on transient connectionLost (408)", () => {
+			const manager = createManager(5_000);
 			const boomError = new Boom("Connection lost", {
 				statusCode: DisconnectReason.connectionLost,
 			});
 
 			const result = manager.handleConnectionClose(boomError);
-			expect(result.shouldReconnect).toBe(true);
-			expect(result.purgeSession).toBe(false);
+			expect(result).toEqual({ shouldReconnect: true, purgeSession: false, delayMs: 5_000 });
 			expect(mockLogger.warn).toHaveBeenCalledWith(
 				"WhatsApp connection closed. Attempting reconnect.",
 				{ error: boomError, statusCode: DisconnectReason.connectionLost },
@@ -132,724 +145,449 @@ describe("BaileysConnectionManager", () => {
 		});
 
 		it("should recommend session purge and NO reconnect on DisconnectReason.loggedOut (401)", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
+			const manager = createManager();
 			const boomError = new Boom("Device logged out", {
 				statusCode: DisconnectReason.loggedOut,
 			});
 
 			const result = manager.handleConnectionClose(boomError);
-			expect(result.shouldReconnect).toBe(false);
-			expect(result.purgeSession).toBe(true);
+			expect(result).toEqual({ shouldReconnect: false, purgeSession: true });
 			expect(mockLogger.fatal).toHaveBeenCalledWith(
 				"WhatsApp session was logged out by the device. Credential purge required.",
 			);
 		});
 
 		it("should log fatal error and abort reconnect without purge on DisconnectReason.badSession (500)", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
+			const manager = createManager();
 			const boomError = new Boom("Bad session", {
 				statusCode: DisconnectReason.badSession,
 			});
 
 			const result = manager.handleConnectionClose(boomError);
-			expect(result.shouldReconnect).toBe(false);
-			expect(result.purgeSession).toBe(false);
+			expect(result).toEqual({ shouldReconnect: false, purgeSession: false });
 			expect(mockLogger.fatal).toHaveBeenCalledWith(
 				"WhatsApp session corrupted or invalid (badSession). Manual restart required.",
 			);
 		});
 
-		it("should handle non-Boom or unknown errors by warning and recommending reconnect", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const genericError = new Error("Socket pipe broken");
-
-			const result = manager.handleConnectionClose(genericError);
-			expect(result.shouldReconnect).toBe(true);
-			expect(result.purgeSession).toBe(false);
-			expect(mockLogger.warn).toHaveBeenCalledWith(
-				"WhatsApp connection closed. Attempting reconnect.",
-				{ error: genericError },
-			);
-		});
-
-		it("should handle undefined disconnect error gracefully", () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-
-			const result = manager.handleConnectionClose(undefined);
-			expect(result.shouldReconnect).toBe(true);
-			expect(result.purgeSession).toBe(false);
-			expect(mockLogger.warn).toHaveBeenCalledWith(
-				"WhatsApp connection closed. Attempting reconnect.",
-				{ error: undefined },
-			);
-		});
+		it.each([new Error("Socket pipe broken"), undefined])(
+			"should warn and recommend reconnect for non-Boom or undefined error: %s",
+			(err) => {
+				const manager = createManager();
+				const result = manager.handleConnectionClose(err);
+				expect(result).toEqual({
+					shouldReconnect: true,
+					purgeSession: false,
+					delayMs: 3_000,
+				});
+				expect(mockLogger.warn).toHaveBeenCalledWith(
+					"WhatsApp connection closed. Attempting reconnect.",
+					{ error: err },
+				);
+			},
+		);
 	});
 
 	describe("start & socket lifecycle", () => {
-		let capturedProcessHandler: ((events: Record<string, any>) => Promise<void>) | null = null;
-		let mockSocket: any;
+		let mockSocket: ReturnType<typeof createMockSocket>;
 
 		beforeEach(() => {
-			capturedProcessHandler = null;
-			mockSocket = {
-				sendMessage: vi.fn().mockResolvedValue({}),
-				end: vi.fn(),
-				authState: {
-					creds: { registered: false },
-				},
-				ev: {
-					process: vi.fn().mockImplementation((handler) => {
-						capturedProcessHandler = handler;
-					}),
-				},
-			};
-			vi.mocked(makeWASocket).mockReturnValue(mockSocket);
+			mockSocket = createMockSocket();
+			vi.mocked(makeWASocket).mockReturnValue(mockSocket as never);
 		});
 
-		it("should initialize socket and set it as active", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const options = {
-				session: {
-					state: { creds: { registered: false } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
+		it("should initialize socket, pass WA Web version, and warn when version fetch falls back", async () => {
+			const versionError = { message: "fetch failed" };
+			vi.mocked(fetchLatestWaWebVersion).mockResolvedValueOnce({
+				version: [2, 3000, 0],
+				isLatest: false,
+				error: versionError,
+			});
+			const manager = createManager();
+			const options = makeOptions();
 
 			await manager.start(options);
 
+			expect(mockLogger.warn).toHaveBeenCalledWith(
+				"Could not fetch latest WhatsApp Web version; using bundled default",
+				{ error: versionError },
+			);
 			expect(makeWASocket).toHaveBeenCalledWith(
 				expect.objectContaining({
+					version: [2, 3000, 0],
 					auth: options.session.state,
 				}),
 			);
 			expect(manager.isConnected()).toBe(true);
 		});
 
-		it("should save credentials when creds.update event is emitted", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const saveCredsMock = vi.fn().mockResolvedValue(undefined);
-			const options = {
-				session: {
-					state: { creds: { registered: false } as any, keys: {} as any },
-					saveCreds: saveCredsMock,
-				},
-				botPhoneNumber: "919876543210",
-			};
+		it("should skip start immediately when AbortSignal is already aborted", async () => {
+			const controller = new AbortController();
+			controller.abort();
+			const manager = createManager();
 
-			await manager.start(options);
-			expect(capturedProcessHandler).not.toBeNull();
+			await manager.start(makeOptions({ signal: controller.signal }));
 
-			await capturedProcessHandler!({
-				"creds.update": true,
-			});
-
-			expect(saveCredsMock).toHaveBeenCalledTimes(1);
+			expect(fetchLatestWaWebVersion).not.toHaveBeenCalled();
+			expect(makeWASocket).not.toHaveBeenCalled();
+			expect(manager.isConnected()).toBe(false);
 		});
 
-		it("should initiate pairing when qr emitted and device is unregistered", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
+		it("should abort before creating socket if disconnect() is called during version fetch", async () => {
+			let resolveVersion!: (val: { version: [number, number, number]; isLatest: boolean }) => void;
+			vi.mocked(fetchLatestWaWebVersion).mockReturnValueOnce(
+				new Promise((resolve) => {
+					resolveVersion = resolve;
+				}),
 			);
+			const manager = createManager();
+
+			const startPromise = manager.start(makeOptions());
+			manager.disconnect();
+			resolveVersion({ version: [2, 3000, 1], isLatest: true });
+			await startPromise;
+
+			expect(makeWASocket).not.toHaveBeenCalled();
+			expect(manager.isConnected()).toBe(false);
+		});
+
+		it("should close previous socket when start() is called again and ignore stale socket close", async () => {
+			const firstSocket = createMockSocket();
+			const secondSocket = createMockSocket();
+			vi.mocked(makeWASocket)
+				.mockReturnValueOnce(firstSocket as never)
+				.mockReturnValueOnce(secondSocket as never);
+			const manager = createManager();
+
+			await manager.start(makeOptions());
+			await manager.start(makeOptions());
+
+			expect(firstSocket.end).toHaveBeenCalledWith(undefined);
+			expect(manager.getSocket()).toBe(secondSocket);
+
+			// Late close from replaced socket must not clobber active secondSocket
+			await firstSocket.getProcessHandler()({
+				"connection.update": {
+					connection: "close",
+					lastDisconnect: { error: new Error("stale") },
+				},
+			});
+
+			expect(manager.getSocket()).toBe(secondSocket);
+			expect(mockLogger.warn).not.toHaveBeenCalled();
+		});
+
+		it("should save credentials on creds.update and isolate saveCreds errors", async () => {
+			const manager = createManager();
+			const saveCreds = vi
+				.fn()
+				.mockResolvedValueOnce(undefined)
+				.mockRejectedValueOnce(new Error("DB write failed"));
+
+			await manager.start(
+				makeOptions({
+					session: {
+						state: { creds: { registered: true } as never, keys: {} as never },
+						saveCreds,
+					},
+				}),
+			);
+
+			await mockSocket.getProcessHandler()({ "creds.update": true });
+			expect(saveCreds).toHaveBeenCalledTimes(1);
+
+			await mockSocket.getProcessHandler()({ "creds.update": true });
+			expect(mockLogger.error).toHaveBeenCalledWith("Failed to persist WhatsApp credentials", {
+				error: expect.any(Error),
+			});
+		});
+
+		it("should initiate pairing on qr only when device is unregistered", async () => {
+			const manager = createManager();
 			const pairSpy = vi.spyOn(mockPairingManager, "pair").mockResolvedValue("ABC1-23XY");
 
-			const options = {
-				session: {
-					state: { creds: { registered: false } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-			await capturedProcessHandler!({
-				"connection.update": {
-					qr: "mock-qr-raw-data",
-				},
+			await manager.start(makeOptions());
+			await mockSocket.getProcessHandler()({
+				"connection.update": { qr: "mock-qr-raw-data" },
 			});
-
 			expect(pairSpy).toHaveBeenCalledWith(mockSocket, "919876543210");
-		});
 
-		it("should not initiate pairing when qr emitted but device is already registered", async () => {
+			pairSpy.mockClear();
 			mockSocket.authState.creds.registered = true;
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const pairSpy = vi.spyOn(mockPairingManager, "pair").mockResolvedValue(null);
-
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-			await capturedProcessHandler!({
-				"connection.update": {
-					qr: "mock-qr-raw-data",
-				},
+			await mockSocket.getProcessHandler()({
+				"connection.update": { qr: "mock-qr-raw-data" },
 			});
-
 			expect(pairSpy).not.toHaveBeenCalled();
 		});
 
 		it("should log info when connection opens", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
+			const manager = createManager();
+			await manager.start(makeOptions());
 
-			await manager.start(options);
-			await capturedProcessHandler!({
-				"connection.update": {
-					connection: "open",
-				},
+			await mockSocket.getProcessHandler()({
+				"connection.update": { connection: "open" },
 			});
 
 			expect(mockLogger.info).toHaveBeenCalledWith("WhatsApp connection opened successfully");
 		});
 
-		it("should clear socket and schedule reconnect on transient connection close", async () => {
+		it("should schedule reconnect after delay on transient close and retry if reconnect start rejects", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = new BaileysConnectionManager(
-					mockLogger,
-					mockPairingManager,
-					mockSessionManager,
-				);
+				const manager = createManager(3_000);
 				const startSpy = vi.spyOn(manager, "start");
-				const options = {
-					session: {
-						state: { creds: { registered: true } as any, keys: {} as any },
-						saveCreds: vi.fn().mockResolvedValue(undefined),
-					},
-					botPhoneNumber: "919876543210",
-				};
 
-				await manager.start(options);
-				expect(manager.isConnected()).toBe(true);
-
-				const boomError = new Boom("Connection lost", {
-					statusCode: DisconnectReason.connectionLost,
-				});
-
-				await capturedProcessHandler!({
+				await manager.start(makeOptions());
+				await mockSocket.getProcessHandler()({
 					"connection.update": {
 						connection: "close",
-						lastDisconnect: { error: boomError },
+						lastDisconnect: {
+							error: new Boom("Connection lost", {
+								statusCode: DisconnectReason.connectionLost,
+							}),
+						},
 					},
 				});
 
 				expect(manager.isConnected()).toBe(false);
-				expect(mockLogger.info).toHaveBeenCalledWith("Restarting in 3 seconds");
+				expect(mockLogger.info).toHaveBeenCalledWith("Scheduling WhatsApp reconnect", {
+					delayMs: 3_000,
+				});
 
-				// Advance timer to trigger reconnect
-				expect(startSpy).toHaveBeenCalledTimes(1);
-				vi.advanceTimersByTime(3000);
+				startSpy.mockRejectedValueOnce(new Error("Network unreachable"));
+				await vi.advanceTimersByTimeAsync(3_000);
+				expect(startSpy).toHaveBeenCalledTimes(2);
+				expect(mockLogger.error).toHaveBeenCalledWith("WhatsApp reconnect attempt failed", {
+					error: expect.any(Error),
+				});
+
+				await vi.advanceTimersByTimeAsync(3_000);
+				expect(startSpy).toHaveBeenCalledTimes(3);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("should schedule immediate 0ms reconnect on restartRequired (515)", async () => {
+			vi.useFakeTimers();
+			try {
+				const manager = createManager(3_000);
+				const startSpy = vi.spyOn(manager, "start");
+
+				await manager.start(makeOptions());
+				await mockSocket.getProcessHandler()({
+					"connection.update": {
+						connection: "close",
+						lastDisconnect: {
+							error: new Boom("Restart required", {
+								statusCode: DisconnectReason.restartRequired,
+							}),
+						},
+					},
+				});
+
+				expect(mockLogger.info).toHaveBeenCalledWith("Scheduling WhatsApp reconnect", {
+					delayMs: 0,
+				});
+				await vi.advanceTimersByTimeAsync(0);
 				expect(startSpy).toHaveBeenCalledTimes(2);
 			} finally {
 				vi.useRealTimers();
 			}
 		});
 
-		it("should clear socket and NOT reconnect on loggedOut connection close", async () => {
+		it("should purge session and NOT reconnect on loggedOut, logging purge failures", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = new BaileysConnectionManager(
-					mockLogger,
-					mockPairingManager,
-					mockSessionManager,
-				);
+				const manager = createManager();
 				const startSpy = vi.spyOn(manager, "start");
-				const options = {
-					session: {
-						state: { creds: { registered: true } as any, keys: {} as any },
-						saveCreds: vi.fn().mockResolvedValue(undefined),
-					},
-					botPhoneNumber: "919876543210",
-				};
+				const purgeSpy = vi.spyOn(mockSessionManager, "purgeSession");
 
-				await manager.start(options);
-				const boomError = new Boom("Device logged out", {
-					statusCode: DisconnectReason.loggedOut,
-				});
-
-				await capturedProcessHandler!({
+				await manager.start(makeOptions());
+				await mockSocket.getProcessHandler()({
 					"connection.update": {
 						connection: "close",
-						lastDisconnect: { error: boomError },
+						lastDisconnect: {
+							error: new Boom("Device logged out", { statusCode: DisconnectReason.loggedOut }),
+						},
 					},
 				});
 
 				expect(manager.isConnected()).toBe(false);
+				expect(purgeSpy).toHaveBeenCalledTimes(1);
 
-				vi.advanceTimersByTime(5000);
-				expect(startSpy).toHaveBeenCalledTimes(1); // not called again
+				await vi.advanceTimersByTimeAsync(5_000);
+				expect(startSpy).toHaveBeenCalledTimes(1);
+
+				// Verify purge failure is logged cleanly
+				const purgeError = new Error("Disk error");
+				purgeSpy.mockRejectedValueOnce(purgeError);
+				await manager.start(makeOptions());
+				await mockSocket.getProcessHandler()({
+					"connection.update": {
+						connection: "close",
+						lastDisconnect: {
+							error: new Boom("Device logged out", { statusCode: DisconnectReason.loggedOut }),
+						},
+					},
+				});
+				expect(mockLogger.error).toHaveBeenCalledWith("Failed to purge session credentials", {
+					error: purgeError,
+				});
 			} finally {
 				vi.useRealTimers();
 			}
 		});
 
-		it("should purge session credentials when purgeSession is true on loggedOut", async () => {
-			const purgeSpy = vi.spyOn(mockSessionManager, "purgeSession").mockResolvedValue(undefined);
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-			const boomError = new Boom("Device logged out", {
-				statusCode: DisconnectReason.loggedOut,
-			});
-
-			await capturedProcessHandler!({
-				"connection.update": {
-					connection: "close",
-					lastDisconnect: { error: boomError },
-				},
-			});
-
-			expect(purgeSpy).toHaveBeenCalledTimes(1);
-		});
-
-		it("should log error when session purge fails on loggedOut", async () => {
-			const purgeError = new Error("Disk error");
-			vi.spyOn(mockSessionManager, "purgeSession").mockRejectedValue(purgeError);
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-			const boomError = new Boom("Device logged out", {
-				statusCode: DisconnectReason.loggedOut,
-			});
-
-			await capturedProcessHandler!({
-				"connection.update": {
-					connection: "close",
-					lastDisconnect: { error: boomError },
-				},
-			});
-
-			expect(mockLogger.error).toHaveBeenCalledWith("Failed to purge session credentials", {
-				error: purgeError,
-			});
-		});
-
-		it("should clear socket and NOT reconnect or purge session on badSession connection close", async () => {
+		it("should NOT reconnect or purge session on badSession", async () => {
 			vi.useFakeTimers();
 			try {
-				const purgeSpy = vi.spyOn(mockSessionManager, "purgeSession").mockResolvedValue(undefined);
-				const manager = new BaileysConnectionManager(
-					mockLogger,
-					mockPairingManager,
-					mockSessionManager,
-				);
+				const manager = createManager();
 				const startSpy = vi.spyOn(manager, "start");
-				const options = {
-					session: {
-						state: { creds: { registered: true } as any, keys: {} as any },
-						saveCreds: vi.fn().mockResolvedValue(undefined),
-					},
-					botPhoneNumber: "919876543210",
-				};
 
-				await manager.start(options);
-				const boomError = new Boom("Bad session", {
-					statusCode: DisconnectReason.badSession,
-				});
-
-				await capturedProcessHandler!({
+				await manager.start(makeOptions());
+				await mockSocket.getProcessHandler()({
 					"connection.update": {
 						connection: "close",
-						lastDisconnect: { error: boomError },
+						lastDisconnect: {
+							error: new Boom("Bad session", { statusCode: DisconnectReason.badSession }),
+						},
 					},
 				});
 
 				expect(manager.isConnected()).toBe(false);
-				expect(purgeSpy).not.toHaveBeenCalled();
+				expect(mockSessionManager.purgeSession).not.toHaveBeenCalled();
 
-				vi.advanceTimersByTime(5000);
-				expect(startSpy).toHaveBeenCalledTimes(1); // not called again
+				await vi.advanceTimersByTimeAsync(5_000);
+				expect(startSpy).toHaveBeenCalledTimes(1);
 			} finally {
 				vi.useRealTimers();
 			}
 		});
 
-		it("should suppress reconnect attempts and log shutdown when closed after disconnect()", async () => {
+		it("should suppress reconnects when closed after disconnect() and cancel pending reconnect timers", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = new BaileysConnectionManager(
-					mockLogger,
-					mockPairingManager,
-					mockSessionManager,
-				);
+				const manager = createManager();
 				const startSpy = vi.spyOn(manager, "start");
-				const options = {
-					session: {
-						state: { creds: { registered: true } as any, keys: {} as any },
-						saveCreds: vi.fn().mockResolvedValue(undefined),
-					},
-					botPhoneNumber: "919876543210",
-				};
 
-				await manager.start(options);
+				await manager.start(makeOptions());
+				await mockSocket.getProcessHandler()({
+					"connection.update": {
+						connection: "close",
+						lastDisconnect: {
+							error: new Boom("Connection lost", {
+								statusCode: DisconnectReason.connectionLost,
+							}),
+						},
+					},
+				});
+
 				manager.disconnect();
 
-				await capturedProcessHandler!({
+				await mockSocket.getProcessHandler()({
 					"connection.update": {
 						connection: "close",
 						lastDisconnect: { error: new Error("Stream closed") },
 					},
 				});
-
 				expect(mockLogger.info).toHaveBeenCalledWith("WhatsApp connection closed during shutdown");
-				expect(mockLogger.warn).not.toHaveBeenCalledWith(
-					"WhatsApp connection closed. Attempting reconnect.",
-					expect.anything(),
-				);
 
-				vi.advanceTimersByTime(5000);
-				expect(startSpy).toHaveBeenCalledTimes(1); // not called again
+				await vi.advanceTimersByTimeAsync(5_000);
+				expect(startSpy).toHaveBeenCalledTimes(1);
 			} finally {
 				vi.useRealTimers();
 			}
 		});
+	});
 
-		it("should clear any pending reconnect timer when disconnect() is called", async () => {
-			vi.useFakeTimers();
-			try {
-				const manager = new BaileysConnectionManager(
-					mockLogger,
-					mockPairingManager,
-					mockSessionManager,
-				);
-				const startSpy = vi.spyOn(manager, "start");
-				const options = {
-					session: {
-						state: { creds: { registered: true } as any, keys: {} as any },
-						saveCreds: vi.fn().mockResolvedValue(undefined),
-					},
-					botPhoneNumber: "919876543210",
-				};
+	describe("event subscriptions & fault isolation", () => {
+		let mockSocket: ReturnType<typeof createMockSocket>;
 
-				await manager.start(options);
-
-				// Connection close with transient error triggers a reconnect in 3s
-				const boomError = new Boom("Connection lost", {
-					statusCode: DisconnectReason.connectionLost,
-				});
-				await capturedProcessHandler!({
-					"connection.update": {
-						connection: "close",
-						lastDisconnect: { error: boomError },
-					},
-				});
-
-				expect(mockLogger.info).toHaveBeenCalledWith("Restarting in 3 seconds");
-
-				// Disconnect called before 3s timer elapses
-				manager.disconnect();
-
-				vi.advanceTimersByTime(5000);
-				expect(startSpy).toHaveBeenCalledTimes(1); // not called again
-			} finally {
-				vi.useRealTimers();
-			}
+		beforeEach(() => {
+			mockSocket = createMockSocket(true);
+			vi.mocked(makeWASocket).mockReturnValue(mockSocket as never);
 		});
 
-		it("should dispatch events to subscribed handlers when sock.ev.process receives matching events", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const mockUpsertHandler = vi.fn().mockResolvedValue(undefined);
-			manager.subscribe("messages.upsert", mockUpsertHandler);
-
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-
-			const eventPayload = {
-				type: "notify" as const,
-				messages: [
-					{
-						key: { id: "msg-1", remoteJid: "919876543210@s.whatsapp.net", fromMe: false },
-						message: { conversation: "Hello" },
-					},
-				] as any,
-			};
-
-			await capturedProcessHandler!({
-				"messages.upsert": eventPayload,
-			});
-
-			expect(mockUpsertHandler).toHaveBeenCalledWith(eventPayload);
-		});
-
-		it("should unsubscribe handler when returned unsubscribe function is called", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const mockUpsertHandler = vi.fn().mockResolvedValue(undefined);
-			const unsubscribe = manager.subscribe("messages.upsert", mockUpsertHandler);
-
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-
-			unsubscribe();
-
-			await capturedProcessHandler!({
-				"messages.upsert": {
-					type: "notify" as const,
-					messages: [],
-				},
-			});
-
-			expect(mockUpsertHandler).not.toHaveBeenCalled();
-		});
-
-		it("should dispatch events to multiple subscribers for the same event", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
+		it("should dispatch events to subscribed handlers and support unsubscribe", async () => {
+			const manager = createManager();
 			const handler1 = vi.fn().mockResolvedValue(undefined);
 			const handler2 = vi.fn().mockResolvedValue(undefined);
-
-			manager.subscribe("messages.upsert", handler1);
+			const unsubscribe1 = manager.subscribe("messages.upsert", handler1);
 			manager.subscribe("messages.upsert", handler2);
 
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
+			await manager.start(makeOptions());
 
-			await manager.start(options);
-
-			const eventPayload = {
-				type: "notify" as const,
-				messages: [],
-			};
-
-			await capturedProcessHandler!({
-				"messages.upsert": eventPayload,
-			});
-
+			const eventPayload = { type: "notify" as const, messages: [] };
+			await mockSocket.getProcessHandler()({ "messages.upsert": eventPayload });
 			expect(handler1).toHaveBeenCalledWith(eventPayload);
+			expect(handler2).toHaveBeenCalledWith(eventPayload);
+
+			unsubscribe1();
+			handler1.mockClear();
+			handler2.mockClear();
+
+			await mockSocket.getProcessHandler()({ "messages.upsert": eventPayload });
+			expect(handler1).not.toHaveBeenCalled();
 			expect(handler2).toHaveBeenCalledWith(eventPayload);
 		});
 
 		it("should execute multiple handlers concurrently without blocking sibling handlers", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
+			const manager = createManager();
 			const executionOrder: string[] = [];
+			let resolveSlow!: () => void;
 
-			let resolveSlowHandler!: () => void;
-			const slowHandler = vi.fn().mockImplementation(async () => {
+			manager.subscribe("messages.upsert", async () => {
 				executionOrder.push("slow-start");
 				await new Promise<void>((resolve) => {
-					resolveSlowHandler = resolve;
+					resolveSlow = resolve;
 				});
 				executionOrder.push("slow-end");
 			});
-
-			const fastHandler = vi.fn().mockImplementation(async () => {
+			manager.subscribe("messages.upsert", async () => {
 				executionOrder.push("fast-start");
 				executionOrder.push("fast-end");
 			});
 
-			manager.subscribe("messages.upsert", slowHandler);
-			manager.subscribe("messages.upsert", fastHandler);
+			await manager.start(makeOptions());
 
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-
-			const eventPayload = {
-				type: "notify" as const,
-				messages: [],
-			};
-
-			const processPromise = capturedProcessHandler!({
-				"messages.upsert": eventPayload,
+			const pending = mockSocket.getProcessHandler()({
+				"messages.upsert": { type: "notify" as const, messages: [] },
 			});
-
-			// Both should have started and fastHandler should have completed even while slowHandler is still pending
-			expect(slowHandler).toHaveBeenCalledTimes(1);
-			expect(fastHandler).toHaveBeenCalledTimes(1);
 			expect(executionOrder).toEqual(["slow-start", "fast-start", "fast-end"]);
 
-			// Now resolve slow handler
-			resolveSlowHandler();
-			await processPromise;
-
+			resolveSlow();
+			await pending;
 			expect(executionOrder).toEqual(["slow-start", "fast-start", "fast-end", "slow-end"]);
 		});
 
-		it("should isolate errors so a rejected handler does not prevent sibling handlers from running and logs error", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
+		it("should isolate async rejections and synchronous throws across handlers", async () => {
+			const manager = createManager();
+			const asyncErr = new Error("Async handler crash");
+			const syncErr = new Error("Sync throw");
+			const succeeding = vi.fn().mockResolvedValue(undefined);
+
+			manager.subscribe("messages.upsert", vi.fn().mockRejectedValue(asyncErr));
+			manager.subscribe(
+				"messages.upsert",
+				vi.fn().mockImplementation(() => {
+					throw syncErr;
+				}),
 			);
-			const error = new Error("Handler crash");
-			const failingHandler = vi.fn().mockRejectedValue(error);
-			const succeedingHandler = vi.fn().mockResolvedValue(undefined);
+			manager.subscribe("messages.upsert", succeeding);
 
-			manager.subscribe("messages.upsert", failingHandler);
-			manager.subscribe("messages.upsert", succeedingHandler);
-
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-
-			const eventPayload = {
-				type: "notify" as const,
-				messages: [],
-			};
-
-			await capturedProcessHandler!({
-				"messages.upsert": eventPayload,
+			await manager.start(makeOptions());
+			await mockSocket.getProcessHandler()({
+				"messages.upsert": { type: "notify" as const, messages: [] },
 			});
 
-			expect(failingHandler).toHaveBeenCalledTimes(1);
-			expect(succeedingHandler).toHaveBeenCalledTimes(1);
+			expect(succeeding).toHaveBeenCalledTimes(1);
 			expect(mockLogger.error).toHaveBeenCalledWith('Handler failed for event "messages.upsert"', {
-				error,
+				error: asyncErr,
 				eventName: "messages.upsert",
 			});
-		});
-
-		it("should safely catch synchronous throws from handlers without crashing", async () => {
-			const manager = new BaileysConnectionManager(
-				mockLogger,
-				mockPairingManager,
-				mockSessionManager,
-			);
-			const syncError = new Error("Sync throw");
-			const throwingHandler = vi.fn().mockImplementation(() => {
-				throw syncError;
-			});
-			const siblingHandler = vi.fn().mockResolvedValue(undefined);
-
-			manager.subscribe("messages.upsert", throwingHandler);
-			manager.subscribe("messages.upsert", siblingHandler);
-
-			const options = {
-				session: {
-					state: { creds: { registered: true } as any, keys: {} as any },
-					saveCreds: vi.fn().mockResolvedValue(undefined),
-				},
-				botPhoneNumber: "919876543210",
-			};
-
-			await manager.start(options);
-
-			const eventPayload = {
-				type: "notify" as const,
-				messages: [],
-			};
-
-			await capturedProcessHandler!({
-				"messages.upsert": eventPayload,
-			});
-
-			expect(throwingHandler).toHaveBeenCalledTimes(1);
-			expect(siblingHandler).toHaveBeenCalledTimes(1);
 			expect(mockLogger.error).toHaveBeenCalledWith('Handler failed for event "messages.upsert"', {
-				error: syncError,
+				error: syncErr,
 				eventName: "messages.upsert",
 			});
 		});

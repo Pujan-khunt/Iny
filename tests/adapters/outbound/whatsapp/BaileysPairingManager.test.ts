@@ -68,6 +68,21 @@ describe("BaileysPairingManager", () => {
 			expect(mockLogger.debug).toHaveBeenCalledWith(expect.stringContaining("already registered"));
 		});
 
+		it("should throw when sanitized phone number has no digits", async () => {
+			const manager = new BaileysPairingManager(mockLogger);
+			const mockSock = {
+				requestPairingCode: vi.fn(),
+				authState: {
+					creds: { registered: false },
+				},
+			};
+
+			await expect(manager.pair(mockSock, "+++")).rejects.toThrow(
+				"Bot phone number must contain digits for WhatsApp pairing",
+			);
+			expect(mockSock.requestPairingCode).not.toHaveBeenCalled();
+		});
+
 		it("should log error and rethrow when sock.requestPairingCode fails", async () => {
 			const manager = new BaileysPairingManager(mockLogger);
 			const pairingError = new Error("Connection timed out");

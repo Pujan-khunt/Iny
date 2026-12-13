@@ -8,20 +8,20 @@
 let originalConsoleInfo: typeof console.info | null = null;
 let originalConsoleWarn: typeof console.warn | null = null;
 
-const SILENCED_INFO_PREFIXES = [
+const SILENCED_INFO_PREFIXES: readonly string[] = [
 	"Closing session:",
 	"Opening session:",
 	"Removing old closed session:",
 ];
 
-const SILENCED_WARN_PREFIXES = [
+const SILENCED_WARN_PREFIXES: readonly string[] = [
 	"Session already closed",
 	"Session already open",
 	"Closing open session in favor of incoming prekey bundle",
 	"Decrypted message with closed session.",
 ];
 
-function shouldSuppress(message: unknown, prefixes: string[]): boolean {
+function shouldSuppress(message: unknown, prefixes: readonly string[]): boolean {
 	if (typeof message !== "string") {
 		return false;
 	}
