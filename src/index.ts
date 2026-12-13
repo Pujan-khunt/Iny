@@ -15,7 +15,12 @@ import * as wa from "./adapters/outbound/whatsapp";
 import * as mess from "./adapters/outbound/mess/postgres";
 import { PostgresPromptRegistryAdapter } from "./adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
-import * as passes from "./core/services/pipelinePasses";
+import { MessPipelinePass0Classify } from "./core/services/mess-ingestion/MessPipelinePass0Classify";
+import { MessPipelinePass1Extract } from "./core/services/mess-ingestion/MessPipelinePass1Extract";
+import { MessPipelinePass2Verify } from "./core/services/mess-ingestion/MessPipelinePass2Verify";
+import { MessPipelinePass3Repair } from "./core/services/mess-ingestion/MessPipelinePass3Repair";
+import { MessPipelinePass4Gate } from "./core/services/mess-ingestion/MessPipelinePass4Gate";
+import { ModalityPreparer } from "./core/services/mess-ingestion/ModalityPreparer";
 import { AgentLoop } from "./core/services/AgentLoop";
 import { IngestMessMessage } from "./core/use-cases/IngestMessMessage";
 import { HandleIncomingUserMessage } from "./core/use-cases/HandleIncomingUserMessage";
@@ -52,16 +57,13 @@ const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
 	messIngestionRepository = new mess.PostgresMessIngestionRepository(db),
 	promptRegistryAdapter = new PostgresPromptRegistryAdapter(db),
 	userIdentityAdapter = new PostgresUserIdentityAdapter(db);
-const pList = [
-	new passes.ModalityPreparer(new PdfRasterizer(promisify(execFile))),
-	new passes.MessPipelinePass0Classify(deepseekLLMAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass1Extract(deepseekLLMAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass2Verify(deepseekLLMAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass3Repair(deepseekLLMAdapter, promptRegistryAdapter),
-	new passes.MessPipelinePass4Gate(),
-] as const;
 const ingestMessMessage = new IngestMessMessage(
-	...pList,
+	new ModalityPreparer(new PdfRasterizer(promisify(execFile))),
+	new MessPipelinePass0Classify(deepseekLLMAdapter, promptRegistryAdapter),
+	new MessPipelinePass1Extract(deepseekLLMAdapter, promptRegistryAdapter),
+	new MessPipelinePass2Verify(deepseekLLMAdapter, promptRegistryAdapter),
+	new MessPipelinePass3Repair(deepseekLLMAdapter, promptRegistryAdapter),
+	new MessPipelinePass4Gate(),
 	messIngestionRepository,
 	logMod("food-ingestion"),
 );

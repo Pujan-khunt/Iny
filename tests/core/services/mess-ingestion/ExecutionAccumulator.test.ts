@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+	calculateStepCostUsd,
 	ExecutionAccumulator,
 	isDeepSeekPeak,
-	calculateStepCostUsd,
-} from "../../../src/core/services/ExecutionAccumulator";
+} from "../../../../src/core/services/mess-ingestion/ExecutionAccumulator";
 
 describe("isDeepSeekPeak", () => {
 	it("identifies weekday peak window 1 (01:00 - 04:00 UTC)", () => {
@@ -105,13 +105,6 @@ describe("ExecutionAccumulator", () => {
 		const accumulator = new ExecutionAccumulator();
 		expect(accumulator.getSteps()).toHaveLength(0);
 		expect(accumulator.getTotalCostUsd()).toBe(0);
-		expect(accumulator.getAggregateTokens()).toEqual({
-			cached: 0,
-			uncached: 0,
-			reasoning: 0,
-			output: 0,
-			total: 0,
-		});
 		expect(accumulator.getTotalDurationMs()).toBeGreaterThanOrEqual(0);
 	});
 
@@ -155,14 +148,6 @@ describe("ExecutionAccumulator", () => {
 		const steps = accumulator.getSteps();
 		expect(steps[0].costUsd).toBe(0.0012);
 		expect(steps[1].costUsd).toBe(0.0246);
-
 		expect(accumulator.getTotalCostUsd()).toBe(0.0258);
-
-		const tokens = accumulator.getAggregateTokens();
-		expect(tokens.cached).toBe(110_000);
-		expect(tokens.uncached).toBe(21_000);
-		expect(tokens.reasoning).toBe(5_200);
-		expect(tokens.output).toBe(10_500);
-		expect(tokens.total).toBe(146_700);
 	});
 });

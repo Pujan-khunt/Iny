@@ -28,12 +28,12 @@ import type {
 	JsonLLMResponse,
 } from "../../src/core/ports/JsonLLMPort";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
-import { MessPipelinePass0Classify } from "../../src/core/services/MessPipelinePass0Classify";
-import { MessPipelinePass1Extract } from "../../src/core/services/MessPipelinePass1Extract";
-import { MessPipelinePass2Verify } from "../../src/core/services/MessPipelinePass2Verify";
-import { MessPipelinePass3Repair } from "../../src/core/services/MessPipelinePass3Repair";
-import { MessPipelinePass4Gate } from "../../src/core/services/MessPipelinePass4Gate";
-import { ModalityPreparer } from "../../src/core/services/ModalityPreparer";
+import { MessPipelinePass0Classify } from "../../src/core/services/mess-ingestion/MessPipelinePass0Classify";
+import { MessPipelinePass1Extract } from "../../src/core/services/mess-ingestion/MessPipelinePass1Extract";
+import { MessPipelinePass2Verify } from "../../src/core/services/mess-ingestion/MessPipelinePass2Verify";
+import { MessPipelinePass3Repair } from "../../src/core/services/mess-ingestion/MessPipelinePass3Repair";
+import { MessPipelinePass4Gate } from "../../src/core/services/mess-ingestion/MessPipelinePass4Gate";
+import { ModalityPreparer } from "../../src/core/services/mess-ingestion/ModalityPreparer";
 import { IngestMessMessage } from "../../src/core/use-cases/IngestMessMessage";
 import { createPostgresTestDb } from "../helpers/postgresTestDb";
 
@@ -198,8 +198,6 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 				expect(params.systemPrompt).toContain("Iny Food Ingestion Menu Extractor");
 				return createStructuredResponse({
 					vendor: "cheftalk_regular",
-					weekStartDate: "2026-09-13",
-					weekEndDate: "2026-09-19",
 					slots,
 				});
 			}

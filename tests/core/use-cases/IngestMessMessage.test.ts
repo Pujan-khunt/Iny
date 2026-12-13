@@ -1,15 +1,21 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { IngestMessMessage } from "../../../src/core/use-cases/IngestMessMessage";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessInboxJob, TextMessInboxJob } from "../../../src/core/entities/MessInboxJob";
-import type { PipelineContext } from "../../../src/core/services/PipelineContext";
-import type { ModalityPreparer } from "../../../src/core/services/ModalityPreparer";
-import type { MessPipelinePass0Classify } from "../../../src/core/services/MessPipelinePass0Classify";
-import type { MessPipelinePass1Extract } from "../../../src/core/services/MessPipelinePass1Extract";
-import type { MessPipelinePass2Verify } from "../../../src/core/services/MessPipelinePass2Verify";
-import type { MessPipelinePass3Repair } from "../../../src/core/services/MessPipelinePass3Repair";
-import type { MessPipelinePass4Gate } from "../../../src/core/services/MessPipelinePass4Gate";
-import type { MessIngestionRepositoryPort } from "../../../src/core/ports/MessIngestionRepositoryPort";
 import type { LoggerPort } from "../../../src/core/ports/LoggerPort";
+import type { MessIngestionRepositoryPort } from "../../../src/core/ports/MessIngestionRepositoryPort";
+import type { ExtractedPayload } from "../../../src/core/services/mess-ingestion/MessExtraction";
+import type { MessPipelinePass0Classify } from "../../../src/core/services/mess-ingestion/MessPipelinePass0Classify";
+import type { MessPipelinePass1Extract } from "../../../src/core/services/mess-ingestion/MessPipelinePass1Extract";
+import type { MessPipelinePass2Verify } from "../../../src/core/services/mess-ingestion/MessPipelinePass2Verify";
+import type { MessPipelinePass3Repair } from "../../../src/core/services/mess-ingestion/MessPipelinePass3Repair";
+import type {
+	MessPipelinePass4Gate,
+	ValidatedPayload,
+} from "../../../src/core/services/mess-ingestion/MessPipelinePass4Gate";
+import type {
+	ModalityPreparer,
+	PreparedMedia,
+} from "../../../src/core/services/mess-ingestion/ModalityPreparer";
+import { IngestMessMessage } from "../../../src/core/use-cases/IngestMessMessage";
 
 function createJob(overrides: Partial<TextMessInboxJob> = {}): MessInboxJob {
 	return {
@@ -21,6 +27,58 @@ function createJob(overrides: Partial<TextMessInboxJob> = {}): MessInboxJob {
 		...overrides,
 	};
 }
+
+const SAMPLE_MEDIA: PreparedMedia = {
+	textBody: "Mess update text",
+	rasterizedPages: [],
+	extractedPdfText: null,
+};
+
+const SAMPLE_MENU_EXTRACTED: ExtractedPayload = {
+	kind: "menu",
+	data: {
+		vendor: "cheftalk_regular",
+		slots: [{ mealDate: "2026-11-20", mealSlot: "lunch", items: ["Dal", "Rice"] }],
+	},
+};
+
+const SAMPLE_MENU_VALIDATED: ValidatedPayload = {
+	kind: "menu",
+	meals: [
+		{
+			mealDate: "2026-11-20",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			items: ["Dal", "Rice"],
+		},
+	],
+};
+
+const SAMPLE_ANN_EXTRACTED: ExtractedPayload = {
+	kind: "announcement",
+	data: [
+		{
+			announcementType: "dish_update",
+			mealDate: "2026-11-20",
+			mealSlot: "lunch",
+			vendor: null,
+			details: { changeType: "addition", addedItem: "Payasam" },
+		},
+	],
+};
+
+const SAMPLE_ANN_VALIDATED: ValidatedPayload = {
+	kind: "announcement",
+	announcements: [
+		{
+			announcementType: "dish_update",
+			mealDate: "2026-11-20",
+			mealSlot: "lunch",
+			vendor: null,
+			details: { changeType: "addition", addedItem: "Payasam" },
+		},
+	],
+};
 
 describe("IngestMessMessage", () => {
 	let mockPreparer: ModalityPreparer;
@@ -35,50 +93,31 @@ describe("IngestMessMessage", () => {
 
 	beforeEach(() => {
 		mockPreparer = {
-			prepare: vi.fn().mockResolvedValue(undefined),
+			prepare: vi.fn().mockResolvedValue(SAMPLE_MEDIA),
 		} as unknown as ModalityPreparer;
 
 		mockPass0 = {
-			execute: vi.fn().mockImplementation(async (ctx: PipelineContext) => {
-				ctx.classification = "menu";
-			}),
+			classify: vi.fn().mockResolvedValue("menu"),
 		} as unknown as MessPipelinePass0Classify;
 
 		mockPass1 = {
-			execute: vi.fn().mockImplementation(async (ctx: PipelineContext) => {
-				if (ctx.classification === "menu") {
-					ctx.extractedMenu = {
-						vendor: "cheftalk_regular",
-						slots: [{ mealDate: "2026-11-20", mealSlot: "lunch", items: ["Dal", "Rice"] }],
-					};
-				} else if (ctx.classification === "announcement") {
-					ctx.extractedAnnouncements = {
-						announcements: [
-							{
-								announcementType: "dish_update",
-								mealDate: "2026-11-20",
-								mealSlot: "lunch",
-								vendor: null,
-								details: { changeType: "addition", addedItem: "Payasam" },
-							},
-						],
-					};
-				}
-			}),
+			extract: vi.fn().mockResolvedValue(SAMPLE_MENU_EXTRACTED),
 		} as unknown as MessPipelinePass1Extract;
 
 		mockPass2 = {
-			execute: vi.fn().mockImplementation(async (ctx: PipelineContext) => {
-				ctx.verificationStatus = "no_issues";
+			verify: vi.fn().mockResolvedValue({
+				status: "no_issues",
+				summary: "OK",
+				discrepancies: [],
 			}),
 		} as unknown as MessPipelinePass2Verify;
 
 		mockPass3 = {
-			execute: vi.fn().mockResolvedValue(undefined),
+			repair: vi.fn().mockResolvedValue(SAMPLE_MENU_EXTRACTED),
 		} as unknown as MessPipelinePass3Repair;
 
 		mockPass4 = {
-			execute: vi.fn(),
+			validate: vi.fn().mockReturnValue(SAMPLE_MENU_VALIDATED),
 		} as unknown as MessPipelinePass4Gate;
 
 		mockRepository = {
@@ -123,59 +162,49 @@ describe("IngestMessMessage", () => {
 
 		await useCase.execute(job);
 
-		expect(mockPreparer.prepare).toHaveBeenCalledTimes(1);
-		expect(mockPass0.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass1.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass3.execute).not.toHaveBeenCalled();
-		expect(mockPass4.execute).toHaveBeenCalledTimes(1);
-		expect(mockRepository.recordOutcome).toHaveBeenCalledTimes(1);
+		expect(mockPreparer.prepare).toHaveBeenCalledWith(job, undefined);
+		expect(mockPass0.classify).toHaveBeenCalledTimes(1);
+		expect(mockPass1.extract).toHaveBeenCalledWith(
+			job.sentAt,
+			SAMPLE_MEDIA,
+			"menu",
+			expect.any(Object),
+			undefined,
+		);
+		expect(mockPass2.verify).toHaveBeenCalledTimes(1);
+		expect(mockPass3.repair).not.toHaveBeenCalled();
+		expect(mockPass4.validate).toHaveBeenCalledWith(job.sentAt, SAMPLE_MENU_EXTRACTED);
 		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
 			expect.objectContaining({
 				kind: "accepted_menu",
 				messageId: "wamid-test-123",
-				meals: [expect.objectContaining({ vendor: "cheftalk_regular" })],
+				meals: SAMPLE_MENU_VALIDATED.meals,
 			}),
 		);
 	});
 
 	it("executes happy path announcement admission and records accepted_announcements outcome", async () => {
-		vi.mocked(mockPass0.execute).mockImplementation(async (ctx: PipelineContext) => {
-			ctx.classification = "announcement";
-		});
+		vi.mocked(mockPass0.classify).mockResolvedValue("announcement");
+		vi.mocked(mockPass1.extract).mockResolvedValue(SAMPLE_ANN_EXTRACTED);
+		vi.mocked(mockPass4.validate).mockReturnValue(SAMPLE_ANN_VALIDATED);
 
-		const useCase = createUseCase();
-		const job = createJob();
+		await createUseCase().execute(createJob());
 
-		await useCase.execute(job);
-
-		expect(mockPreparer.prepare).toHaveBeenCalledTimes(1);
-		expect(mockPass0.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass1.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass3.execute).not.toHaveBeenCalled();
-		expect(mockPass4.execute).toHaveBeenCalledTimes(1);
-		expect(mockRepository.recordOutcome).toHaveBeenCalledTimes(1);
+		expect(mockPass3.repair).not.toHaveBeenCalled();
 		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
 			expect.objectContaining({
 				kind: "accepted_announcements",
 				messageId: "wamid-test-123",
+				announcements: SAMPLE_ANN_VALIDATED.announcements,
 			}),
 		);
 	});
 
 	it("fast-exits and records rejected outcome when Pass 0 classifies as unsupported noise", async () => {
-		vi.mocked(mockPass0.execute).mockImplementation(async (ctx: PipelineContext) => {
-			ctx.classification = "unsupported";
-		});
+		vi.mocked(mockPass0.classify).mockResolvedValue("unsupported");
 
-		const useCase = createUseCase();
-		const job = createJob();
+		await createUseCase().execute(createJob());
 
-		await useCase.execute(job);
-
-		expect(mockPreparer.prepare).toHaveBeenCalledTimes(1);
-		expect(mockPass0.execute).toHaveBeenCalledTimes(1);
 		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
 			expect.objectContaining({
 				kind: "rejected",
@@ -184,44 +213,58 @@ describe("IngestMessMessage", () => {
 				audit: expect.objectContaining({ classification: "unsupported" }),
 			}),
 		);
-		expect(mockPass1.execute).not.toHaveBeenCalled();
-		expect(mockPass2.execute).not.toHaveBeenCalled();
-		expect(mockPass3.execute).not.toHaveBeenCalled();
-		expect(mockPass4.execute).not.toHaveBeenCalled();
+		expect(mockPass1.extract).not.toHaveBeenCalled();
+		expect(mockPass2.verify).not.toHaveBeenCalled();
+		expect(mockPass3.repair).not.toHaveBeenCalled();
+		expect(mockPass4.validate).not.toHaveBeenCalled();
 	});
 
-	it("triggers Pass 3 repair when Pass 2 status is repair_required", async () => {
-		vi.mocked(mockPass2.execute).mockImplementation(async (ctx: PipelineContext) => {
-			ctx.verificationStatus = "repair_required";
+	it("triggers Pass 3 repair when Pass 2 status is repair_required and passes repaired draft to Pass 4", async () => {
+		const discrepancies = [
+			{ field: "slots[0].items", issueType: "omission" as const, observation: "Missing Tea" },
+		];
+		const repairedPayload: ExtractedPayload = {
+			kind: "menu",
+			data: {
+				vendor: "cheftalk_regular",
+				slots: [{ mealDate: "2026-11-20", mealSlot: "lunch", items: ["Dal", "Rice", "Tea"] }],
+			},
+		};
+		vi.mocked(mockPass2.verify).mockResolvedValue({
+			status: "repair_required",
+			summary: "Missing Tea",
+			discrepancies,
 		});
+		vi.mocked(mockPass3.repair).mockResolvedValue(repairedPayload);
 
-		const useCase = createUseCase();
 		const job = createJob();
+		await createUseCase().execute(job);
 
-		await useCase.execute(job);
-
-		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass3.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass4.execute).toHaveBeenCalledTimes(1);
+		expect(mockPass3.repair).toHaveBeenCalledWith(
+			job.sentAt,
+			SAMPLE_MEDIA,
+			SAMPLE_MENU_EXTRACTED,
+			discrepancies,
+			expect.any(Object),
+			undefined,
+		);
+		expect(mockPass4.validate).toHaveBeenCalledWith(job.sentAt, repairedPayload);
 		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
 			expect.objectContaining({ kind: "accepted_menu" }),
 		);
 	});
 
 	it("aborts without repair when Pass 2 status is unfixable", async () => {
-		vi.mocked(mockPass2.execute).mockImplementation(async (ctx: PipelineContext) => {
-			ctx.verificationStatus = "unfixable";
-			ctx.verificationSummary = "Illegible source image with corrupted dishes";
+		vi.mocked(mockPass2.verify).mockResolvedValue({
+			status: "unfixable",
+			summary: "Illegible source image with corrupted dishes",
+			discrepancies: [],
 		});
 
-		const useCase = createUseCase();
-		const job = createJob();
+		await createUseCase().execute(createJob());
 
-		await useCase.execute(job);
-
-		expect(mockPass2.execute).toHaveBeenCalledTimes(1);
-		expect(mockPass3.execute).not.toHaveBeenCalled();
-		expect(mockPass4.execute).not.toHaveBeenCalled();
+		expect(mockPass3.repair).not.toHaveBeenCalled();
+		expect(mockPass4.validate).not.toHaveBeenCalled();
 		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
 			expect.objectContaining({
 				kind: "failed",
@@ -232,7 +275,7 @@ describe("IngestMessMessage", () => {
 		);
 	});
 
-	it("routes deadline aborts through retry/failure handler so jobs never stay stuck processing", async () => {
+	it("routes deadline aborts through retry/failure handler with accurate terminalPhase", async () => {
 		const controller = new AbortController();
 		controller.abort(new Error("Food ingestion deadline exceeded"));
 
@@ -240,9 +283,7 @@ describe("IngestMessMessage", () => {
 		vi.mocked(mockPreparer.prepare).mockRejectedValueOnce(abortError);
 
 		const useCase = createUseCase();
-		const job = createJob({ attemptCount: 1 });
-
-		await useCase.execute(job, controller.signal);
+		await useCase.execute(createJob({ attemptCount: 1 }), controller.signal);
 
 		expect(mockChildLogger.warn).toHaveBeenCalledWith(
 			"Pipeline execution timed out / aborted; routing to retry/failure handler",
@@ -260,20 +301,18 @@ describe("IngestMessMessage", () => {
 			expect.objectContaining({
 				kind: "failed",
 				messageId: "wamid-test-123",
-				terminalPhase: "gate",
+				terminalPhase: "classify",
 				errorReason: "Aborted",
 			}),
 		);
 	});
 
-	it("retries job on transient error when attemptCount < 3", async () => {
+	it("retries on transient error when attemptCount < 3 and records exact failing phase when attemptCount >= 3", async () => {
 		const transientError = new Error("DeepSeek timeout");
-		vi.mocked(mockPass1.execute).mockRejectedValue(transientError);
+		vi.mocked(mockPass1.extract).mockRejectedValueOnce(transientError);
 
 		const useCase = createUseCase();
-		const job = createJob({ attemptCount: 1 });
-
-		await useCase.execute(job);
+		await useCase.execute(createJob({ attemptCount: 1 }));
 
 		expect(mockChildLogger.error).toHaveBeenCalledWith(
 			"Pipeline execution encountered unexpected error",
@@ -284,27 +323,30 @@ describe("IngestMessMessage", () => {
 			messageId: "wamid-test-123",
 			attemptCount: 1,
 		});
-	});
 
-	it("records terminal failure on error when attemptCount >= 3", async () => {
-		const fatalError = new Error("Database connection permanently failed");
-		vi.mocked(mockPass1.execute).mockRejectedValue(fatalError);
+		const fatalError = new Error("Extraction schema mismatch");
+		vi.mocked(mockPass1.extract).mockRejectedValueOnce(fatalError);
+		await useCase.execute(createJob({ attemptCount: 3 }));
 
-		const useCase = createUseCase();
-		const job = createJob({ attemptCount: 3 });
-
-		await useCase.execute(job);
-
-		expect(mockChildLogger.error).toHaveBeenCalledWith(
-			"Pipeline execution encountered unexpected error",
-			{ error: fatalError },
-		);
-		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+		expect(mockRepository.recordOutcome).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				kind: "failed",
 				messageId: "wamid-test-123",
+				terminalPhase: "extract",
+				errorReason: "Extraction schema mismatch",
+				audit: expect.objectContaining({ classification: "menu" }),
+			}),
+		);
+
+		vi.mocked(mockPass4.validate).mockImplementationOnce(() => {
+			throw new Error("Outside date window");
+		});
+		await useCase.execute(createJob({ attemptCount: 3 }));
+		expect(mockRepository.recordOutcome).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				kind: "failed",
 				terminalPhase: "gate",
-				errorReason: "Database connection permanently failed",
+				errorReason: "Outside date window",
 			}),
 		);
 	});
