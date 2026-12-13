@@ -1,23 +1,28 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { BaseTool } from "../../src/tools/BaseTool";
-import type { ToolResult } from "../../src/core/ports/ToolRegistryPort";
+import type { ToolExecutionContext, ToolResult } from "../../src/core/ports/ToolRegistryPort";
 
 const testSchema = z.object({
 	query: z.string().min(1),
-	count: z.number().optional(),
+	limit: z.number().default(5),
 });
 
 class ConcreteTestTool extends BaseTool<typeof testSchema> {
 	readonly name = "test_tool";
 	readonly description = "A test tool implementation";
 	protected readonly schema = testSchema;
+	readonly runSpy = vi.fn<(args: z.infer<typeof testSchema>, ctx: ToolExecutionContext) => void>();
 
 	constructor(private isTerminal = false) {
 		super();
 	}
 
-	protected async run(args: z.infer<typeof testSchema>): Promise<ToolResult> {
+	protected async run(
+		args: z.infer<typeof testSchema>,
+		context: ToolExecutionContext,
+	): Promise<ToolResult> {
+		this.runSpy(args, context);
 		return {
 			content: `Result for query: ${args.query}`,
 			isTerminal: this.isTerminal,
@@ -26,32 +31,32 @@ class ConcreteTestTool extends BaseTool<typeof testSchema> {
 }
 
 describe("BaseTool", () => {
-	it("exposes definition with JSON schema matching Zod schema", () => {
+	it("exposes and caches definition with JSON schema matching Zod schema", () => {
 		const tool = new ConcreteTestTool();
-		expect(tool.name).toBe("test_tool");
-		expect(tool.description).toBe("A test tool implementation");
-
 		const def = tool.definition;
+
 		expect(def.name).toBe("test_tool");
 		expect(def.description).toBe("A test tool implementation");
-		expect(def.schema).toBeDefined();
 		expect(def.schema).toHaveProperty("type", "object");
+		expect(tool.definition).toBe(def);
 	});
 
-	it("validates arguments and executes abstract run() returning ToolResult", async () => {
+	it("forwards validated, defaulted args and context to run() and returns ToolResult", async () => {
 		const tool = new ConcreteTestTool(true);
-		const result = await tool.execute({ query: "hello" }, { userId: 1 });
+		const result = await tool.execute({ query: "hello" }, { userId: 42 });
 
+		expect(tool.runSpy).toHaveBeenCalledWith({ query: "hello", limit: 5 }, { userId: 42 });
 		expect(result).toEqual({
 			content: "Result for query: hello",
 			isTerminal: true,
 		});
 	});
 
-	it("returns non-terminal error ToolResult when schema validation fails", async () => {
+	it("returns non-terminal error ToolResult and skips run() when schema validation fails", async () => {
 		const tool = new ConcreteTestTool();
 		const result = await tool.execute({}, { userId: 1 });
 
+		expect(tool.runSpy).not.toHaveBeenCalled();
 		expect(result.isTerminal).toBe(false);
 		expect(result.content).toContain("Error: Invalid tool arguments");
 	});

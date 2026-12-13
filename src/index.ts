@@ -20,7 +20,9 @@ import { AgentLoop } from "./core/services/AgentLoop";
 import { IngestMessMessage } from "./core/use-cases/IngestMessMessage";
 import { HandleIncomingUserMessage } from "./core/use-cases/HandleIncomingUserMessage";
 import { ConversationContextLoader } from "./core/services/ConversationContextLoader";
-import * as tools from "./tools";
+import { DisplayMessCardTool } from "./tools/DisplayMessCardTool";
+import { QueryMessDetailsTool } from "./tools/QueryMessDetailsTool";
+import { SetDefaultMessTool } from "./tools/SetDefaultMessTool";
 import { DirectMessageInboundAdapter } from "./adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { FoodAnnouncementInboundAdapter } from "./adapters/inbound/whatsapp/FoodAnnouncementInboundAdapter";
 import * as rMod from "./adapters/inbound/whatsapp/router";
@@ -73,9 +75,9 @@ const worker = new FoodIngestionWorker(
 	config.FOOD_WORKER_DEADLINE_MS,
 );
 [
-	new tools.DisplayMessCardTool(messRepository, userIdentityAdapter),
-	new tools.QueryMessDetailsTool(messRepository, userIdentityAdapter),
-	new tools.SetDefaultMessTool(userIdentityAdapter),
+	new DisplayMessCardTool(messRepository, userIdentityAdapter),
+	new QueryMessDetailsTool(messRepository, userIdentityAdapter),
+	new SetDefaultMessTool(userIdentityAdapter),
 ].forEach((t) => registry.register(t));
 const sessions = new wa.PostgresBaileysSessionManager(db, logger, "default"),
 	pairing = new wa.BaileysPairingManager(logger),
