@@ -67,6 +67,7 @@ This living document captures the universal principles guiding our manual refact
 ## 6. Testing Iny's Own Behavior
 
 - **Test Iny's logic, not third-party libraries or database defaults:** Never write tests just to verify that installed dependencies (such as Zod, Drizzle, or Node built-ins) or database defaults (such as `DEFAULT now()` or identity sequences) behave as documented. If a test appears to check a built-in only because it guards against a specific runtime quirk (e.g., `Date.UTC` mapping years `0–99` to `1900–1999`), add a 1-line comment stating the quirk.
+- **Test behavior and contracts, not brittle prose copy:** Assert routing, validation rules, schema structure, and domain invariants rather than locking exact prompt or tool-description wording.
 - **Prefer real boundaries over brittle fakes for integration adapters:** When testing persistence or external-boundary adapters, run against an isolated real boundary (such as a dedicated `*_test` PostgreSQL database) rather than incomplete in-memory emulators (like `pg-mem`).
 - Focus unit tests strictly on our own custom parsing, validation predicates, cross-field rules, state transitions, and regression-prone edge cases so tests prove Iny behaves the way we understand it to behave.
 - **Cover every branch of our logic:** Ensure tests exercise every branch, line, and function we wrote (for example, both sides of an `||` condition). Treat coverage as a missing-branch detector in our own `src/` code, never as a reason to pad tests with built-in or empty-subclass checks.
