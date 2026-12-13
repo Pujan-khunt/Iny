@@ -1,630 +1,394 @@
 import { describe, it, expect } from "vitest";
 import {
-	renderMultiVendorSlotDigest,
-	renderSingleVendorSlotDetail,
-	renderSingleVendorFullDayDigest,
 	renderEmptyNotice,
-	sanitizeWhatsAppText,
-	formatCardHeader,
-	renderActiveUpdatesBanner,
-	renderTimingExtensionsSection,
-	renderLocationSection,
+	renderMultiVendorSlotDigest,
+	renderSingleVendorFullDayDigest,
+	renderSingleVendorSlotDetail,
 } from "../../src/tools/MessCardRenderer";
-import { ResolvedMealInfo, MessMeal } from "../../src/core/entities/MessMeal";
+import type { MessMeal, ResolvedMealInfo } from "../../src/core/entities/MessMeal";
 
-describe("MessCardRenderer & WhatsApp Formatting", () => {
-	describe("sanitizeWhatsAppText", () => {
-		it("sanitizes markdown headers and bullets to WhatsApp bold", () => {
-			const raw = "### Title\n**Bold Text**\n- Bullet 1";
-			const clean = sanitizeWhatsAppText(raw);
-			expect(clean).not.toContain("###");
-			expect(clean).not.toContain("**");
-			expect(clean).toContain("*Bold Text*");
-		});
+const OCT_7_NOON_IST = new Date("2026-10-07T06:30:00Z"); // 12:00 PM IST on 2026-10-07
+const OCT_7_AFTER_LUNCH_IST = new Date("2026-10-07T10:00:00Z"); // 03:30 PM IST on 2026-10-07
 
-		it("cleans rogue characters and underscores without breaking formatting", () => {
-			const raw = "Paneer_Butter_Masala with `special` spices ~garnished~";
-			const clean = sanitizeWhatsAppText(raw);
-			expect(clean).toBe("Paneer Butter Masala with special spices garnished");
-		});
-	});
+const SAMPLE_LUNCH_MEALS: readonly MessMeal[] = [
+	{
+		mealDate: "2026-10-07",
+		mealSlot: "lunch",
+		vendor: "cheftalk_regular",
+		items: ["Rajma Masala", "Jeera Rice", "Roti"],
+	},
+	{
+		mealDate: "2026-10-07",
+		mealSlot: "lunch",
+		vendor: "cheftalk_jain",
+		items: ["Yellow Dal", "Jeera Rice", "Roti"],
+	},
+	{
+		mealDate: "2026-10-07",
+		mealSlot: "lunch",
+		vendor: "tcb",
+		items: ["Chole Bhature", "Veg Pulao"],
+	},
+];
 
-	describe("renderLocationSection", () => {
-		it("strictly omits location details if locationDetail is null", () => {
-			expect(renderLocationSection(null)).toBeNull();
-		});
+function createInfo(overrides: Partial<ResolvedMealInfo> = {}): ResolvedMealInfo {
+	return {
+		mealDate: "2026-10-07",
+		mealSlot: "lunch",
+		meals: SAMPLE_LUNCH_MEALS,
+		locationDetail: null,
+		timingExtensions: [],
+		mealChanges: [],
+		...overrides,
+	};
+}
 
-		it("renders all in college when hostelBatches is empty", () => {
-			const detail = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: [],
-				collegeBatches: ["ALL_BATCHES"],
-				note: null,
-			};
-			const rendered = renderLocationSection(detail);
-			expect(rendered).toBe("📍 *Location:* College (All batches)");
-		});
-
-		it("renders all in hostel when collegeBatches is empty", () => {
-			const detail = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: ["ALL_BATCHES"],
-				collegeBatches: [],
-				note: null,
-			};
-			const rendered = renderLocationSection(detail);
-			expect(rendered).toBe("📍 *Location:* Hostel (All batches)");
-		});
-
-		it("renders split seating when both have batches", () => {
-			const detail = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: ["2027", "2028", "2029 A"],
-				collegeBatches: ["ALL_OTHER_BATCHES"],
-				note: null,
-			};
-			const rendered = renderLocationSection(detail);
-			expect(rendered).toBe(
-				"📍 *Location:*\n• *Hostel:* 2027, 2028, 2029 A\n• *College:* All other batches",
-			);
-		});
-
-		it("renders cohorts without Batches prefix for sectioned cohorts", () => {
-			const detail = {
-				mealDate: "2026-11-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: ["ALL_OTHER_BATCHES"],
-				collegeBatches: ["2029", "2030 C", "2030 D"],
-				note: null,
-			};
-			const rendered = renderLocationSection(detail);
-			expect(rendered).toBe(
-				"📍 *Location:*\n• *Hostel:* All other batches\n• *College:* 2029, 2030 C, 2030 D",
-			);
-		});
-
-		it("renders Lunch Location prefix when isFullDay is true", () => {
-			const detail = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: [],
-				collegeBatches: ["ALL_BATCHES"],
-				note: null,
-			};
-			const rendered = renderLocationSection(detail, true);
-			expect(rendered).toBe("📍 *Lunch Location:* College (All batches)");
-		});
-
-		it("renders specific single-venue batches instead of All batches", () => {
-			const collegeOnly = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: [],
-				collegeBatches: ["2029", "2030 C"],
-				note: "Lab block",
-			};
-			expect(renderLocationSection(collegeOnly)).toBe(
-				"📍 *Location:* College (2029, 2030 C) — Lab block",
-			);
-
-			const splitWithNote = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch" as const,
-				hostelBatches: ["ALL_OTHER_BATCHES"],
-				collegeBatches: ["BBA 2025"],
-				note: "Basement dining",
-			};
-			expect(renderLocationSection(splitWithNote)).toBe(
-				"📍 *Location:*\n• *Hostel:* All other batches\n• *College:* BBA 2025\n• *Note:* Basement dining",
-			);
-		});
-	});
-
-	describe("renderActiveUpdatesBanner", () => {
-		it("returns null when changes array is empty", () => {
-			expect(renderActiveUpdatesBanner([])).toBeNull();
-		});
-
-		it("renders replacement change correctly", () => {
-			const changes = [
-				{
-					mealDate: "2026-10-08",
-					mealSlot: "lunch" as const,
-					targetVendor: "cheftalk_regular" as const,
-					changeType: "replacement" as const,
-					affectedItem: "Kadai Paneer",
-					originalItem: "Paneer Butter Masala",
-				},
-			];
-			const banner = renderActiveUpdatesBanner(changes);
-			expect(banner).toBe(
-				"📢 *Active Updates:* Kadai Paneer replacing Paneer Butter Masala at Cheftalk",
-			);
-		});
-
-		it("renders addition and cancellation changes", () => {
-			const changes = [
-				{
-					mealDate: "2026-10-08",
-					mealSlot: "lunch" as const,
-					targetVendor: "tcb" as const,
-					changeType: "addition" as const,
-					affectedItem: "Ice Cream",
-					originalItem: null,
-				},
-			];
-			const banner = renderActiveUpdatesBanner(changes);
-			expect(banner).toBe("📢 *Active Updates:* Ice Cream added at TCB");
-		});
-
-		it("formats raw ISO dates inside affectedItem to natural English format", () => {
-			const changes = [
-				{
-					mealDate: "2026-10-08",
-					mealSlot: "lunch" as const,
-					targetVendor: "cheftalk_regular" as const,
-					changeType: "replacement" as const,
-					affectedItem: "2026-10-04 breakfast Menu (Poha)",
-					originalItem: null,
-				},
-			];
-			const banner = renderActiveUpdatesBanner(changes);
-			expect(banner).toBe(
-				"📢 *Active Updates:* Sunday, 4th Oct breakfast Menu (Poha) replaced at Cheftalk",
-			);
-		});
-
-		it("renders nullable vendor changes, meal_swap, and full_replacement banners", () => {
-			const banner = renderActiveUpdatesBanner([
-				{
-					mealDate: "2026-10-28",
-					mealSlot: null,
-					targetVendor: null,
-					changeType: "addition",
-					affectedItem: "Onam Payasam",
-					originalItem: null,
-				},
-				{
-					mealDate: "2026-10-28",
-					mealSlot: "lunch",
-					targetVendor: null,
-					changeType: "meal_swap",
-					affectedItem: "Dinner menu from 2026-10-29 (Chhath Puja)",
-					originalItem: "Lunch menu",
-				},
-				{
-					mealDate: "2026-10-28",
-					mealSlot: "dinner",
-					targetVendor: "tcb",
-					changeType: "full_replacement",
-					affectedItem: "Veg Biryani, Raita",
-					originalItem: null,
-				},
-			]);
-
-			expect(banner).toBe(
-				"📢 *Active Updates:*\n" +
-					"• Onam Payasam added\n" +
-					"• Swapped with Dinner menu from Thursday, 29th Oct (Chhath Puja)\n" +
-					"• Menu replaced with Veg Biryani, Raita at TCB",
-			);
-		});
-	});
-
-	describe("renderTimingExtensionsSection", () => {
-		it("returns null when extensions array is empty", () => {
-			expect(renderTimingExtensionsSection([])).toBeNull();
-		});
-
-		it("renders global timing extension", () => {
-			const extensions = [
-				{
-					mealDate: "2026-10-08",
-					mealSlot: "dinner" as const,
-					targetVendor: null,
-					extendedTimings: "Extended till 11:00 PM (Cultural Fest)",
-				},
-			];
-			const section = renderTimingExtensionsSection(extensions);
-			expect(section).toBe("⏰ *Timings:* Extended till 11:00 PM (Cultural Fest)");
-		});
-	});
-
-	describe("formatCardHeader", () => {
-		it("formats today header with Today prefix", () => {
-			const refNow = new Date("2026-10-07T06:30:00Z"); // 2026-10-07 IST
-			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Today, Wednesday, 7th Oct");
-		});
-
-		it("formats ended header with *(Ended)* tag", () => {
-			const refNow = new Date("2026-10-07T06:30:00Z");
-			const header = formatCardHeader("Lunch Menu", "2026-10-07", true, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu* *(Ended)*\n📅 Today, Wednesday, 7th Oct");
-		});
-
-		it("formats tomorrow header with Tomorrow prefix", () => {
-			const refNow = new Date("2026-10-06T06:30:00Z"); // 2026-10-06 IST
-			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Tomorrow, Wednesday, 7th Oct");
-		});
-
-		it("formats yesterday header with Yesterday prefix", () => {
-			const refNow = new Date("2026-10-08T06:30:00Z"); // 2026-10-08 IST
-			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Yesterday, Wednesday, 7th Oct");
-		});
-
-		it("formats fallback header without relative prefix when > 1 day away", () => {
-			const refNow = new Date("2026-10-10T06:30:00Z"); // 2026-10-10 IST
-			const header = formatCardHeader("Lunch Menu", "2026-10-07", false, refNow);
-			expect(header).toBe("🍽️ *Lunch Menu*\n📅 Wednesday, 7th Oct");
-		});
-	});
-
-	describe("renderMultiVendorSlotDigest (Q1 / Q3)", () => {
-		const mockMeals: MessMeal[] = [
-			{
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				vendor: "cheftalk_regular",
-				items: ["Rajma Masala", "Jeera Rice", "Roti", "Boondi Raita"],
-			},
-			{
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				vendor: "cheftalk_jain",
-				items: ["Yellow Dal", "Jeera Rice", "Roti", "Cucumber Raita"],
-			},
-			{
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				vendor: "tcb",
-				items: ["Chole Bhature", "Veg Pulao", "Gulab Jamun"],
-			},
-		];
-
-		it("strictly omits location details if locationDetail is null", () => {
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch",
-				meals: [],
-				locationDetail: null,
-				timingExtensions: [],
-				mealChanges: [],
-			};
+describe("MessCardRenderer", () => {
+	describe("renderMultiVendorSlotDigest", () => {
+		it("renders all vendors in canonical order with lunch seating and WhatsApp sanitization", () => {
 			const rendered = renderMultiVendorSlotDigest({
-				info: mockInfo,
-				now: new Date("2026-10-08T06:30:00Z"),
+				info: createInfo({
+					meals: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							vendor: "tcb",
+							items: ["Chole Bhature", "Gulab Jamun"],
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							vendor: "cheftalk_regular",
+							items: ["### Paneer_Butter_Masala", "**Jeera** `Rice` ~Special~"],
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							vendor: "cheftalk_jain",
+							items: ["Yellow Dal"],
+						},
+					],
+					locationDetail: {
+						mealDate: "2026-10-07",
+						mealSlot: "lunch",
+						hostelBatches: [],
+						collegeBatches: ["ALL_BATCHES"],
+						note: null,
+					},
+				}),
+				now: OCT_7_NOON_IST,
 			});
-			expect(rendered).not.toContain("Seating:");
-			expect(rendered).not.toContain("Hostel");
-			expect(rendered).not.toContain("College");
-		});
 
-		it("renders (Ended) tag when meal has ended", () => {
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-08",
-				mealSlot: "lunch",
-				meals: [],
-				locationDetail: null,
-				timingExtensions: [],
-				mealChanges: [],
-			};
-			const rendered = renderMultiVendorSlotDigest({
-				info: mockInfo,
-				now: new Date("2026-10-08T10:00:00Z"),
-			});
-			expect(rendered).toContain("*(Ended)*");
-		});
-
-		it("renders full multi-vendor slot digest matching Section 7.4 spec reference", () => {
-			const refNow = new Date("2026-10-07T06:30:00Z");
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				meals: mockMeals,
-				locationDetail: {
-					mealDate: "2026-10-07",
-					mealSlot: "lunch",
-					hostelBatches: [],
-					collegeBatches: ["ALL_BATCHES"],
-					note: null,
-				},
-				timingExtensions: [],
-				mealChanges: [],
-			};
-
-			const rendered = renderMultiVendorSlotDigest({ info: mockInfo, now: refNow });
 			expect(rendered).toBe(
 				"🍽️ *Lunch Menu*\n📅 Today, Wednesday, 7th Oct\n\n" +
 					"🍛 *Cheftalk:*\n" +
-					"• Rajma Masala\n" +
-					"• Jeera Rice\n" +
-					"• Roti\n" +
-					"• Boondi Raita\n\n" +
+					"• Paneer Butter Masala\n" +
+					"• *Jeera* Rice Special\n\n" +
 					"🥗 *Cheftalk Jain:*\n" +
-					"• Yellow Dal\n" +
-					"• Jeera Rice\n" +
-					"• Roti\n" +
-					"• Cucumber Raita\n\n" +
+					"• Yellow Dal\n\n" +
 					"☕ *TCB:*\n" +
 					"• Chole Bhature\n" +
-					"• Veg Pulao\n" +
 					"• Gulab Jamun\n\n" +
 					"📍 *Location:* College (All batches)",
 			);
 		});
 
-		it("omits location section for breakfast or dinner even if locationDetail is present", () => {
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "dinner",
-				meals: mockMeals,
-				locationDetail: {
-					mealDate: "2026-10-07",
-					mealSlot: "lunch",
-					hostelBatches: [],
-					collegeBatches: ["ALL_BATCHES"],
-					note: null,
-				},
-				timingExtensions: [],
-				mealChanges: [],
-			};
-
+		it("marks ended slots and omits location on non-lunch slots", () => {
 			const rendered = renderMultiVendorSlotDigest({
-				info: mockInfo,
-				now: new Date("2026-10-07T06:30:00Z"),
+				info: createInfo({
+					mealSlot: "dinner",
+					locationDetail: {
+						mealDate: "2026-10-07",
+						mealSlot: "lunch",
+						hostelBatches: [],
+						collegeBatches: ["ALL_BATCHES"],
+						note: null,
+					},
+				}),
+				now: OCT_7_AFTER_LUNCH_IST,
 			});
+
+			expect(rendered).toContain("🍽️ *Dinner Menu*\n📅 Today, Wednesday, 7th Oct");
+			expect(rendered).not.toContain("*(Ended)*");
 			expect(rendered).not.toContain("📍 *Location:*");
+
+			const endedLunch = renderMultiVendorSlotDigest({
+				info: createInfo({ mealSlot: "lunch" }),
+				now: OCT_7_AFTER_LUNCH_IST,
+			});
+			expect(endedLunch).toContain("🍽️ *Lunch Menu* *(Ended)*\n📅 Today, Wednesday, 7th Oct");
 		});
 	});
 
-	describe("renderSingleVendorSlotDetail (Q2)", () => {
-		it("renders vertical bullet list of dishes for the vendor", () => {
-			const refNow = new Date("2026-10-07T06:30:00Z");
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				meals: [
-					{
-						mealDate: "2026-10-07",
-						mealSlot: "lunch",
-						vendor: "cheftalk_regular",
-						items: [
-							"Rajma Masala",
-							"Jeera Rice",
-							"Butter Roti",
-							"Boondi Raita",
-							"Green Salad",
-							"Mixed Pickle",
-						],
-					},
-				],
-				locationDetail: {
-					mealDate: "2026-10-07",
-					mealSlot: "lunch",
-					hostelBatches: [],
-					collegeBatches: ["ALL_BATCHES"],
-					note: null,
-				},
-				timingExtensions: [],
-				mealChanges: [],
-			};
-
+	describe("renderSingleVendorSlotDetail", () => {
+		it("renders vendor header, bullets, active updates, timing extensions, and switch tip", () => {
 			const rendered = renderSingleVendorSlotDetail({
-				info: mockInfo,
-				vendor: "cheftalk_regular",
-				now: refNow,
-			});
-			expect(rendered).toBe(
-				"🍽️ *Cheftalk Lunch*\n📅 Today, Wednesday, 7th Oct\n\n" +
-					"• Rajma Masala\n" +
-					"• Jeera Rice\n" +
-					"• Butter Roti\n" +
-					"• Boondi Raita\n" +
-					"• Green Salad\n" +
-					"• Mixed Pickle\n\n" +
-					"📍 *Location:* College (All batches)",
-			);
-		});
-
-		it("renders (Ended) tag on single-vendor slot detail when ended", () => {
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				meals: [
-					{
-						mealDate: "2026-10-07",
-						mealSlot: "lunch",
-						vendor: "cheftalk_regular",
-						items: ["Rajma Masala"],
-					},
-				],
-				locationDetail: null,
-				timingExtensions: [],
-				mealChanges: [],
-			};
-
-			const rendered = renderSingleVendorSlotDetail({
-				info: mockInfo,
-				vendor: "cheftalk_regular",
-				now: new Date("2026-10-07T10:00:00Z"),
-			});
-			expect(rendered).toContain("*(Ended)*");
-		});
-
-		it("appends contextual default tip when requested vendor differs from userDefaultVendor", () => {
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "dinner",
-				meals: [
-					{
-						mealDate: "2026-10-07",
-						mealSlot: "dinner",
-						vendor: "tcb",
-						items: ["Chole", "Rice"],
-					},
-				],
-				locationDetail: null,
-				timingExtensions: [],
-				mealChanges: [],
-			};
-
-			const rendered = renderSingleVendorSlotDetail({
-				info: mockInfo,
+				info: createInfo({
+					mealChanges: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: "tcb",
+							changeType: "addition",
+							affectedItem: "Ice Cream",
+							originalItem: null,
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: "cheftalk_regular",
+							changeType: "cancellation",
+							affectedItem: "Papad",
+							originalItem: null,
+						},
+					],
+					timingExtensions: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: "tcb",
+							extendedTimings: "Extended till 3:00 PM",
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: null,
+							extendedTimings: "Extra counter open",
+						},
+					],
+				}),
 				vendor: "tcb",
 				userDefaultVendor: "cheftalk_regular",
-				now: new Date("2026-10-07T06:30:00Z"),
-			});
-			expect(rendered).toContain(
-				'\n\n_Tip: Say "set default to TCB" to make this your default vendor._',
-			);
-		});
-
-		it("omits contextual default tip when requested vendor matches userDefaultVendor or userDefaultVendor is omitted", () => {
-			const mockInfo: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "dinner",
-				meals: [
-					{
-						mealDate: "2026-10-07",
-						mealSlot: "dinner",
-						vendor: "tcb",
-						items: ["Chole", "Rice"],
-					},
-				],
-				locationDetail: null,
-				timingExtensions: [],
-				mealChanges: [],
-			};
-
-			// Same vendor as default
-			const renderedSame = renderSingleVendorSlotDetail({
-				info: mockInfo,
-				vendor: "tcb",
-				userDefaultVendor: "tcb",
-				now: new Date("2026-10-07T06:30:00Z"),
-			});
-			expect(renderedSame).not.toContain("_Tip: Say");
-
-			// userDefaultVendor omitted
-			const renderedNoDefault = renderSingleVendorSlotDetail({
-				info: mockInfo,
-				vendor: "tcb",
-				now: new Date("2026-10-07T06:30:00Z"),
-			});
-			expect(renderedNoDefault).not.toContain("_Tip: Say");
-		});
-
-		it("includes targetVendor null updates on single-vendor slot detail cards", () => {
-			const info: ResolvedMealInfo = {
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				meals: [
-					{
-						mealDate: "2026-10-07",
-						mealSlot: "lunch",
-						vendor: "tcb",
-						items: ["Rice", "Dal", "Onam Payasam"],
-					},
-				],
-				locationDetail: null,
-				timingExtensions: [],
-				mealChanges: [
-					{
-						mealDate: "2026-10-07",
-						mealSlot: null,
-						targetVendor: null,
-						changeType: "addition",
-						affectedItem: "Onam Payasam",
-						originalItem: null,
-					},
-				],
-			};
-
-			const rendered = renderSingleVendorSlotDetail({
-				info,
-				vendor: "tcb",
-				now: new Date("2026-10-07T06:30:00Z"),
-			});
-			expect(rendered).toContain("📢 *Active Updates:* Onam Payasam added");
-		});
-	});
-
-	describe("renderSingleVendorFullDayDigest (Q4)", () => {
-		const mockInfo: ResolvedMealInfo = {
-			mealDate: "2026-10-07",
-			mealSlot: null,
-			meals: [
-				{
-					mealDate: "2026-10-07",
-					mealSlot: "breakfast",
-					vendor: "tcb",
-					items: ["Poha", "Jalebi", "Mint Chutney", "Tea / Coffee"],
-				},
-				{
-					mealDate: "2026-10-07",
-					mealSlot: "lunch",
-					vendor: "tcb",
-					items: ["Chole Bhature", "Veg Pulao", "Curd", "Gulab Jamun"],
-				},
-				{
-					mealDate: "2026-10-07",
-					mealSlot: "dinner",
-					vendor: "tcb",
-					items: ["Veg Biryani", "Mirchi Salan", "Raita", "Ice Cream"],
-				},
-			],
-			locationDetail: {
-				mealDate: "2026-10-07",
-				mealSlot: "lunch",
-				hostelBatches: [],
-				collegeBatches: ["ALL_BATCHES"],
-				note: null,
-			},
-			timingExtensions: [],
-			mealChanges: [],
-		};
-
-		it("renders single-vendor full day menu with Breakfast, Lunch, Dinner and Lunch Location", () => {
-			// 08:00 AM IST on 2026-10-07 (before breakfast cutoff)
-			const morningIST = new Date("2026-10-07T02:30:00Z");
-			const rendered = renderSingleVendorFullDayDigest({
-				info: mockInfo,
-				vendor: "tcb",
-				now: morningIST,
+				now: OCT_7_NOON_IST,
 			});
 
 			expect(rendered).toBe(
-				"🍽️ *TCB Full Day Menu*\n📅 Today, Wednesday, 7th Oct\n\n" +
-					"🌅 *Breakfast:*\n• Poha\n• Jalebi\n• Mint Chutney\n• Tea / Coffee\n\n" +
-					"🍛 *Lunch:*\n• Chole Bhature\n• Veg Pulao\n• Curd\n• Gulab Jamun\n\n" +
-					"🌙 *Dinner:*\n• Veg Biryani\n• Mirchi Salan\n• Raita\n• Ice Cream\n\n" +
-					"📍 *Lunch Location:* College (All batches)",
+				"🍽️ *TCB Lunch*\n📅 Today, Wednesday, 7th Oct\n" +
+					"📢 *Active Updates:* Ice Cream added at TCB\n" +
+					"⏰ *Timings:*\n" +
+					"• Extended till 3:00 PM (TCB)\n" +
+					"• Extra counter open\n\n" +
+					"• Chole Bhature\n" +
+					"• Veg Pulao\n\n" +
+					'_Tip: Say "set default to TCB" to make this your default vendor._',
+			);
+			expect(rendered).not.toContain("Papad");
+		});
+
+		it("omits switch tip when vendor matches userDefaultVendor or is omitted", () => {
+			const matching = renderSingleVendorSlotDetail({
+				info: createInfo(),
+				vendor: "tcb",
+				userDefaultVendor: "tcb",
+				now: OCT_7_NOON_IST,
+			});
+			const omitted = renderSingleVendorSlotDetail({
+				info: createInfo(),
+				vendor: "tcb",
+				now: OCT_7_NOON_IST,
+			});
+
+			expect(matching).not.toContain("_Tip: Say");
+			expect(omitted).not.toContain("_Tip: Say");
+		});
+	});
+
+	describe("Active Updates & Timing Extensions Formatting", () => {
+		it("renders all change types, formats valid ISO dates, and leaves invalid dates intact", () => {
+			const rendered = renderSingleVendorSlotDetail({
+				info: createInfo({
+					mealChanges: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: "cheftalk_regular",
+							changeType: "replacement",
+							affectedItem: "Kadai Paneer",
+							originalItem: "Paneer Butter Masala",
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: "cheftalk_regular",
+							changeType: "replacement",
+							affectedItem: "2026-10-04 Menu",
+							originalItem: null,
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: null,
+							changeType: "meal_swap",
+							affectedItem: "Dinner menu from 2026-10-08",
+							originalItem: "Lunch menu",
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: null,
+							changeType: "full_replacement",
+							affectedItem: "Biryani (ref 2026-02-30)",
+							originalItem: null,
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: null,
+							changeType: "cancellation",
+							affectedItem: "Raita",
+							originalItem: null,
+						},
+					],
+				}),
+				vendor: "cheftalk_regular",
+				now: OCT_7_NOON_IST,
+			});
+
+			expect(rendered).toContain(
+				"📢 *Active Updates:*\n" +
+					"• Kadai Paneer replacing Paneer Butter Masala at Cheftalk\n" +
+					"• Sunday, 4th Oct Menu replaced at Cheftalk\n" +
+					"• Swapped with Dinner menu from Thursday, 8th Oct\n" +
+					"• Menu replaced with Biryani (ref 2026-02-30)\n" +
+					"• Raita cancelled",
 			);
 		});
 
-		it("evaluates each slot independently for (Ended) tag", () => {
-			// 01:00 PM IST on 2026-10-07 (breakfast ended, lunch ongoing)
-			const afternoonIST = new Date("2026-10-07T07:30:00Z");
+		it("renders single timing extension inline", () => {
+			const rendered = renderMultiVendorSlotDigest({
+				info: createInfo({
+					timingExtensions: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							targetVendor: null,
+							extendedTimings: "Extended till 11:00 PM",
+						},
+					],
+				}),
+				now: OCT_7_NOON_IST,
+			});
+
+			expect(rendered).toContain("⏰ *Timings:* Extended till 11:00 PM");
+		});
+	});
+
+	describe("Seating Location Formatting", () => {
+		const locationCases = [
+			{
+				name: "single college venue with ALL_BATCHES",
+				detail: {
+					mealDate: "2026-10-07",
+					mealSlot: "lunch" as const,
+					hostelBatches: [],
+					collegeBatches: ["ALL_BATCHES"],
+					note: null,
+				},
+				expected: "📍 *Location:* College (All batches)",
+			},
+			{
+				name: "single hostel venue with batches prefix and note without em dash",
+				detail: {
+					mealDate: "2026-10-07",
+					mealSlot: "lunch" as const,
+					hostelBatches: ["Batches 2029", "2030 C"],
+					collegeBatches: [],
+					note: "Lab block",
+				},
+				expected: "📍 *Location:* Hostel (2029, 2030 C): Lab block",
+			},
+			{
+				name: "split seating with ALL_OTHER_BATCHES and note",
+				detail: {
+					mealDate: "2026-10-07",
+					mealSlot: "lunch" as const,
+					hostelBatches: ["ALL_OTHER_BATCHES"],
+					collegeBatches: ["BBA 2025"],
+					note: "Basement dining",
+				},
+				expected:
+					"📍 *Location:*\n• *Hostel:* All other batches\n• *College:* BBA 2025\n• *Note:* Basement dining",
+			},
+			{
+				name: "note-only detail",
+				detail: {
+					mealDate: "2026-10-07",
+					mealSlot: "lunch" as const,
+					hostelBatches: [],
+					collegeBatches: [],
+					note: "  Main courtyard  ",
+				},
+				expected: "📍 *Location:* Main courtyard",
+			},
+		];
+
+		it.each(locationCases)("renders $name", ({ detail, expected }) => {
+			const rendered = renderSingleVendorSlotDetail({
+				info: createInfo({ locationDetail: detail }),
+				vendor: "tcb",
+				now: OCT_7_NOON_IST,
+			});
+			expect(rendered).toContain(expected);
+			expect(rendered).not.toContain("—");
+		});
+
+		it("omits location when detail has empty batches and blank note", () => {
+			const rendered = renderSingleVendorSlotDetail({
+				info: createInfo({
+					locationDetail: {
+						mealDate: "2026-10-07",
+						mealSlot: "lunch",
+						hostelBatches: [],
+						collegeBatches: [],
+						note: "   ",
+					},
+				}),
+				vendor: "tcb",
+				now: OCT_7_NOON_IST,
+			});
+
+			expect(rendered).not.toContain("📍");
+		});
+	});
+
+	describe("renderSingleVendorFullDayDigest", () => {
+		it("renders all three slots independently with (Ended) tags, missing slot notice, and Lunch Location", () => {
+			const afternoonIST = new Date("2026-10-07T07:30:00Z"); // 01:00 PM IST (breakfast ended, lunch active)
 			const rendered = renderSingleVendorFullDayDigest({
-				info: mockInfo,
+				info: createInfo({
+					mealSlot: null,
+					meals: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "breakfast",
+							vendor: "tcb",
+							items: ["Poha", "Tea"],
+						},
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "lunch",
+							vendor: "tcb",
+							items: ["Chole Bhature"],
+						},
+					],
+					locationDetail: {
+						mealDate: "2026-10-07",
+						mealSlot: "lunch",
+						hostelBatches: [],
+						collegeBatches: ["ALL_BATCHES"],
+						note: null,
+					},
+				}),
 				vendor: "tcb",
 				now: afternoonIST,
 			});
 
-			expect(rendered).toContain(
-				"🌅 *Breakfast* *(Ended):*\n• Poha\n• Jalebi\n• Mint Chutney\n• Tea / Coffee",
-			);
-			expect(rendered).toContain(
-				"🍛 *Lunch:*\n• Chole Bhature\n• Veg Pulao\n• Curd\n• Gulab Jamun",
-			);
-			expect(rendered).toContain(
-				"🌙 *Dinner:*\n• Veg Biryani\n• Mirchi Salan\n• Raita\n• Ice Cream",
+			expect(rendered).toBe(
+				"🍽️ *TCB Full Day Menu*\n📅 Today, Wednesday, 7th Oct\n\n" +
+					"🌅 *Breakfast* *(Ended):*\n• Poha\n• Tea\n\n" +
+					"🍛 *Lunch:*\n• Chole Bhature\n\n" +
+					"🌙 *Dinner:*\n• Not available\n\n" +
+					"📍 *Lunch Location:* College (All batches)",
 			);
 		});
 	});
@@ -632,42 +396,24 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 	describe("renderEmptyNotice", () => {
 		const refNow = new Date("2026-11-08T12:00:00.000Z");
 
-		it("formats empty notice for general mess query when vendor and slot are omitted", () => {
-			const notice = renderEmptyNotice({ mealDate: "2026-11-08", now: refNow });
-			expect(notice).toBe(
+		it("formats notices for general, vendor-only, and vendor+slot queries", () => {
+			expect(renderEmptyNotice({ mealDate: "2026-11-08", now: refNow })).toBe(
 				"ℹ️ No menu data is currently loaded for the mess on Today, Sunday, 8th Nov.",
 			);
+			expect(
+				renderEmptyNotice({ mealDate: "2026-11-08", vendor: "cheftalk_regular", now: refNow }),
+			).toBe("ℹ️ No menu data is currently loaded for Cheftalk on Today, Sunday, 8th Nov.");
+			expect(
+				renderEmptyNotice({
+					mealDate: "2026-11-13",
+					vendor: "tcb",
+					mealSlot: "lunch",
+					now: refNow,
+				}),
+			).toBe("ℹ️ No menu data is currently loaded for TCB lunch on Friday, 13th Nov.");
 		});
 
-		it("formats empty notice with vendor and slot when both are provided", () => {
-			const notice = renderEmptyNotice({
-				mealDate: "2026-11-08",
-				vendor: "tcb",
-				mealSlot: "lunch",
-				now: refNow,
-			});
-			expect(notice).toBe(
-				"ℹ️ No menu data is currently loaded for TCB lunch on Today, Sunday, 8th Nov.",
-			);
-		});
-
-		it("formats empty notice with vendor only when slot is omitted", () => {
-			const notice = renderEmptyNotice({
-				mealDate: "2026-11-08",
-				vendor: "cheftalk_regular",
-				now: refNow,
-			});
-			expect(notice).toBe(
-				"ℹ️ No menu data is currently loaded for Cheftalk on Today, Sunday, 8th Nov.",
-			);
-		});
-
-		it("formats empty notice for distant dates without relative prefix", () => {
-			const notice = renderEmptyNotice({ mealDate: "2026-11-13", now: refNow });
-			expect(notice).toBe("ℹ️ No menu data is currently loaded for the mess on Friday, 13th Nov.");
-		});
-
-		it("appends active updates banner to empty notice when swaps or updates apply", () => {
+		it("filters active updates by vendor and appends banner to empty notice", () => {
 			const notice = renderEmptyNotice({
 				mealDate: "2026-11-13",
 				vendor: "cheftalk_regular",
@@ -682,12 +428,22 @@ describe("MessCardRenderer & WhatsApp Formatting", () => {
 						affectedItem: "Dinner menu from 2026-11-14",
 						originalItem: "Lunch menu",
 					},
+					{
+						mealDate: "2026-11-13",
+						mealSlot: "lunch",
+						targetVendor: "tcb",
+						changeType: "addition",
+						affectedItem: "Sweet Curd",
+						originalItem: null,
+					},
 				],
 			});
+
 			expect(notice).toBe(
 				"ℹ️ No menu data is currently loaded for Cheftalk lunch on Friday, 13th Nov.\n\n" +
 					"📢 *Active Updates:* Swapped with Dinner menu from Saturday, 14th Nov",
 			);
+			expect(notice).not.toContain("Sweet Curd");
 		});
 	});
 });
