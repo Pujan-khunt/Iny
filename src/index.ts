@@ -48,10 +48,9 @@ const sqlClient = postgres(config.DATABASE_URL, {
 	db = drizzle(sqlClient, { schema: applicationSchema });
 const turns = new PostgresDialogueTurnRepository(db, logger),
 	messRepository = new mess.PostgresMessRepository(db, logMod("mess-repository"));
-const deepseekLLMAdapter = new DeepseekLLMAdapter(config.DEEPSEEK_API_KEY, {
+const deepseekLLMAdapter = new DeepseekLLMAdapter(config.DEEPSEEK_API_KEY, logger, {
 	baseURL: config.DEEPSEEK_BASE_URL,
 	model: config.DEEPSEEK_MODEL,
-	logger,
 });
 const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
 	messIngestionRepository = new mess.PostgresMessIngestionRepository(db),

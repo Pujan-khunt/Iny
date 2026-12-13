@@ -1,14 +1,30 @@
+import OpenAI from "openai";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DeepseekLLMAdapter } from "../../../../src/adapters/outbound/llm/DeepseekLLMAdapter";
-import { LLMAuthenticationError } from "../../../../src/core/errors/LLMErrors";
-import { ToolDefinition } from "../../../../src/core/ports/ToolRegistryPort";
+import { LLMAuthenticationError, LLMRateLimitError } from "../../../../src/core/errors/LLMErrors";
+import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
+import type { ToolDefinition } from "../../../../src/core/ports/ToolRegistryPort";
+
+interface MockOpenAIConfig {
+	apiKey: string;
+	baseURL: string;
+}
+
+interface MockOpenAIInstance {
+	apiKey: string;
+	baseURL: string;
+	chat: { completions: { create: typeof mockCreate } };
+}
 
 const { mockCreate } = vi.hoisted(() => ({
 	mockCreate: vi.fn(),
 }));
 
 vi.mock("openai", () => ({
-	default: vi.fn().mockImplementation(function (this: any, config: any) {
+	default: vi.fn().mockImplementation(function (
+		this: MockOpenAIInstance,
+		config: MockOpenAIConfig,
+	) {
 		this.apiKey = config.apiKey;
 		this.baseURL = config.baseURL;
 		this.chat = { completions: { create: mockCreate } };
@@ -16,35 +32,42 @@ vi.mock("openai", () => ({
 	}),
 }));
 
+function createMockLogger(): LoggerPort {
+	const logger: LoggerPort = {
+		debug: vi.fn(),
+		info: vi.fn(),
+		warn: vi.fn(),
+		error: vi.fn(),
+		fatal: vi.fn(),
+		child: vi.fn(() => logger),
+	};
+	return logger;
+}
+
 describe("DeepseekLLMAdapter Coordinator", () => {
+	let mockLogger: LoggerPort;
+
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockLogger = createMockLogger();
 	});
 
-	it("should coordinate mapper, SDK, and parser for text response", async () => {
+	it("coordinates mapper, SDK, and parser for text response using default config", async () => {
 		mockCreate.mockResolvedValueOnce({
 			choices: [{ finish_reason: "stop", message: { content: "Mock answer" } }],
 		});
 
-		const mockLogger = {
-			debug: vi.fn(),
-			info: vi.fn(),
-			warn: vi.fn(),
-			error: vi.fn(),
-			fatal: vi.fn(),
-			child: vi.fn(),
-		};
-
-		const adapter = new DeepseekLLMAdapter("test-key", {
-			model: "custom-model",
-			logger: mockLogger,
-		});
+		const adapter = new DeepseekLLMAdapter("test-key", mockLogger);
 		const response = await adapter.completeChat({
 			systemPrompt: "System prompt",
 			messages: [],
 			tools: [],
 		});
 
+		expect(OpenAI).toHaveBeenCalledWith({
+			apiKey: "test-key",
+			baseURL: "https://api.deepseek.com",
+		});
 		expect(response).toEqual({
 			type: "text",
 			content: "Mock answer",
@@ -52,7 +75,7 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 		});
 		expect(mockCreate).toHaveBeenCalledWith(
 			expect.objectContaining({
-				model: "custom-model",
+				model: "deepseek-flash",
 				messages: [{ role: "system", content: "System prompt" }],
 				tools: undefined,
 				tool_choice: undefined,
@@ -61,11 +84,11 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 		);
 		expect(mockLogger.debug).toHaveBeenCalledWith(
 			"Sending request to Deepseek LLM",
-			expect.objectContaining({ model: "custom-model" }),
+			expect.objectContaining({ model: "deepseek-flash", messageCount: 1 }),
 		);
 	});
 
-	it("should pass tool definitions to client completions with n: 1", async () => {
+	it("passes tool definitions and tool_choice: auto to client completions with n: 1", async () => {
 		mockCreate.mockResolvedValueOnce({
 			choices: [
 				{
@@ -83,7 +106,7 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 			],
 		});
 
-		const adapter = new DeepseekLLMAdapter("test-key");
+		const adapter = new DeepseekLLMAdapter("test-key", mockLogger);
 		const tools: ToolDefinition[] = [
 			{ name: "calc", description: "calculate", schema: { type: "object" } },
 		];
@@ -108,21 +131,21 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 		);
 	});
 
-	it("should translate and throw error on client failure", async () => {
+	it("translates and throws domain errors on completeChat failure", async () => {
 		mockCreate.mockRejectedValueOnce({ status: 401, message: "Invalid API Key" });
 
-		const adapter = new DeepseekLLMAdapter("bad-key");
+		const adapter = new DeepseekLLMAdapter("bad-key", mockLogger);
 		await expect(
 			adapter.completeChat({ systemPrompt: "System", messages: [], tools: [] }),
 		).rejects.toThrow(LLMAuthenticationError);
 	});
 
-	it("should accept custom baseURL and model in options", async () => {
+	it("forwards custom baseURL and model to OpenAI client and requests", async () => {
 		mockCreate.mockResolvedValueOnce({
 			choices: [{ finish_reason: "stop", message: { content: "Custom ok" } }],
 		});
 
-		const adapter = new DeepseekLLMAdapter("custom-key", {
+		const adapter = new DeepseekLLMAdapter("custom-key", mockLogger, {
 			baseURL: "https://custom.deepseek.com",
 			model: "custom-model",
 		});
@@ -131,6 +154,11 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 			systemPrompt: "System",
 			messages: [],
 			tools: [],
+		});
+
+		expect(OpenAI).toHaveBeenCalledWith({
+			apiKey: "custom-key",
+			baseURL: "https://custom.deepseek.com",
 		});
 		expect(response).toEqual({
 			type: "text",
@@ -145,7 +173,7 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 		);
 	});
 
-	it("should serialize structured input and request JSON object format in completeJson", async () => {
+	it("serializes structured input, logs debug context, and forwards signal in completeJson", async () => {
 		mockCreate.mockResolvedValueOnce({
 			model: "custom-model",
 			choices: [{ finish_reason: "stop", message: { content: '{"ok":true}' } }],
@@ -153,7 +181,7 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 		});
 
 		const controller = new AbortController();
-		const adapter = new DeepseekLLMAdapter("test-key", { model: "custom-model" });
+		const adapter = new DeepseekLLMAdapter("test-key", mockLogger, { model: "custom-model" });
 		const response = await adapter.completeJson({
 			systemPrompt: "Classify JSON",
 			input: { textBody: "Lunch menu" },
@@ -161,6 +189,11 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 		});
 
 		expect(response.data).toEqual({ ok: true });
+		expect(mockLogger.debug).toHaveBeenCalledWith("Sending JSON request to Deepseek LLM", {
+			model: "custom-model",
+			messageCount: 2,
+			imageCount: 0,
+		});
 		expect(mockCreate).toHaveBeenCalledWith(
 			expect.objectContaining({
 				model: "custom-model",
@@ -173,5 +206,17 @@ describe("DeepseekLLMAdapter Coordinator", () => {
 			}),
 			{ signal: controller.signal },
 		);
+	});
+
+	it("translates and throws domain errors on completeJson failure", async () => {
+		mockCreate.mockRejectedValueOnce({ status: 429, message: "Rate limit reached" });
+
+		const adapter = new DeepseekLLMAdapter("test-key", mockLogger);
+		await expect(
+			adapter.completeJson({
+				systemPrompt: "Classify JSON",
+				input: { textBody: "Lunch menu" },
+			}),
+		).rejects.toThrow(LLMRateLimitError);
 	});
 });

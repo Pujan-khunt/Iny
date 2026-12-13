@@ -125,7 +125,7 @@ describe("Production Dialogue Quality Regression Replay", () => {
 		displayTool = new DisplayMessCardTool(messRepo, userIdentityStub, () => new Date(Date.now()));
 		registry = new InMemoryToolRegistry(mockLogger);
 		registry.register(displayTool);
-		deepseekLLMAdapter = new DeepseekLLMAdapter("mock-key", { logger: mockLogger });
+		deepseekLLMAdapter = new DeepseekLLMAdapter("mock-key", mockLogger);
 		agentLoop = new AgentLoop(deepseekLLMAdapter, registry, promptRegistry, {
 			maxToolIterations: 5,
 		});

@@ -1,3 +1,9 @@
+/**
+ * Outbound LLM adapter implementing ChatLLMPort and JsonLLMPort over the DeepSeek API.
+ * Owns the OpenAI SDK client, defaults, logging, and error-translation boundary while
+ * delegating wire serialization and parsing to pure helper modules.
+ */
+
 import OpenAI from "openai";
 import type {
 	ChatCompletionParams,
@@ -9,40 +15,36 @@ import type {
 	JsonLLMPort,
 	JsonLLMResponse,
 } from "../../../core/ports/JsonLLMPort";
-import { LoggerPort } from "../../../core/ports/LoggerPort";
-import { mapDomainMessagesToOpenAI } from "./DeepseekRequestMapper";
-import { mapToolDefinitionsToOpenAI } from "./DeepseekToolMapper";
-import { parseOpenAIResponse } from "./DeepseekResponseParser";
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import { translateAndThrowDeepseekError } from "./DeepseekErrorTranslator";
-import { buildStructuredMessages, parseStructuredChoice } from "./DeepseekStructuredHelper";
+import { buildJsonMessages, parseJsonResponse } from "./DeepseekJsonMapper";
+import { mapDomainMessagesToOpenAI, mapToolDefinitionsToOpenAI } from "./DeepseekRequestMapper";
+import { parseOpenAIResponse } from "./DeepseekResponseParser";
 
-/**
- * Configuration options for the DeepSeek LLM adapter.
- */
+const DEFAULT_BASE_URL = "https://api.deepseek.com";
+const DEFAULT_MODEL = "deepseek-flash";
+
+/** Optional configuration overrides for `DeepseekLLMAdapter`. */
 export interface DeepseekLLMAdapterOptions {
-	baseURL?: string;
-	model?: string;
-	logger?: LoggerPort;
+	readonly baseURL?: string;
+	readonly model?: string;
 }
 
-/**
- * Lightweight outbound adapter coordinating communication with the DeepSeek API.
- * Delegates message mapping, response parsing, and error translation to pure modules.
- */
 export class DeepseekLLMAdapter implements ChatLLMPort, JsonLLMPort {
 	private readonly client: OpenAI;
-	private readonly baseURL: string;
 	private readonly model: string;
-	private readonly logger?: LoggerPort;
 
-	constructor(apiKey: string, options?: DeepseekLLMAdapterOptions) {
-		this.logger = options?.logger;
-		this.baseURL = options?.baseURL ?? "https://api.deepseek.com";
-		this.model = options?.model ?? "deepseek-flash";
+	constructor(
+		apiKey: string,
+		private readonly logger: LoggerPort,
+		options?: DeepseekLLMAdapterOptions,
+	) {
+		const baseURL = options?.baseURL ?? DEFAULT_BASE_URL;
+		this.model = options?.model ?? DEFAULT_MODEL;
 
 		this.client = new OpenAI({
 			apiKey,
-			baseURL: this.baseURL,
+			baseURL,
 		});
 	}
 
@@ -50,7 +52,7 @@ export class DeepseekLLMAdapter implements ChatLLMPort, JsonLLMPort {
 		const openAIMessages = mapDomainMessagesToOpenAI(params.systemPrompt, params.messages);
 		const openAITools = mapToolDefinitionsToOpenAI(params.tools);
 
-		this.logger?.debug("Sending request to Deepseek LLM", {
+		this.logger.debug("Sending request to Deepseek LLM", {
 			model: this.model,
 			messageCount: openAIMessages.length,
 		});
@@ -70,7 +72,14 @@ export class DeepseekLLMAdapter implements ChatLLMPort, JsonLLMPort {
 	}
 
 	async completeJson(params: JsonCompletionParams): Promise<JsonLLMResponse> {
-		const messages = buildStructuredMessages(params.systemPrompt, params.input, params.images);
+		const messages = buildJsonMessages(params.systemPrompt, params.input, params.images);
+
+		this.logger.debug("Sending JSON request to Deepseek LLM", {
+			model: this.model,
+			messageCount: messages.length,
+			imageCount: params.images?.length ?? 0,
+		});
+
 		try {
 			const res = await this.client.chat.completions.create(
 				{
@@ -81,7 +90,7 @@ export class DeepseekLLMAdapter implements ChatLLMPort, JsonLLMPort {
 				},
 				{ signal: params.signal },
 			);
-			return parseStructuredChoice(res);
+			return parseJsonResponse(res);
 		} catch (error) {
 			translateAndThrowDeepseekError(error);
 		}

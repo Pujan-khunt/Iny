@@ -1,11 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { mapDomainMessagesToOpenAI } from "../../../../src/adapters/outbound/llm/DeepseekRequestMapper";
+import {
+	type DeepseekAssistantMessageParam,
+	mapDomainMessagesToOpenAI,
+	mapToolDefinitionsToOpenAI,
+} from "../../../../src/adapters/outbound/llm/DeepseekRequestMapper";
+import type { ToolDefinition } from "../../../../src/core/ports/ToolRegistryPort";
 import type {
-	Message,
-	UserMessage,
 	AssistantTextMessage,
 	AssistantToolCallMessage,
+	Message,
 	ToolResultMessage,
+	UserMessage,
 } from "../../../../src/core/entities/Message";
 
 describe("DeepseekRequestMapper", () => {
@@ -18,7 +23,7 @@ describe("DeepseekRequestMapper", () => {
 					replyTo: "919876543210@s.whatsapp.net",
 					role: "user",
 					content: "hello",
-					timestamp: new Date(),
+					timestamp: new Date("2026-10-31T07:03:00.000Z"),
 				},
 			];
 			const result = mapDomainMessagesToOpenAI("You are Iny", messages);
@@ -114,6 +119,21 @@ describe("DeepseekRequestMapper", () => {
 			});
 		});
 
+		it("should map assistant with whitespace-only content to null alongside tool calls", () => {
+			const messages: Message[] = [
+				{
+					role: "assistant",
+					content: "   ",
+					toolCalls: [{ type: "valid", id: "c1", name: "calc", arguments: { expr: "2+2" } }],
+				},
+			];
+			const result = mapDomainMessagesToOpenAI("System", messages);
+			expect(result[1]).toMatchObject({
+				role: "assistant",
+				content: null,
+			});
+		});
+
 		it("should map assistant with malformed tool call using raw unparsed arguments", () => {
 			const messages: Message[] = [
 				{
@@ -130,8 +150,8 @@ describe("DeepseekRequestMapper", () => {
 				},
 			];
 			const result = mapDomainMessagesToOpenAI("System", messages);
-			const assistantMsg = result[1] as any;
-			expect(assistantMsg.tool_calls[0]).toEqual({
+			const assistantMsg = result[1] as DeepseekAssistantMessageParam;
+			expect(assistantMsg.tool_calls?.[0]).toEqual({
 				id: "c2",
 				type: "function",
 				function: {
@@ -246,13 +266,37 @@ describe("DeepseekRequestMapper", () => {
 			const invalidMsg = {
 				id: "7",
 				userId: 1,
-				role: "unknown" as any,
+				role: "unknown",
 				content: "invalid",
-				timestamp: new Date(),
-			};
-			expect(() => mapDomainMessagesToOpenAI("System", [invalidMsg as Message])).toThrow(
-				/Unhandled message:/,
-			);
+				timestamp: new Date("2026-10-31T07:03:00.000Z"),
+			} as unknown as Message;
+			expect(() => mapDomainMessagesToOpenAI("System", [invalidMsg])).toThrow(/Unhandled message:/);
+		});
+	});
+
+	describe("mapToolDefinitionsToOpenAI", () => {
+		it("returns undefined when tools array is empty", () => {
+			expect(mapToolDefinitionsToOpenAI([])).toBeUndefined();
+		});
+
+		it("maps tool definitions to OpenAI function tool format", () => {
+			const tools: ToolDefinition[] = [
+				{
+					name: "calc",
+					description: "Calculates math expressions",
+					schema: { type: "object", properties: { expr: { type: "string" } } },
+				},
+			];
+			expect(mapToolDefinitionsToOpenAI(tools)).toEqual([
+				{
+					type: "function",
+					function: {
+						name: "calc",
+						description: "Calculates math expressions",
+						parameters: { type: "object", properties: { expr: { type: "string" } } },
+					},
+				},
+			]);
 		});
 	});
 });
