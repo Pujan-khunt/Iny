@@ -1,3 +1,8 @@
+/**
+ * PostgreSQL-backed persistence for Baileys authentication credentials and Signal key store.
+ * Preserves Node `Buffer` instances across `jsonb` via Baileys' `BufferJSON` and surfaces DB
+ * errors instead of silently resetting credentials or returning missing keys.
+ */
 import { eq, and, inArray, sql } from "drizzle-orm";
 import {
 	AuthenticationState,
@@ -10,14 +15,13 @@ import {
 	makeCacheableSignalKeyStore,
 	proto,
 } from "@whiskeysockets/baileys";
-import pino from "pino";
-import { LoggerPort } from "../../../core/ports/LoggerPort";
-import type { Database } from "../databaseSchemas";
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
+import type { Database, DatabaseTransaction } from "../databaseSchemas";
 import { whatsappAuth } from "./postgres/schema";
 
 export interface BaileysSession {
-	state: AuthenticationState;
-	saveCreds: () => Promise<void>;
+	readonly state: AuthenticationState;
+	readonly saveCreds: () => Promise<void>;
 }
 
 export interface BaileysSessionManagerPort {
@@ -25,29 +29,57 @@ export interface BaileysSessionManagerPort {
 	purgeSession(): Promise<void>;
 }
 
-/**
- * PostgreSQL-backed implementation of Baileys authentication and Signal key store
- * with in-memory caching and buffer preservation.
- */
+interface AuthRowInsert {
+	readonly sessionId: string;
+	readonly key: string;
+	readonly value: unknown;
+}
+
+function serializeAuthValue(value: unknown): unknown {
+	// Baileys embeds Buffer/Uint8Array instances inside auth JSON; BufferJSON encodes them as
+	// base64 markers so postgres-js jsonb does not flatten them into byte arrays or index maps.
+	return JSON.parse(JSON.stringify(value, BufferJSON.replacer));
+}
+
+function reviveAuthValue<T>(value: unknown): T {
+	return JSON.parse(JSON.stringify(value), BufferJSON.reviver) as T;
+}
+
+async function upsertAuthRows(
+	executor: Database | DatabaseTransaction,
+	rows: readonly AuthRowInsert[],
+): Promise<void> {
+	await executor
+		.insert(whatsappAuth)
+		.values([...rows])
+		.onConflictDoUpdate({
+			target: [whatsappAuth.sessionId, whatsappAuth.key],
+			set: {
+				value: sql`excluded.value`,
+				updatedAt: sql`now()`,
+			},
+		});
+}
+
 export class PostgresBaileysSessionManager implements BaileysSessionManagerPort {
 	constructor(
-		private db: Database,
-		private logger: LoggerPort,
-		private sessionId: string = "default",
+		private readonly db: Database,
+		private readonly logger: LoggerPort,
+		private readonly sessionId: string = "default",
 	) {}
 
 	async initSession(): Promise<BaileysSession> {
 		const credsData = await this.readData<AuthenticationCreds>("creds");
-		const creds: AuthenticationCreds = credsData || initAuthCreds();
+		const creds: AuthenticationCreds = credsData ?? initAuthCreds();
 
 		const rawKeyStore: SignalKeyStore = {
 			get: async <T extends keyof SignalDataTypeMap>(
 				type: T,
 				ids: string[],
 			): Promise<{ [id: string]: SignalDataTypeMap[T] }> => {
-				const data: Record<string, SignalDataTypeMap[T] | null> = {};
+				const data: { [id: string]: SignalDataTypeMap[T] } = {};
 				if (ids.length === 0) {
-					return data as { [id: string]: SignalDataTypeMap[T] };
+					return data;
 				}
 
 				const dbKeys = ids.map((id) => `${type}-${id}`);
@@ -59,22 +91,18 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 							and(eq(whatsappAuth.sessionId, this.sessionId), inArray(whatsappAuth.key, dbKeys)),
 						);
 
-					const rowMap = new Map<string, SignalDataTypeMap[T]>();
 					for (const row of rows) {
-						let revived: unknown = JSON.parse(JSON.stringify(row.value), BufferJSON.reviver);
+						const id = row.key.slice(type.length + 1);
+						let revived: unknown = reviveAuthValue(row.value);
 						if (type === "app-state-sync-key" && revived) {
+							// Baileys expects protobuf message instances (matching useMultiFileAuthState), not plain JSON.
 							revived = proto.Message.AppStateSyncKeyData.fromObject(
 								revived as proto.Message.IAppStateSyncKeyData,
 							);
 						}
-						rowMap.set(row.key, revived as SignalDataTypeMap[T]);
+						data[id] = revived as SignalDataTypeMap[T];
 					}
-
-					for (const id of ids) {
-						const dbKey = `${type}-${id}`;
-						const item = rowMap.get(dbKey);
-						data[id] = item !== undefined ? item : null;
-					}
+					return data;
 				} catch (err) {
 					this.logger.error("Failed to get Signal keys from PostgreSQL", {
 						error: err,
@@ -82,16 +110,12 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 						idsCount: ids.length,
 						sessionId: this.sessionId,
 					});
-					for (const id of ids) {
-						data[id] = null;
-					}
+					throw err;
 				}
-				return data as { [id: string]: SignalDataTypeMap[T] };
 			},
 
 			set: async (data: SignalDataSet) => {
-				const toUpsert: Array<{ sessionId: string; key: string; value: unknown; updatedAt: Date }> =
-					[];
+				const toUpsert: AuthRowInsert[] = [];
 				const toDelete: string[] = [];
 
 				for (const [category, entries] of Object.entries(data)) {
@@ -99,12 +123,10 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 					for (const [id, value] of Object.entries(entries)) {
 						const dbKey = `${category}-${id}`;
 						if (value !== null && value !== undefined) {
-							const serialized: unknown = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
 							toUpsert.push({
 								sessionId: this.sessionId,
 								key: dbKey,
-								value: serialized,
-								updatedAt: new Date(),
+								value: serializeAuthValue(value),
 							});
 						} else {
 							toDelete.push(dbKey);
@@ -119,16 +141,7 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 				try {
 					await this.db.transaction(async (tx) => {
 						if (toUpsert.length > 0) {
-							await tx
-								.insert(whatsappAuth)
-								.values(toUpsert)
-								.onConflictDoUpdate({
-									target: [whatsappAuth.sessionId, whatsappAuth.key],
-									set: {
-										value: sql`excluded.value`,
-										updatedAt: new Date(),
-									},
-								});
+							await upsertAuthRows(tx, toUpsert);
 						}
 						if (toDelete.length > 0) {
 							await tx
@@ -157,7 +170,7 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 			},
 		};
 
-		const cacheableKeys = makeCacheableSignalKeyStore(rawKeyStore, pino({ level: "silent" }));
+		const cacheableKeys = makeCacheableSignalKeyStore(rawKeyStore);
 
 		return {
 			state: {
@@ -166,6 +179,8 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 					...cacheableKeys,
 					get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 						const result = await cacheableKeys.get(type, ids);
+						// makeCacheableSignalKeyStore.set() writes `null` into NodeCache on deletions
+						// instead of evicting the entry, so strip cached nulls back to absent keys.
 						for (const id of ids) {
 							if ((result as Record<string, unknown>)[id] === null) {
 								delete (result as Record<string, unknown>)[id];
@@ -208,35 +223,25 @@ export class PostgresBaileysSessionManager implements BaileysSessionManagerPort 
 				return null;
 			}
 
-			return JSON.parse(JSON.stringify(rows[0].value), BufferJSON.reviver) as T;
+			return reviveAuthValue<T>(rows[0].value);
 		} catch (err) {
 			this.logger.error("Failed to read WhatsApp auth data from PostgreSQL", {
 				error: err,
 				key,
 				sessionId: this.sessionId,
 			});
-			return null;
+			throw err;
 		}
 	}
 
 	private async writeData(key: string, data: unknown): Promise<void> {
-		const serialized: unknown = JSON.parse(JSON.stringify(data, BufferJSON.replacer));
+		const row: AuthRowInsert = {
+			sessionId: this.sessionId,
+			key,
+			value: serializeAuthValue(data),
+		};
 		try {
-			await this.db
-				.insert(whatsappAuth)
-				.values({
-					sessionId: this.sessionId,
-					key,
-					value: serialized,
-					updatedAt: new Date(),
-				})
-				.onConflictDoUpdate({
-					target: [whatsappAuth.sessionId, whatsappAuth.key],
-					set: {
-						value: sql`excluded.value`,
-						updatedAt: new Date(),
-					},
-				});
+			await upsertAuthRows(this.db, [row]);
 		} catch (err) {
 			this.logger.error("Failed to write WhatsApp auth data to PostgreSQL", {
 				error: err,

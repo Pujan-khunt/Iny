@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
-import { PostgresBaileysSessionManager } from "../../../../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
-import { LoggerPort } from "../../../../src/core/ports/LoggerPort";
-import { proto } from "@whiskeysockets/baileys";
+import { proto, type SignalDataSet } from "@whiskeysockets/baileys";
 import { eq, and, inArray } from "drizzle-orm";
+import { PostgresBaileysSessionManager } from "../../../../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
+import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 import { whatsappAuth } from "../../../../src/adapters/outbound/whatsapp/postgres/schema";
 import { createPostgresTestDb } from "../../../helpers/postgresTestDb";
 
@@ -60,7 +60,7 @@ describe("PostgresBaileysSessionManager", () => {
 	});
 
 	describe("SignalKeyStore get & set Operations", () => {
-		it("should return undefined or null for non-existent keys in batch get", async () => {
+		it("should return undefined for non-existent keys in batch get", async () => {
 			const session = await manager.initSession();
 			const result = await session.state.keys.get("pre-key", ["1", "2"]);
 			expect(result["1"]).toBeUndefined();
@@ -74,16 +74,16 @@ describe("PostgresBaileysSessionManager", () => {
 
 			await session.state.keys.set({
 				"pre-key": {
-					"100": { keyPair: { public: pubBuf, private: privBuf } },
+					"100": { public: pubBuf, private: privBuf },
 				},
-			} as any);
+			});
 
-			const keys: any = await session.state.keys.get("pre-key", ["100"]);
+			const keys = await session.state.keys.get("pre-key", ["100"]);
 			expect(keys["100"]).toBeDefined();
-			expect(Buffer.isBuffer(keys["100"].keyPair.public)).toBe(true);
-			expect(Buffer.isBuffer(keys["100"].keyPair.private)).toBe(true);
-			expect(keys["100"].keyPair.public.equals(pubBuf)).toBe(true);
-			expect(keys["100"].keyPair.private.equals(privBuf)).toBe(true);
+			expect(Buffer.isBuffer(keys["100"].public)).toBe(true);
+			expect(Buffer.isBuffer(keys["100"].private)).toBe(true);
+			expect(Buffer.from(keys["100"].public).equals(pubBuf)).toBe(true);
+			expect(Buffer.from(keys["100"].private).equals(privBuf)).toBe(true);
 		});
 
 		it("should revive app-state-sync-key as proto AppStateSyncKeyData instances", async () => {
@@ -100,7 +100,7 @@ describe("PostgresBaileysSessionManager", () => {
 
 			const keys = await session.state.keys.get("app-state-sync-key", ["sync-1"]);
 			expect(keys["sync-1"]).toBeDefined();
-			expect(keys["sync-1"].keyData).toBeDefined();
+			expect(keys["sync-1"]).toBeInstanceOf(proto.Message.AppStateSyncKeyData);
 			expect(Buffer.isBuffer(keys["sync-1"].keyData)).toBe(true);
 		});
 
@@ -108,14 +108,13 @@ describe("PostgresBaileysSessionManager", () => {
 			const session = await manager.initSession();
 			await session.state.keys.set({
 				session: {
-					"user-1": { active: true },
+					"user-1": Buffer.from("active-session"),
 				},
-			} as any);
+			});
 
 			const before = await session.state.keys.get("session", ["user-1"]);
-			expect(before["user-1"]).toEqual({ active: true });
+			expect(Buffer.from(before["user-1"]).toString()).toBe("active-session");
 
-			// Delete by setting to null
 			await session.state.keys.set({
 				session: {
 					"user-1": null,
@@ -129,23 +128,20 @@ describe("PostgresBaileysSessionManager", () => {
 		it("should properly upsert falsy non-null values and not delete them", async () => {
 			const session = await manager.initSession();
 
-			// First insert an existing key to verify updating to falsy non-null does not delete it
 			await session.state.keys.set({
 				session: {
 					"existing-bool": true,
 				},
-			} as any);
+			} as unknown as SignalDataSet);
 
-			// Update existing key to false, and set other falsy non-null values (number 0, empty string "")
 			await session.state.keys.set({
 				session: {
 					"existing-bool": false,
 					"num-zero": 0,
 					"empty-string": "",
 				},
-			} as any);
+			} as unknown as SignalDataSet);
 
-			// Direct DB query verifying that falsy non-null values were upserted and not deleted
 			const rows = await db
 				.select()
 				.from(whatsappAuth)
@@ -171,18 +167,16 @@ describe("PostgresBaileysSessionManager", () => {
 			const session = await manager.initSession();
 			await session.state.keys.set({
 				"sender-key": {
-					"group-1": { secret: Buffer.from("secret-bytes") },
+					"group-1": Buffer.from("secret-bytes"),
 				},
-			} as any);
+			});
 
 			const selectSpy = vi.spyOn(db, "select");
 
-			// First get hits cache since it was set via session.state.keys.set
 			const result1 = await session.state.keys.get("sender-key", ["group-1"]);
 			expect(result1["group-1"]).toBeDefined();
 			expect(selectSpy).not.toHaveBeenCalled();
 
-			// Subsequent get also hits cache
 			const result2 = await session.state.keys.get("sender-key", ["group-1"]);
 			expect(result2["group-1"]).toBeDefined();
 			expect(selectSpy).not.toHaveBeenCalled();
@@ -225,11 +219,9 @@ describe("PostgresBaileysSessionManager", () => {
 
 			await managerA.purgeSession();
 
-			// Reloading account-a yields fresh unregistered creds
 			const reloadedA = await managerA.initSession();
 			expect(reloadedA.state.creds.registered).toBe(false);
 
-			// Account-b remains registered
 			const reloadedB = await managerB.initSession();
 			expect(reloadedB.state.creds.registered).toBe(true);
 		});
@@ -262,14 +254,15 @@ describe("PostgresBaileysSessionManager", () => {
 			expect(txSpy).not.toHaveBeenCalled();
 		});
 
-		it("should log error when db fails during keys.get and return null entries", async () => {
+		it("should log error and rethrow when db fails during keys.get", async () => {
 			const session = await manager.initSession();
 			vi.spyOn(db, "select").mockImplementationOnce(() => {
 				throw new Error("Database select failure");
 			});
 
-			const result = await session.state.keys.get("pre-key", ["err-id"]);
-			expect(result["err-id"]).toBeUndefined();
+			await expect(session.state.keys.get("pre-key", ["err-id"])).rejects.toThrow(
+				"Database select failure",
+			);
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to get Signal keys from PostgreSQL",
 				expect.objectContaining({
@@ -287,10 +280,10 @@ describe("PostgresBaileysSessionManager", () => {
 
 			await expect(
 				session.state.keys.set({
-					"pre-key": {
-						"fail-id": { key: "val" },
+					"lid-mapping": {
+						"fail-id": "val",
 					},
-				} as any),
+				}),
 			).rejects.toThrow("Transaction failed");
 
 			expect(mockLogger.error).toHaveBeenCalledWith(
@@ -316,14 +309,12 @@ describe("PostgresBaileysSessionManager", () => {
 			);
 		});
 
-		it("should log error and return null when db fails during readData", async () => {
+		it("should log error and rethrow when db fails during initSession creds read", async () => {
 			vi.spyOn(db, "select").mockImplementationOnce(() => {
 				throw new Error("Read error");
 			});
 
-			// initSession calls readData('creds')
-			const session = await manager.initSession();
-			expect(session.state.creds).toBeDefined();
+			await expect(manager.initSession()).rejects.toThrow("Read error");
 			expect(mockLogger.error).toHaveBeenCalledWith(
 				"Failed to read WhatsApp auth data from PostgreSQL",
 				expect.objectContaining({ error: expect.any(Error), key: "creds", sessionId: "default" }),

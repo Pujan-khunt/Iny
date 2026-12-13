@@ -1,3 +1,7 @@
+/**
+ * Drizzle PostgreSQL schema for Baileys WhatsApp authentication credentials and Signal keys.
+ * Partitions persisted state by `session_id` with a composite primary key on `(session_id, key)`.
+ */
 import { pgTable, varchar, jsonb, timestamp, primaryKey } from "drizzle-orm/pg-core";
 
 export const whatsappAuth = pgTable(
@@ -10,6 +14,3 @@ export const whatsappAuth = pgTable(
 	},
 	(table) => [primaryKey({ columns: [table.sessionId, table.key] })],
 );
-
-export type WhatsappAuthRow = typeof whatsappAuth.$inferSelect;
-export type NewWhatsappAuthRow = typeof whatsappAuth.$inferInsert;
