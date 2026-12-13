@@ -4,7 +4,7 @@
  */
 
 import { z } from "zod";
-import { parseBatchTokens } from "../utils/BatchTokens";
+import { ALL_BATCHES_TOKEN, parseBatchTokens } from "../utils/BatchTokens";
 import { isValidISODate } from "../utils/Temporal";
 import { mealSlotSchema, type MealSlot, type Vendor } from "./MessMeal";
 
@@ -31,7 +31,10 @@ const locationSplitPayloadSchema = z
 		message: "At least one venue must contain batch assignments",
 	})
 	.refine(
-		(d) => !(d.hostelBatches.includes("ALL_BATCHES") && d.collegeBatches.includes("ALL_BATCHES")),
+		(d) =>
+			!(
+				d.hostelBatches.includes(ALL_BATCHES_TOKEN) && d.collegeBatches.includes(ALL_BATCHES_TOKEN)
+			),
 		{
 			message: "Cannot allocate ALL_BATCHES to both hostel and college simultaneously",
 		},
@@ -101,19 +104,40 @@ export type TimingAdjustmentPayload = z.infer<typeof timingAdjustmentPayloadSche
 export type DishUpdatePayload = z.infer<typeof dishUpdatePayloadSchema>;
 export type MealSwapPayload = z.infer<typeof mealSwapPayloadSchema>;
 
-export type MessAnnouncementType =
-	"location_split" | "timing_adjustment" | "dish_update" | "meal_swap";
-
-export type MessAnnouncementPayload =
-	LocationSplitPayload | TimingAdjustmentPayload | DishUpdatePayload | MealSwapPayload;
-
-export interface MessAnnouncement {
-	readonly announcementType: MessAnnouncementType;
+interface BaseMessAnnouncement {
 	readonly mealDate: string;
 	readonly mealSlot: MealSlot | null;
 	readonly vendor: Vendor | null;
-	readonly details: MessAnnouncementPayload;
 }
+
+export interface LocationSplitAnnouncement extends BaseMessAnnouncement {
+	readonly announcementType: "location_split";
+	readonly details: LocationSplitPayload;
+}
+
+export interface TimingAdjustmentAnnouncement extends BaseMessAnnouncement {
+	readonly announcementType: "timing_adjustment";
+	readonly details: TimingAdjustmentPayload;
+}
+
+export interface DishUpdateAnnouncement extends BaseMessAnnouncement {
+	readonly announcementType: "dish_update";
+	readonly details: DishUpdatePayload;
+}
+
+export interface MealSwapAnnouncement extends BaseMessAnnouncement {
+	readonly announcementType: "meal_swap";
+	readonly details: MealSwapPayload;
+}
+
+export type MessAnnouncement =
+	| LocationSplitAnnouncement
+	| TimingAdjustmentAnnouncement
+	| DishUpdateAnnouncement
+	| MealSwapAnnouncement;
+
+export type MessAnnouncementType = MessAnnouncement["announcementType"];
+export type MessAnnouncementPayload = MessAnnouncement["details"];
 
 /** Validates and normalizes a `location_split` announcement payload. */
 export function parseLocationSplitPayload(raw: unknown): LocationSplitPayload {
