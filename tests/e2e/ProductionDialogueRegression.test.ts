@@ -19,6 +19,7 @@ import type { MealSlot, Vendor } from "../../src/core/entities/MessMeal";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
 import type { MessageFeedbackPort } from "../../src/core/ports/MessageFeedbackPort";
 import type { MessageSenderPort } from "../../src/core/ports/MessageSenderPort";
+import type { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
 import { AgentLoop } from "../../src/core/services/AgentLoop";
 import { HandleIncomingUserMessage } from "../../src/core/use-cases/HandleIncomingUserMessage";
 import { DisplayMessCardTool } from "../../src/tools/DisplayMessCardTool";
@@ -116,7 +117,12 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			maxTurns: 10,
 			ttlMs: 24 * 60 * 60 * 1000,
 		});
-		displayTool = new DisplayMessCardTool(messRepo, () => new Date(Date.now()));
+		const userIdentityStub: UserIdentityPort = {
+			findOrCreateUser: vi.fn(),
+			getDefaultVendor: vi.fn().mockResolvedValue(null),
+			setDefaultVendor: vi.fn(),
+		};
+		displayTool = new DisplayMessCardTool(messRepo, userIdentityStub, () => new Date(Date.now()));
 		registry = new InMemoryToolRegistry(mockLogger);
 		registry.register(displayTool);
 		deepseekLLMAdapter = new DeepseekLLMAdapter("mock-key", { logger: mockLogger });

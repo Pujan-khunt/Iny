@@ -1,31 +1,23 @@
+/**
+ * Terminal tool that updates a student's persistent default mess caterer
+ * via `UserIdentityPort` and formats a WhatsApp confirmation message.
+ */
+
 import { z } from "zod";
 import { BaseTool } from "./BaseTool";
-import { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort";
-import { UserIdentityPort } from "../core/ports/UserIdentityPort";
-import { Vendor, vendorSchema } from "../core/entities/MessMeal";
+import { VENDOR_DISPLAY_NAMES } from "./MessCardRenderer";
+import type { ToolExecutionContext, ToolResult } from "../core/ports/ToolRegistryPort";
+import type { UserIdentityPort } from "../core/ports/UserIdentityPort";
+import { vendorSchema } from "../core/entities/MessMeal";
 
 const setDefaultMessSchema = z.object({
-	vendor: vendorSchema.describe(
-		'The mess caterer to set as default: "cheftalk_regular", "cheftalk_jain", or "tcb" (The Craving Brew / Uniworld).',
-	),
+	vendor: vendorSchema.describe("Mess caterer to set as default."),
 });
 
-type SetDefaultMessInput = z.infer<typeof setDefaultMessSchema>;
-
-const VENDOR_LABELS: Record<Vendor, string> = {
-	cheftalk_regular: "Cheftalk",
-	cheftalk_jain: "Cheftalk Jain",
-	tcb: "TCB",
-};
-
-/**
- * Tool for setting the user's persistent default mess preference.
- */
 export class SetDefaultMessTool extends BaseTool<typeof setDefaultMessSchema> {
 	readonly name = "set_default_mess";
 	readonly description =
-		'Sets the user\'s default mess caterer preference (e.g. "set default to TCB", "make cheftalk my default mess"). ' +
-		"Output is terminal. Call when the user explicitly expresses intent to change their default mess.";
+		"Updates the user's persistent default mess caterer when they explicitly ask to change or set their default mess.";
 	protected readonly schema = setDefaultMessSchema;
 
 	constructor(private readonly userIdentity: UserIdentityPort) {
@@ -33,17 +25,14 @@ export class SetDefaultMessTool extends BaseTool<typeof setDefaultMessSchema> {
 	}
 
 	protected async run(
-		args: SetDefaultMessInput,
+		args: z.infer<typeof setDefaultMessSchema>,
 		context: ToolExecutionContext,
 	): Promise<ToolResult> {
 		const updated = await this.userIdentity.setDefaultVendor(context.userId, args.vendor);
 		if (!updated) {
-			return {
-				content: "Error: User record not found to update default mess.",
-				isTerminal: true,
-			};
+			throw new Error(`User ${context.userId} not found when updating default mess.`);
 		}
-		const label = VENDOR_LABELS[updated];
+		const label = VENDOR_DISPLAY_NAMES[updated];
 		return {
 			content: `✅ Your default vendor has been updated to *${label}*. When you ask for "menu", you'll see ${label} by default.`,
 			isTerminal: true,

@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryMessDetailsTool } from "../../src/tools/QueryMessDetailsTool";
-import { MessRepositoryPort } from "../../src/core/ports/MessRepositoryPort";
-import { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
-import { ResolvedMealInfo } from "../../src/core/entities/MessMeal";
+import type { MessRepositoryPort } from "../../src/core/ports/MessRepositoryPort";
+import type { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
+import type { ResolvedMealInfo } from "../../src/core/entities/MessMeal";
 
 describe("QueryMessDetailsTool", () => {
 	let mockMessRepo: MessRepositoryPort;
+	let mockUserIdentity: UserIdentityPort;
 
 	const sampleResolved: ResolvedMealInfo = {
 		mealDate: "2026-10-08",
@@ -27,12 +28,15 @@ describe("QueryMessDetailsTool", () => {
 		mockMessRepo = {
 			getResolvedMeal: vi.fn().mockResolvedValue(sampleResolved),
 		};
+		mockUserIdentity = {
+			findOrCreateUser: vi.fn(),
+			getDefaultVendor: vi.fn().mockResolvedValue(null),
+			setDefaultVendor: vi.fn(),
+		};
 	});
 
-	it("exposes definition with correct name and non-terminal execution", async () => {
-		const tool = new QueryMessDetailsTool(mockMessRepo);
-		expect(tool.name).toBe("query_mess_details");
-		expect(tool.description).toBeDefined();
+	it("returns non-terminal JSON payload with fallback default vendor and resolved meals", async () => {
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity);
 
 		const result = await tool.execute(
 			{
@@ -43,7 +47,10 @@ describe("QueryMessDetailsTool", () => {
 		);
 
 		expect(result.isTerminal).toBe(false);
-		expect(result.content).toBe(JSON.stringify(sampleResolved));
+		expect(JSON.parse(result.content)).toEqual({
+			userDefaultVendor: "cheftalk_regular",
+			...sampleResolved,
+		});
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
 			mealDate: "2026-10-08",
 			mealSlot: "lunch",
@@ -51,16 +58,11 @@ describe("QueryMessDetailsTool", () => {
 		});
 	});
 
-	it("defaults mealDate to IST date if omitted", async () => {
+	it("defaults mealDate to IST date when omitted", async () => {
 		const fixedNow = new Date("2026-10-08T06:30:00Z"); // 12:00 PM IST on 2026-10-08
-		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity, () => fixedNow);
 
-		const result = await tool.execute(
-			{
-				mealSlot: "dinner",
-			},
-			{ userId: 1 },
-		);
+		const result = await tool.execute({ mealSlot: "dinner" }, { userId: 1 });
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -71,7 +73,7 @@ describe("QueryMessDetailsTool", () => {
 	});
 
 	it("passes vendor filter when provided", async () => {
-		const tool = new QueryMessDetailsTool(mockMessRepo);
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity);
 
 		await tool.execute(
 			{
@@ -91,7 +93,7 @@ describe("QueryMessDetailsTool", () => {
 
 	it("defaults mealSlot to 'all' and queries all slots (mealSlot: undefined) when omitted", async () => {
 		const fixedNow = new Date("2026-10-08T06:30:00Z");
-		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity, () => fixedNow);
 
 		const result = await tool.execute({}, { userId: 1 });
 
@@ -106,14 +108,9 @@ describe("QueryMessDetailsTool", () => {
 	it("resolves next upcoming meal slot when mealSlot is 'upcoming'", async () => {
 		// 10:00 AM IST on 2026-10-08 -> active/upcoming slot is lunch
 		const fixedNow = new Date("2026-10-08T04:30:00Z");
-		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity, () => fixedNow);
 
-		const result = await tool.execute(
-			{
-				mealSlot: "upcoming",
-			},
-			{ userId: 1 },
-		);
+		const result = await tool.execute({ mealSlot: "upcoming" }, { userId: 1 });
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockMessRepo.getResolvedMeal).toHaveBeenCalledWith({
@@ -126,7 +123,7 @@ describe("QueryMessDetailsTool", () => {
 	it("resolves upcoming slot to breakfast when a future date is queried", async () => {
 		// 3:00 PM IST on 2026-10-08 -> active/upcoming slot today is dinner
 		const fixedNow = new Date("2026-10-08T09:30:00Z");
-		const tool = new QueryMessDetailsTool(mockMessRepo, () => fixedNow);
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity, () => fixedNow);
 
 		const result = await tool.execute(
 			{
@@ -144,14 +141,10 @@ describe("QueryMessDetailsTool", () => {
 		});
 	});
 
-	it("resolves caller userDefaultVendor when userIdentity and userId are provided", async () => {
-		const mockUserIdentity: UserIdentityPort = {
-			findOrCreateUser: vi.fn(),
-			getDefaultVendor: vi.fn().mockResolvedValue("tcb"),
-			setDefaultVendor: vi.fn(),
-		};
-
+	it("includes caller userDefaultVendor from UserIdentityPort", async () => {
+		vi.mocked(mockUserIdentity.getDefaultVendor).mockResolvedValueOnce("tcb");
 		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity);
+
 		const result = await tool.execute(
 			{
 				mealDate: "2026-10-08",
@@ -162,8 +155,19 @@ describe("QueryMessDetailsTool", () => {
 
 		expect(result.isTerminal).toBe(false);
 		expect(mockUserIdentity.getDefaultVendor).toHaveBeenCalledWith(42);
-		const parsed = JSON.parse(result.content);
-		expect(parsed.userDefaultVendor).toBe("tcb");
-		expect(parsed.mealSlot).toBe("lunch");
+		expect(JSON.parse(result.content)).toMatchObject({
+			userDefaultVendor: "tcb",
+			mealSlot: "lunch",
+		});
+	});
+
+	it("rejects impossible calendar dates before querying the repository", async () => {
+		const tool = new QueryMessDetailsTool(mockMessRepo, mockUserIdentity);
+
+		const result = await tool.execute({ mealDate: "2026-02-30" }, { userId: 1 });
+
+		expect(result.isTerminal).toBe(false);
+		expect(result.content).toContain("Error: Invalid tool arguments");
+		expect(mockMessRepo.getResolvedMeal).not.toHaveBeenCalled();
 	});
 });
