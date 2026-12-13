@@ -4,6 +4,7 @@ This file tracks agreed architectural decisions and cleanup handoffs discovered 
 
 ## Mess Ingestion Pipeline Services
 
+- **Discriminate `MessAnnouncement` in `src/core/entities/MessAnnouncement.ts`:** `MessOverlayResolver`'s `MessAnnouncementRecord` is now a discriminated union, while `MessAnnouncement` still pairs `announcementType: MessAnnouncementType` with `details: MessAnnouncementPayload` for ingestion (`MessPipelinePass4Gate`, `PostgresMessIngestionRepository`). Convert `MessAnnouncement` to a discriminated union and reuse `ALL_BATCHES_TOKEN` / `ALL_OTHER_BATCHES_TOKEN` from `BatchTokens.ts` when auditing `MessAnnouncement` / ingestion services.
 - **Eliminate `src/core/services/PipelineContext.ts` entirely (agreed Option B):** Replace the mutable 11-field `PipelineContext` blackboard with typed stage-to-stage inputs and return values orchestrated by `IngestMessMessage`:
   - `ModalityPreparer.prepare(job, signal) -> PreparedMedia` (`{ textBody, rasterizedPages, extractedPdfText }`)
   - `Pass0.classify(job, media, accumulator, signal) -> MessClassification`
