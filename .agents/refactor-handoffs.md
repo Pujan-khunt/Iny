@@ -2,21 +2,6 @@
 
 This file tracks agreed architectural decisions and cleanup handoffs discovered while refactoring one subsystem that belong to a future subsystem's dedicated session. Remove items once completed.
 
-## Mess Ingestion Pipeline Services
-
-- **Discriminate `MessAnnouncement` in `src/core/entities/MessAnnouncement.ts`:** `MessOverlayResolver`'s `MessAnnouncementRecord` is now a discriminated union, while `MessAnnouncement` still pairs `announcementType: MessAnnouncementType` with `details: MessAnnouncementPayload` for ingestion (`MessPipelinePass4Gate`, `PostgresMessIngestionRepository`). Convert `MessAnnouncement` to a discriminated union and reuse `ALL_BATCHES_TOKEN` / `ALL_OTHER_BATCHES_TOKEN` from `BatchTokens.ts` when auditing `MessAnnouncement` / ingestion services.
-- **Eliminate `src/core/services/PipelineContext.ts` entirely (agreed Option B):** Replace the mutable 11-field `PipelineContext` blackboard with typed stage-to-stage inputs and return values orchestrated by `IngestMessMessage`:
-  - `ModalityPreparer.prepare(job, signal) -> PreparedMedia` (`{ textBody, rasterizedPages, extractedPdfText }`)
-  - `Pass0.classify(job, media, accumulator, signal) -> MessClassification`
-  - `Pass1.extract(job, media, classification, accumulator, signal) -> ExtractedPayload` (discriminated union `{ kind: "menu"; data: Pass1MenuExtractionOutput } | { kind: "announcement"; data: Pass1AnnouncementItem[] }`, eliminating the `{ announcements: [...] }` wrapper)
-  - `Pass2.verify(job, media, extracted, accumulator, signal) -> VerificationResult` (`{ status, summary, discrepancies }`)
-  - `Pass3.repair(job, media, extracted, verification, accumulator, signal) -> ExtractedPayload`
-  - `Pass4.validate(sentAt, payload) -> ExtractedPayload`
-  - _(Note: `MessIngestionRepositoryPort.recordOutcome(outcome)` already uses explicit typed discriminated-union DTOs with zero `PipelineContext` coupling.)_
-- **Remove pass-through re-export in `MessPipelinePass2Verify.ts`:** Line 14 re-exports `VerificationStatus` and `Pass2Discrepancy` from `PipelineContext`; once `Pass2` owns `VerificationResult`, define those types cleanly at their owning boundary.
-- **Replace manual LLM JSON parsing and unsafe `as` casts with Zod:** `zod` is permitted in `src/core/` as the sole schema-validation exception (see `AGENTS.md`), so Pass 0–4 can replace manual JSON checks and unsafe `as` casts with Zod schemas.
-- **Remove dead `weekStartDate`/`weekEndDate` menu extraction fields:** `extract_menu.v4.md` no longer asks for `weekStartDate`/`weekEndDate` since nothing stores or reads them; remove the dead optional fields from `Pass1MenuExtractionOutput` in `src/core/services/PipelineContext.ts` and their normalization lines in `src/core/services/MessPipelineHelpers.ts`.
-
 ## Prompt Registry Outbound Adapter (`src/adapters/outbound/prompt-registry/`)
 
 - **Remove unused `registerPrompt` write path:** Prompt registration uses `syncFromDisk()` on boot; remove `registerPrompt` and `findExistingPrompt` in `PostgresPromptRegistryAdapter` and `promptSyncHelper` once their tests are updated or retired.
