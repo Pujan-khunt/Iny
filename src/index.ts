@@ -35,7 +35,9 @@ import { QueryMessDetailsTool } from "./tools/QueryMessDetailsTool";
 import { SetDefaultMessTool } from "./tools/SetDefaultMessTool";
 import { DirectMessageInboundAdapter } from "./adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { FoodAnnouncementInboundAdapter } from "./adapters/inbound/whatsapp/FoodAnnouncementInboundAdapter";
-import * as rMod from "./adapters/inbound/whatsapp/router";
+import { WhatsAppMessageContentExtractor } from "./adapters/inbound/whatsapp/router/WhatsAppMessageContentExtractor";
+import { WhatsAppMessageNormalizer } from "./adapters/inbound/whatsapp/router/WhatsAppMessageNormalizer";
+import { WhatsAppMessageRouter } from "./adapters/inbound/whatsapp/router/WhatsAppMessageRouter";
 import { FoodIngestionWorker } from "./adapters/inbound/workers/FoodIngestionWorker";
 import { ApplicationLifecycle } from "./runtime/ApplicationLifecycle";
 
@@ -103,10 +105,10 @@ const foodAnnouncementAdapter = new FoodAnnouncementInboundAdapter({
 	inbox: messInboxAdapter,
 	logger: logMod("food-announcements"),
 });
-const router = new rMod.WhatsAppMessageRouter(
-	new rMod.WhatsAppMessageNormalizer(
+const router = new WhatsAppMessageRouter(
+	new WhatsAppMessageNormalizer(
 		logMod("normalizer"),
-		new rMod.WhatsAppMessageContentExtractor(logMod("content-extractor")),
+		new WhatsAppMessageContentExtractor(logMod("content-extractor")),
 	),
 	logMod("router"),
 )
@@ -119,8 +121,7 @@ const router = new rMod.WhatsAppMessageRouter(
 				(await connection.getSocket()?.signalRepository.lidMapping.getLIDForPN(pnJid)) ?? null,
 			logMod("direct-message"),
 		),
-	)
-	.register(new rMod.CatchAllLoggingHandler(logMod("catch-all-handler")));
+	);
 
 const lifecycle = new ApplicationLifecycle({
 	logger,

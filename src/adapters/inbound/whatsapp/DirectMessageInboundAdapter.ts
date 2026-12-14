@@ -3,21 +3,32 @@
  * Resolves the sender's canonical Linked Identity (LID), enrolls them on first contact,
  * and hands off a domain `UserMessage` to `HandleIncomingUserMessage`.
  */
-
 import type { UserMessage } from "../../../core/entities/Message";
-import { LoggerPort } from "../../../core/ports/LoggerPort";
-import { UserIdentityPort } from "../../../core/ports/UserIdentityPort";
-import { HandleIncomingUserMessage } from "../../../core/use-cases/HandleIncomingUserMessage";
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
+import type { UserIdentityPort } from "../../../core/ports/UserIdentityPort";
+import type { HandleIncomingUserMessage } from "../../../core/use-cases/HandleIncomingUserMessage";
 import { WhatsAppJid } from "../../common/whatsapp/WhatsAppJid";
-import {
+import type {
+	DirectWhatsAppMessage,
 	NormalizedWhatsAppMessage,
 	WhatsAppMessageHandler,
+	WhatsAppTextContent,
 	WhatsAppUpsertType,
 } from "./router/NormalizedWhatsAppMessage";
 
+function isDirectTextMessage(
+	message: NormalizedWhatsAppMessage,
+): message is DirectWhatsAppMessage & { readonly content: WhatsAppTextContent } {
+	return (
+		message.chatType === "direct" &&
+		message.content.type === "text" &&
+		message.content.text.trim().length > 0
+	);
+}
+
 export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 	readonly name = "direct-message";
-	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify"] as const;
+	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify"];
 
 	constructor(
 		private readonly useCase: HandleIncomingUserMessage,
@@ -27,15 +38,12 @@ export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 	) {}
 
 	matches(message: NormalizedWhatsAppMessage): boolean {
-		return Boolean(
-			message.chatType === "direct" &&
-			message.content.type === "text" &&
-			message.content.text &&
-			message.content.text.trim().length > 0,
-		);
+		return isDirectTextMessage(message);
 	}
 
 	async handle(message: NormalizedWhatsAppMessage): Promise<void> {
+		if (!isDirectTextMessage(message)) return;
+
 		const lidJid = await this.resolveCanonicalLidJid(message);
 		if (!lidJid) {
 			this.logger.warn("Direct message ignored: unable to resolve sender LID", {
@@ -50,27 +58,30 @@ export class DirectMessageInboundAdapter implements WhatsAppMessageHandler {
 		const userId = await this.userIdentity.findOrCreateUser({
 			lidJid,
 			phoneNumber,
-			name: message.pushName ?? null,
+			name: message.pushName,
 		});
 
 		const userMessage: UserMessage = {
 			id: message.messageId,
 			userId,
-			replyTo: WhatsAppJid.normalize(message.chatJid) ?? message.chatJid,
+			replyTo: message.chatJid,
 			role: "user",
-			content: message.content.text ?? "",
+			content: message.content.text,
 			timestamp: new Date(message.timestamp),
 		};
 
 		await this.useCase.execute(userMessage);
 	}
 
-	private async resolveCanonicalLidJid(message: NormalizedWhatsAppMessage): Promise<string | null> {
+	private async resolveCanonicalLidJid(message: DirectWhatsAppMessage): Promise<string | null> {
 		if (message.senderType === "lid") {
-			return WhatsAppJid.normalize(message.senderJid);
+			return message.senderJid;
+		}
+		if (message.senderType !== "pn") {
+			return null;
 		}
 		if (message.companionLidJid) {
-			return WhatsAppJid.normalize(message.companionLidJid);
+			return message.companionLidJid;
 		}
 		const resolved = await this.resolveLidForPn(message.senderJid);
 		if (!resolved) {

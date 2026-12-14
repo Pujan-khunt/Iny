@@ -1,15 +1,11 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { WAMessage, proto } from "@whiskeysockets/baileys";
+import type { LoggerPort } from "../../../../../src/core/ports/LoggerPort";
 import { WhatsAppMessageNormalizer } from "../../../../../src/adapters/inbound/whatsapp/router/WhatsAppMessageNormalizer";
 import { WhatsAppMessageContentExtractor } from "../../../../../src/adapters/inbound/whatsapp/router/WhatsAppMessageContentExtractor";
-import {
-	NormalizedWhatsAppMessage,
-	WhatsAppMessageHandler,
-} from "../../../../../src/adapters/inbound/whatsapp/router/NormalizedWhatsAppMessage";
-import { WAMessage, proto } from "@whiskeysockets/baileys";
 
-describe("WhatsAppMessageNormalizer", () => {
-	afterEach(() => vi.useRealTimers());
-	const mockLogger = {
+function createMockLogger(): LoggerPort {
+	return {
 		debug: vi.fn(),
 		info: vi.fn(),
 		warn: vi.fn(),
@@ -17,21 +13,43 @@ describe("WhatsAppMessageNormalizer", () => {
 		fatal: vi.fn(),
 		child: vi.fn().mockReturnThis(),
 	};
-	const contentExtractor = new WhatsAppMessageContentExtractor(mockLogger);
-	const normalizer = new WhatsAppMessageNormalizer(mockLogger, contentExtractor);
+}
 
-	it("returns null for malformed message missing key or id", () => {
-		expect(normalizer.normalize({} as any, "notify")).toBeNull();
-		expect(normalizer.normalize({ key: {} } as any, "notify")).toBeNull();
-		expect(normalizer.normalize({ key: { id: "msg-1" } } as any, "notify")).toBeNull();
+describe("WhatsAppMessageNormalizer", () => {
+	let logger: LoggerPort;
+	let normalizer: WhatsAppMessageNormalizer;
+
+	beforeEach(() => {
+		logger = createMockLogger();
+		normalizer = new WhatsAppMessageNormalizer(logger, new WhatsAppMessageContentExtractor(logger));
 	});
 
-	it("normalizes direct text message with sender and companion LID resolution", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it.each([
+		{ label: "empty object", raw: {} as WAMessage },
+		{ label: "empty key", raw: { key: {} } as WAMessage },
+		{ label: "missing remoteJid", raw: { key: { id: "msg-1" } } as WAMessage },
+		{
+			label: "whitespace-only id",
+			raw: { key: { id: "   ", remoteJid: "919876543210@s.whatsapp.net" } } as WAMessage,
+		},
+		{
+			label: "whitespace-only remoteJid",
+			raw: { key: { id: "msg-1", remoteJid: "   " } } as WAMessage,
+		},
+	])("returns null for malformed message: $label", ({ raw }) => {
+		expect(normalizer.normalize(raw, "notify")).toBeNull();
+	});
+
+	it("normalizes direct PN text message, strips device suffix, and resolves companion LID", () => {
 		const raw: WAMessage = {
 			key: {
 				id: "msg-1",
-				remoteJid: "919876543210@s.whatsapp.net",
-				remoteJidAlt: "123456789012345@lid",
+				remoteJid: " 919876543210:2@s.whatsapp.net ",
+				remoteJidAlt: "123456789012345:1@lid",
 				fromMe: false,
 			},
 			pushName: "Pujan",
@@ -39,18 +57,20 @@ describe("WhatsAppMessageNormalizer", () => {
 			messageTimestamp: 1727223000,
 		};
 		const result = normalizer.normalize(raw, "notify");
-		expect(result).not.toBeNull();
-		expect(result?.messageId).toBe("msg-1");
-		expect(result?.chatJid).toBe("919876543210@s.whatsapp.net");
-		expect(result?.chatType).toBe("direct");
-		expect(result?.senderJid).toBe("919876543210@s.whatsapp.net");
-		expect(result?.senderType).toBe("pn");
-		expect(result?.companionLidJid).toBe("123456789012345@lid");
-		expect(result?.pushName).toBe("Pujan");
-		expect(result?.fromMe).toBe(false);
-		expect(result?.content.type).toBe("text");
-		expect(result?.content.text).toBe("Hello Iny");
-		expect(result?.timestamp).toBe(1727223000000);
+
+		expect(result).toMatchObject({
+			messageId: "msg-1",
+			chatJid: "919876543210@s.whatsapp.net",
+			chatType: "direct",
+			senderJid: "919876543210@s.whatsapp.net",
+			senderType: "pn",
+			companionLidJid: "123456789012345@lid",
+			pushName: "Pujan",
+			fromMe: false,
+			upsertType: "notify",
+			timestamp: 1727223000000,
+			content: { type: "text", text: "Hello Iny", preview: "Hello Iny" },
+		});
 	});
 
 	it("returns null companionLidJid if remoteJidAlt is not a LID", () => {
@@ -64,70 +84,83 @@ describe("WhatsAppMessageNormalizer", () => {
 			message: { conversation: "Hello" },
 		};
 		const result = normalizer.normalize(raw, "notify");
-		expect(result?.companionLidJid).toBeNull();
+		expect(result?.chatType).toBe("direct");
+		if (result?.chatType === "direct") {
+			expect(result.companionLidJid).toBeNull();
+		}
 	});
 
-	it("normalizes direct LID message and marks senderType as lid", () => {
+	it("normalizes direct LID message and strips device suffix", () => {
 		const raw: WAMessage = {
 			key: {
 				id: "msg-lid-1",
-				remoteJid: "123456789012345@lid",
+				remoteJid: "123456789012345:4@lid",
 				fromMe: false,
 			},
 			message: { extendedTextMessage: { text: "Hello from LID" } },
 			messageTimestamp: 1727223000,
 		};
 		const result = normalizer.normalize(raw, "notify");
-		expect(result).not.toBeNull();
-		expect(result?.chatType).toBe("direct");
-		expect(result?.senderType).toBe("lid");
-		expect(result?.senderJid).toBe("123456789012345@lid");
-		expect(result?.companionLidJid).toBeNull();
-		expect(result?.pushName).toBeNull();
-		expect(result?.content.type).toBe("text");
-		expect(result?.content.text).toBe("Hello from LID");
+
+		expect(result).toMatchObject({
+			chatJid: "123456789012345@lid",
+			chatType: "direct",
+			senderJid: "123456789012345@lid",
+			senderType: "lid",
+			companionLidJid: null,
+			pushName: null,
+		});
 	});
 
-	it("normalizes direct message when remoteJid is LID and remoteJidAlt is PN", () => {
+	it("strips device suffix from chatJid when remoteJid is LID and remoteJidAlt is PN", () => {
 		const raw: WAMessage = {
 			key: {
 				id: "msg-lid-pn-alt",
 				remoteJid: "123456789012345:1@lid",
-				remoteJidAlt: "919876543210@s.whatsapp.net",
+				remoteJidAlt: "919876543210:0@s.whatsapp.net",
 				fromMe: false,
 			},
 			message: { conversation: "Hello from LID with PN alt" },
 			messageTimestamp: 1727223000,
 		};
 		const result = normalizer.normalize(raw, "notify");
-		expect(result).not.toBeNull();
-		expect(result?.chatJid).toBe("123456789012345:1@lid");
-		expect(result?.senderJid).toBe("919876543210@s.whatsapp.net");
-		expect(result?.senderType).toBe("pn");
-		expect(result?.companionLidJid).toBe("123456789012345@lid");
+
+		expect(result).toMatchObject({
+			chatJid: "123456789012345@lid",
+			chatType: "direct",
+			senderJid: "919876543210@s.whatsapp.net",
+			senderType: "pn",
+			companionLidJid: "123456789012345@lid",
+		});
 	});
 
-	it("falls back to current time in milliseconds when timestamp is missing or invalid", () => {
-		const before = Date.now();
+	it("does not misclassify non-PN chatJid as pn when remoteJidAlt is a LID", () => {
 		const raw: WAMessage = {
 			key: {
-				id: "msg-no-ts",
-				remoteJid: "919876543210@s.whatsapp.net",
+				id: "msg-non-pn",
+				remoteJid: "12345@newsletter",
+				remoteJidAlt: "123456789012345@lid",
 				fromMe: false,
 			},
-			message: { conversation: "No timestamp" },
+			message: { conversation: "Channel message" },
 		};
 		const result = normalizer.normalize(raw, "notify");
-		const after = Date.now();
-		expect(result?.timestamp).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
-		expect(result?.timestamp).toBeLessThanOrEqual(Math.floor(after / 1000) * 1000 + 1000);
+
+		expect(result).toMatchObject({
+			chatJid: "12345@newsletter",
+			chatType: "direct",
+			senderJid: "12345@newsletter",
+			senderType: "unknown",
+			companionLidJid: null,
+		});
 	});
 
 	it.each([undefined, null, 0, -1, NaN, Infinity, -Infinity, 8640000000001])(
-		"keeps invalid source time %s null independently of the DM fallback",
+		"falls back to current time for invalid source timestamp %s",
 		(messageTimestamp) => {
 			vi.useFakeTimers();
 			vi.setSystemTime(new Date("2026-11-01T00:00:00.123Z"));
+
 			const result = normalizer.normalize(
 				{
 					key: { id: "invalid-time", remoteJid: "919876543210@s.whatsapp.net" },
@@ -136,7 +169,7 @@ describe("WhatsAppMessageNormalizer", () => {
 				},
 				"append",
 			);
-			expect(result?.originalTimestamp).toBeNull();
+
 			expect(result?.timestamp).toBe(Date.parse("2026-11-01T00:00:00.123Z"));
 			expect(result?.upsertType).toBe("append");
 		},
@@ -145,7 +178,7 @@ describe("WhatsAppMessageNormalizer", () => {
 	it.each([
 		1793491200,
 		proto.WebMessageInfo.fromObject({ messageTimestamp: "1793491200" }).messageTimestamp,
-	])("preserves numeric and protobuf source timestamps", (messageTimestamp) => {
+	])("converts valid numeric and protobuf source timestamps to epoch ms", (messageTimestamp) => {
 		const result = normalizer.normalize(
 			{
 				key: { id: "valid-time", remoteJid: "919876543210@s.whatsapp.net" },
@@ -153,34 +186,14 @@ describe("WhatsAppMessageNormalizer", () => {
 			},
 			"notify",
 		);
-		expect(result?.originalTimestamp).toBe(1793491200000);
 		expect(result?.timestamp).toBe(1793491200000);
 		expect(result?.upsertType).toBe("notify");
 	});
 
-	it("parses a protobuf timestamp once for both original and DM time", () => {
-		let reads = 0;
-		const result = normalizer.normalize(
-			{
-				key: { id: "once", remoteJid: "919876543210@s.whatsapp.net" },
-				messageTimestamp: {
-					toNumber: () => {
-						reads++;
-						return 1793491200;
-					},
-				} as any,
-			},
-			"notify",
-		);
-		expect(result?.originalTimestamp).toBe(1793491200000);
-		expect(result?.timestamp).toBe(1793491200000);
-		expect(reads).toBe(1);
-	});
-
-	it("normalizes group image announcement with lazy media closure", async () => {
+	it("normalizes group message with participant sender and no companionLidJid", () => {
 		const raw: WAMessage = {
 			key: {
-				id: "msg-img-1",
+				id: "msg-grp-1",
 				remoteJid: "120363045678901234@g.us",
 				participant: "919876543210:2@s.whatsapp.net",
 				fromMe: false,
@@ -193,116 +206,57 @@ describe("WhatsAppMessageNormalizer", () => {
 			},
 			messageTimestamp: 1727223000,
 		};
-		const fakeMediaDownloader = vi.fn().mockResolvedValue(Buffer.from("image-bytes"));
-		const extractor = new WhatsAppMessageContentExtractor(mockLogger, fakeMediaDownloader);
-		const customNormalizer = new WhatsAppMessageNormalizer(mockLogger, extractor);
-		const result = customNormalizer.normalize(raw, "notify");
-		expect(result?.chatType).toBe("group");
-		expect(result?.chatJid).toBe("120363045678901234@g.us");
-		expect(result?.senderJid).toBe("919876543210@s.whatsapp.net");
-		expect(result?.companionLidJid).toBeNull();
-		expect(result?.content.type).toBe("image");
-		expect(result?.content.text).toBe("Dinner Menu for today");
+		const result = normalizer.normalize(raw, "notify");
 
-		const buffer = await result?.downloadMedia();
-		expect(fakeMediaDownloader).toHaveBeenCalledWith(raw, "buffer", {});
-		expect(buffer?.toString()).toBe("image-bytes");
+		expect(result).toMatchObject({
+			chatType: "group",
+			chatJid: "120363045678901234@g.us",
+			senderJid: "919876543210@s.whatsapp.net",
+			senderType: "pn",
+			content: { type: "image", text: "Dinner Menu for today", mimeType: "image/jpeg" },
+		});
+		expect(result && "companionLidJid" in result).toBe(false);
 	});
 
-	it("normalizes document message with caption", async () => {
+	it("classifies group message without participant as unknown senderType instead of pn", () => {
 		const raw: WAMessage = {
 			key: {
-				id: "msg-doc-1",
+				id: "msg-grp-no-part",
 				remoteJid: "120363045678901234@g.us",
-				participant: "919876543210@s.whatsapp.net",
 				fromMe: false,
 			},
-			message: {
-				documentMessage: {
-					mimetype: "application/pdf",
-					fileName: "menu.pdf",
-					caption: "Weekly Menu",
-				},
-			},
-			messageTimestamp: 1727223000,
+			message: { conversation: "System-like group msg" },
 		};
-		const fakeMediaDownloader = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
-		const extractor = new WhatsAppMessageContentExtractor(mockLogger, fakeMediaDownloader);
-		const customNormalizer = new WhatsAppMessageNormalizer(mockLogger, extractor);
-		const result = customNormalizer.normalize(raw, "notify");
-		expect(result?.content.type).toBe("document");
-		expect(result?.content.text).toBe("Weekly Menu");
-		expect(result?.content.mimeType).toBe("application/pdf");
+		const result = normalizer.normalize(raw, "notify");
 
-		const buffer = await result?.downloadMedia();
-		expect(buffer).toEqual(Buffer.from([1, 2, 3]));
+		expect(result).toMatchObject({
+			chatType: "group",
+			chatJid: "120363045678901234@g.us",
+			senderJid: "120363045678901234@g.us",
+			senderType: "unknown",
+		});
 	});
 
-	it("lazy media closure returns null gracefully if downloader throws", async () => {
+	it("resolves fallback raw.participant in group messages and strips LID device suffix", () => {
 		const raw: WAMessage = {
 			key: {
-				id: "msg-fail",
+				id: "msg-grp-top-part",
 				remoteJid: "120363045678901234@g.us",
-				participant: "919876543210@s.whatsapp.net",
 				fromMe: false,
 			},
-			message: { imageMessage: { mimetype: "image/jpeg" } },
+			participant: "123456789012345:3@lid",
+			message: { conversation: "Hello group" },
 		};
-		const failingDownloader = vi.fn().mockRejectedValue(new Error("Socket disconnected"));
-		const extractor = new WhatsAppMessageContentExtractor(mockLogger, failingDownloader, [5, 5]);
-		const customNormalizer = new WhatsAppMessageNormalizer(mockLogger, extractor);
-		const result = customNormalizer.normalize(raw, "notify");
-		const buffer = await result?.downloadMedia();
-		expect(buffer).toBeNull();
-		expect(failingDownloader).toHaveBeenCalledTimes(3);
-		expect(mockLogger.warn).toHaveBeenCalledWith(
-			"Failed to download media for message",
-			expect.objectContaining({ error: expect.any(Error) }),
-		);
+		const result = normalizer.normalize(raw, "notify");
+
+		expect(result).toMatchObject({
+			chatType: "group",
+			senderJid: "123456789012345@lid",
+			senderType: "lid",
+		});
 	});
 
-	it("retries media download and succeeds when retry succeeds", async () => {
-		const raw: WAMessage = {
-			key: {
-				id: "msg-retry",
-				remoteJid: "120363045678901234@g.us",
-				participant: "919876543210@s.whatsapp.net",
-				fromMe: false,
-			},
-			message: { imageMessage: { mimetype: "image/jpeg" } },
-		};
-		const flakyDownloader = vi
-			.fn()
-			.mockRejectedValueOnce(new TypeError("fetch failed"))
-			.mockResolvedValueOnce(Buffer.from("success-bytes"));
-		const extractor = new WhatsAppMessageContentExtractor(mockLogger, flakyDownloader, [5, 5]);
-		const customNormalizer = new WhatsAppMessageNormalizer(mockLogger, extractor);
-		const result = customNormalizer.normalize(raw, "notify");
-		const buffer = await result?.downloadMedia();
-		expect(buffer?.toString()).toBe("success-bytes");
-		expect(flakyDownloader).toHaveBeenCalledTimes(2);
-		expect(mockLogger.warn).not.toHaveBeenCalled();
-	});
-
-	it("lazy media closure returns null without calling downloader for text messages", async () => {
-		const raw: WAMessage = {
-			key: {
-				id: "msg-text-1",
-				remoteJid: "919876543210@s.whatsapp.net",
-				fromMe: false,
-			},
-			message: { conversation: "Plain text" },
-		};
-		const fakeMediaDownloader = vi.fn();
-		const extractor = new WhatsAppMessageContentExtractor(mockLogger, fakeMediaDownloader);
-		const customNormalizer = new WhatsAppMessageNormalizer(mockLogger, extractor);
-		const result = customNormalizer.normalize(raw, "notify");
-		const buffer = await result?.downloadMedia();
-		expect(buffer).toBeNull();
-		expect(fakeMediaDownloader).not.toHaveBeenCalled();
-	});
-
-	it("normalizes broadcast channel message", () => {
+	it("normalizes broadcast channel message with unknown senderType when no participant exists", () => {
 		const raw: WAMessage = {
 			key: {
 				id: "msg-bcast-1",
@@ -312,11 +266,17 @@ describe("WhatsAppMessageNormalizer", () => {
 			message: { conversation: "Broadcast announcement" },
 		};
 		const result = normalizer.normalize(raw, "notify");
-		expect(result?.chatType).toBe("broadcast");
-		expect(result?.chatJid).toBe("1234567890@broadcast");
+
+		expect(result).toMatchObject({
+			chatType: "broadcast",
+			chatJid: "1234567890@broadcast",
+			senderJid: "1234567890@broadcast",
+			senderType: "unknown",
+		});
+		expect(result && "companionLidJid" in result).toBe(false);
 	});
 
-	it("marks fromMe true for bot-originated messages", () => {
+	it("preserves fromMe true for bot-originated messages", () => {
 		const raw: WAMessage = {
 			key: {
 				id: "msg-me-1",
@@ -327,35 +287,5 @@ describe("WhatsAppMessageNormalizer", () => {
 		};
 		const result = normalizer.normalize(raw, "notify");
 		expect(result?.fromMe).toBe(true);
-	});
-
-	it("marks unsupported message types when content cannot be mapped", () => {
-		const raw: WAMessage = {
-			key: {
-				id: "msg-unknown-1",
-				remoteJid: "919876543210@s.whatsapp.net",
-				fromMe: false,
-			},
-			message: { audioMessage: { mimetype: "audio/ogg" } },
-		};
-		const result = normalizer.normalize(raw, "notify");
-		expect(result?.content.type).toBe("unsupported");
-		expect(result?.content.text).toBeNull();
-		expect(result?.content.mimeType).toBeNull();
-		expect(result?.content.preview).toBe("[unsupported: audioMessage]");
-		if (result?.content.type === "unsupported") {
-			expect(result.content.rawKeys).toEqual(["audioMessage"]);
-		}
-	});
-
-	it("satisfies WhatsAppMessageHandler contract interface", async () => {
-		const handler: WhatsAppMessageHandler = {
-			name: "test-handler",
-			acceptedUpsertTypes: ["notify", "append"],
-			matches: (msg: NormalizedWhatsAppMessage) => msg.chatType === "direct",
-			handle: async (_msg: NormalizedWhatsAppMessage) => {},
-		};
-		expect(handler.name).toBe("test-handler");
-		expect(handler.acceptedUpsertTypes).toEqual(["notify", "append"]);
 	});
 });

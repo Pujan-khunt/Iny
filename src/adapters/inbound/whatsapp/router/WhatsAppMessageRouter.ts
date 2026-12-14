@@ -1,6 +1,11 @@
+/**
+ * Orchestrates inbound `messages.upsert` batches from Baileys.
+ * Drops self-authored stanzas early, deduplicates concurrent/recent message IDs,
+ * normalizes payloads, and dispatches to the first matching `WhatsAppMessageHandler`.
+ */
 import type { WAMessage } from "@whiskeysockets/baileys";
-import { LoggerPort } from "../../../../core/ports/LoggerPort";
-import {
+import type { LoggerPort } from "../../../../core/ports/LoggerPort";
+import type {
 	NormalizedWhatsAppMessage,
 	WhatsAppMessageHandler,
 	WhatsAppUpsertPayload,
@@ -11,9 +16,6 @@ import { WhatsAppMessageNormalizer } from "./WhatsAppMessageNormalizer";
 const DEDUPLICATION_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHE_SIZE = 2000;
 
-/**
- * Dispatches normalized WhatsApp messages to the first matching registered handler in order.
- */
 export class WhatsAppMessageRouter {
 	private readonly handlers: WhatsAppMessageHandler[] = [];
 	private readonly inFlightMessageIds = new Set<string>();
@@ -30,7 +32,7 @@ export class WhatsAppMessageRouter {
 		return this;
 	}
 
-	/** Dispatches an upsert batch of raw Baileys messages. */
+	/** Dispatches an upsert batch of raw Baileys messages sequentially. */
 	async handleUpsert(upsert: WhatsAppUpsertPayload): Promise<void> {
 		for (const raw of upsert.messages) {
 			await this.dispatchMessage(raw, upsert.type);
@@ -40,7 +42,9 @@ export class WhatsAppMessageRouter {
 	private isDuplicate(messageId: string): boolean {
 		const inFlight = this.inFlightMessageIds.has(messageId);
 		const processedAt = this.processedMessageIds.get(messageId);
-		const isCompleted = Boolean(processedAt && Date.now() - processedAt < DEDUPLICATION_TTL_MS);
+		const isCompleted =
+			processedAt !== undefined && Date.now() - processedAt < DEDUPLICATION_TTL_MS;
+
 		if (inFlight || isCompleted) {
 			this.logger.debug("Dropping duplicate incoming WhatsApp stanza", {
 				messageId,
@@ -48,15 +52,23 @@ export class WhatsAppMessageRouter {
 			});
 			return true;
 		}
+
+		if (processedAt !== undefined) {
+			this.processedMessageIds.delete(messageId);
+		}
 		return false;
 	}
 
 	private recordProcessed(messageId: string): void {
 		const now = Date.now();
+		this.processedMessageIds.delete(messageId);
 		this.processedMessageIds.set(messageId, now);
+
 		if (this.processedMessageIds.size > MAX_CACHE_SIZE) {
 			for (const [id, timestamp] of this.processedMessageIds) {
-				if (now - timestamp >= DEDUPLICATION_TTL_MS) this.processedMessageIds.delete(id);
+				if (now - timestamp >= DEDUPLICATION_TTL_MS) {
+					this.processedMessageIds.delete(id);
+				}
 			}
 			while (this.processedMessageIds.size > MAX_CACHE_SIZE) {
 				const oldestKey = this.processedMessageIds.keys().next().value;
@@ -94,8 +106,7 @@ export class WhatsAppMessageRouter {
 		if (!normalized) return true;
 
 		for (const handler of this.handlers) {
-			const acceptedTypes = handler.acceptedUpsertTypes ?? ["notify"];
-			if (!acceptedTypes.includes(upsertType)) continue;
+			if (!handler.acceptedUpsertTypes.includes(upsertType)) continue;
 
 			let isMatch = false;
 			try {
@@ -112,7 +123,22 @@ export class WhatsAppMessageRouter {
 				return await this.executeHandler(handler, normalized);
 			}
 		}
+
+		this.logUnhandled(normalized);
 		return true;
+	}
+
+	private logUnhandled(message: NormalizedWhatsAppMessage): void {
+		this.logger.info("Unhandled incoming message ignored", {
+			messageId: message.messageId,
+			chatJid: message.chatJid,
+			senderJid: message.senderJid,
+			chatType: message.chatType,
+			contentType: message.content.type,
+			contentPreview: message.content.preview,
+			...(message.content.type === "unsupported" ? { rawKeys: message.content.rawKeys } : {}),
+			upsertType: message.upsertType,
+		});
 	}
 
 	private async executeHandler(

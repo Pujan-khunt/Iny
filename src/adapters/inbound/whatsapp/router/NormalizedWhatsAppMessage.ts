@@ -1,124 +1,89 @@
+/**
+ * Transport-level normalized WhatsApp message contract and handler interface.
+ * Isolates inbound routing and driving adapters from raw Baileys protobuf stanzas
+ * using discriminated unions for content payloads and chat container variants.
+ */
 import type { WAMessage } from "@whiskeysockets/baileys";
 
 export type WhatsAppChatType = "direct" | "group" | "broadcast";
 
-export type WhatsAppContentType = "text" | "image" | "document" | "unsupported";
+export type WhatsAppSenderType = "pn" | "lid" | "unknown";
 
 export type WhatsAppUpsertType = "notify" | "append";
 
-export interface WhatsAppContentBase {
-	readonly type: WhatsAppContentType;
+interface BaseWhatsAppContent {
+	readonly preview: string;
+}
+
+export interface WhatsAppTextContent extends BaseWhatsAppContent {
+	readonly type: "text";
+	readonly text: string;
+}
+
+export interface WhatsAppMediaContent extends BaseWhatsAppContent {
+	readonly type: "image" | "document";
 	readonly text: string | null;
-	readonly mimeType: string | null;
-	readonly preview?: string;
+	readonly mimeType: string;
+	readonly downloadMedia: () => Promise<Buffer | null>;
+}
+
+export interface WhatsAppUnsupportedContent extends BaseWhatsAppContent {
+	readonly type: "unsupported";
+	readonly rawKeys: readonly string[];
 }
 
 export type WhatsAppContent =
-	| (WhatsAppContentBase & {
-			readonly type: "text";
-			readonly text: string | null;
-			readonly mimeType: null;
-	  })
-	| (WhatsAppContentBase & {
-			readonly type: "image";
-			readonly text: string | null;
-			readonly mimeType: string;
-	  })
-	| (WhatsAppContentBase & {
-			readonly type: "document";
-			readonly text: string | null;
-			readonly mimeType: string;
-	  })
-	| (WhatsAppContentBase & {
-			readonly type: "unsupported";
-			readonly text: null;
-			readonly mimeType: null;
-			readonly rawKeys?: readonly string[];
-	  });
+	WhatsAppTextContent | WhatsAppMediaContent | WhatsAppUnsupportedContent;
 
-/**
- * Ingestion payload representing a raw Baileys messages.upsert event batch.
- */
+/** Ingestion payload representing a raw Baileys `messages.upsert` event batch. */
 export interface WhatsAppUpsertPayload {
 	readonly type: WhatsAppUpsertType;
 	readonly messages: readonly WAMessage[];
 }
 
-/**
- * Resolved sender identity and companion LID classification.
- */
-export interface ResolvedWhatsAppIdentity {
-	readonly senderJid: string;
-	readonly senderType: "pn" | "lid";
-	readonly companionLidJid: string | null;
-}
-
-/** Transport envelope retaining original provenance and the DM compatibility timestamp. */
-export interface NormalizedWhatsAppMessage {
+interface BaseNormalizedWhatsAppMessage {
 	/** Unique stanza message identifier (e.g. wamid or Baileys ID). */
 	readonly messageId: string;
-	/**
-	 * Stanza target conversation container JID:
-	 * - In direct chats: remote user JID (@s.whatsapp.net or @lid).
-	 * - In group chats: group JID (@g.us).
-	 * - In broadcasts: broadcast JID (@broadcast).
-	 */
+	/** Canonical conversation container JID (`@s.whatsapp.net`, `@lid`, `@g.us`, or `@broadcast`). */
 	readonly chatJid: string;
-	/** Broad classification of the conversation container. */
-	readonly chatType: WhatsAppChatType;
-	/**
-	 * Message author JID:
-	 * - In direct chats: identical to chatJid.
-	 * - In group chats: the individual participant who posted the message.
-	 */
+	/** Canonical author JID (individual participant in groups; remote user in direct chats). */
 	readonly senderJid: string;
 	/** Sender identity format classification. */
-	readonly senderType: "pn" | "lid";
-	/** Optional companion LID JID for direct chats (when remoteJidAlt is available). */
-	readonly companionLidJid: string | null;
-	/** Optional sender WhatsApp profile display name (`raw.pushName`), if present. */
-	readonly pushName?: string | null;
+	readonly senderType: WhatsAppSenderType;
+	/** Sender WhatsApp profile display name (`raw.pushName`), or `null` if absent. */
+	readonly pushName: string | null;
 	/** True if the message was authored by the connected bot identity. */
 	readonly fromMe: boolean;
 	/** Actual transport delivery mode, retained independently of handler routing. */
 	readonly upsertType: WhatsAppUpsertType;
-	/** Valid source creation epoch milliseconds, or null if missing or invalid. */
-	readonly originalTimestamp: number | null;
-	/** Message creation epoch milliseconds, falling back to current time for DMs. */
+	/** Message creation epoch milliseconds, falling back to current time when missing/invalid. */
 	readonly timestamp: number;
-	/** Extracted content payload metadata. */
+	/** Extracted content payload metadata and lazy media downloader for media variants. */
 	readonly content: WhatsAppContent;
-	/**
-	 * Lazy media download closure.
-	 * Defers binary buffer fetching until explicitly invoked by a handler that requires raw media.
-	 * Resolves to Buffer if media exists and download succeeds, or null if unsupported/failed.
-	 */
-	readonly downloadMedia: () => Promise<Buffer | null>;
 }
+
+export interface DirectWhatsAppMessage extends BaseNormalizedWhatsAppMessage {
+	readonly chatType: "direct";
+	/** Companion LID JID when `remoteJidAlt` provides a PN/LID pairing, or `null`. */
+	readonly companionLidJid: string | null;
+}
+
+export interface GroupWhatsAppMessage extends BaseNormalizedWhatsAppMessage {
+	readonly chatType: "group";
+}
+
+export interface BroadcastWhatsAppMessage extends BaseNormalizedWhatsAppMessage {
+	readonly chatType: "broadcast";
+}
+
+export type NormalizedWhatsAppMessage =
+	DirectWhatsAppMessage | GroupWhatsAppMessage | BroadcastWhatsAppMessage;
 
 /** Routes matching normalized messages through the handler's declared delivery modes. */
 export interface WhatsAppMessageHandler {
 	readonly name: string;
-	/**
-	 * Accepted Baileys upsert event modes.
-	 * Default: ["notify"] (real-time messages only).
-	 * Handlers wanting historical replay (e.g. food announcements) explicitly declare ["notify", "append"].
-	 */
-	readonly acceptedUpsertTypes?: readonly WhatsAppUpsertType[];
-
-	/**
-	 * Evaluates whether this handler can process the given normalized message.
-	 *
-	 * @param message - The normalized WhatsApp message to evaluate.
-	 * @returns True if this handler matches and should process the message.
-	 */
+	/** Accepted Baileys upsert delivery modes (`"notify"` for live, `"append"` for history replay). */
+	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[];
 	matches(message: NormalizedWhatsAppMessage): boolean;
-
-	/**
-	 * Processes the incoming normalized WhatsApp message.
-	 *
-	 * @param message - The normalized WhatsApp message to handle.
-	 * @returns A promise resolving when message handling is complete.
-	 */
 	handle(message: NormalizedWhatsAppMessage): Promise<void>;
 }

@@ -5,7 +5,9 @@
  */
 import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import type { MessInboxPort, NewMessJob } from "../../../core/ports/MessInboxPort";
-import {
+import { WhatsAppJid } from "../../common/whatsapp/WhatsAppJid";
+import type {
+	GroupWhatsAppMessage,
 	NormalizedWhatsAppMessage,
 	WhatsAppMessageHandler,
 	WhatsAppUpsertType,
@@ -18,15 +20,22 @@ export interface FoodAnnouncementInboundAdapterOptions {
 	readonly logger: LoggerPort;
 }
 
+function resolveFilterReason(message: GroupWhatsAppMessage): string | null {
+	if (message.content.type === "unsupported") return "unsupported_content_type";
+	if (message.content.type === "text" && message.content.text.trim().length === 0) {
+		return "empty_text";
+	}
+	return null;
+}
+
 export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 	readonly name = "food-announcement";
-	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify", "append"] as const;
+	readonly acceptedUpsertTypes: readonly WhatsAppUpsertType[] = ["notify", "append"];
 
 	private readonly targetGroupJid: string;
 	private readonly inbox: MessInboxPort;
 	private readonly logger: LoggerPort;
 
-	/** Receives configured group scope, mess inbox port, and logger. */
 	constructor(options: FoodAnnouncementInboundAdapterOptions) {
 		this.targetGroupJid = options.targetGroupJid;
 		this.inbox = options.inbox;
@@ -35,50 +44,64 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 
 	/** Accepts supported content exclusively from the configured group. */
 	matches(message: NormalizedWhatsAppMessage): boolean {
-		if (message.chatJid !== this.targetGroupJid) return false;
 		if (message.chatType !== "group") return false;
+		if (!WhatsAppJid.isSameJid(message.chatJid, this.targetGroupJid)) return false;
 
-		const reason = this.resolveFilterReason(message);
+		const reason = resolveFilterReason(message);
 		if (reason) {
-			const rawKeys = message.content.type === "unsupported" ? message.content.rawKeys : undefined;
 			this.logger.debug("Food announcement handler skipped target group message", {
 				messageId: message.messageId,
 				reason,
 				contentPreview: message.content.preview,
-				rawKeys,
+				...(message.content.type === "unsupported" ? { rawKeys: message.content.rawKeys } : {}),
 			});
 			return false;
 		}
 		return true;
 	}
 
-	private resolveFilterReason(message: NormalizedWhatsAppMessage): string | null {
-		if (message.content.type === "unsupported") return "unsupported_content_type";
-		if (message.content.type === "text") {
-			if (!message.content.text || message.content.text.trim().length === 0) return "empty_text";
-		}
-		return null;
-	}
-
-	/** Downloads matched media lazily and enqueues job metadata into mess_inbox. */
+	/** Downloads matched media lazily and enqueues job metadata into `MessInboxPort`. */
 	async handle(message: NormalizedWhatsAppMessage): Promise<void> {
-		if (!this.matches(message)) return;
-		let phase = "download";
+		if (!this.matches(message) || message.content.type === "unsupported") return;
+
+		let phase: "download" | "capture" = "download";
 		try {
-			const mediaBytes = message.content.type === "text" ? null : await message.downloadMedia();
-			if (message.content.type !== "text" && !mediaBytes?.byteLength) {
-				throw new Error("Food announcement media download returned no content");
-			}
-			if (mediaBytes) {
+			const sentAt = new Date(message.timestamp);
+			let job: NewMessJob;
+
+			if (message.content.type === "text") {
+				phase = "capture";
+				job = {
+					messageId: message.messageId,
+					senderJid: message.senderJid,
+					sentAt,
+					messageType: "text",
+					textBody: message.content.text,
+				};
+			} else {
+				const mediaBuffer = await message.content.downloadMedia();
+				if (!mediaBuffer || mediaBuffer.byteLength === 0) {
+					throw new Error("Food announcement media download returned no content");
+				}
 				this.logger.debug("Downloaded media attachment for food announcement", {
 					messageId: message.messageId,
 					mediaMimeType: message.content.mimeType,
-					bufferSize: mediaBytes.length,
+					bufferSize: mediaBuffer.length,
 				});
+				phase = "capture";
+				job = {
+					messageId: message.messageId,
+					senderJid: message.senderJid,
+					sentAt,
+					messageType: "media",
+					textBody: message.content.text,
+					mediaBuffer,
+					mediaMimeType: message.content.mimeType,
+				};
 			}
-			phase = "capture";
+
 			this.logger.info("Enqueuing new mess job", { messageId: message.messageId });
-			await this.inbox.addJob(this.buildEnqueueParams(message, mediaBytes));
+			await this.inbox.addJob(job);
 		} catch (error) {
 			this.logger.error("Food announcement handling failed", {
 				error,
@@ -87,34 +110,5 @@ export class FoodAnnouncementInboundAdapter implements WhatsAppMessageHandler {
 			});
 			throw error;
 		}
-	}
-
-	private buildEnqueueParams(
-		message: NormalizedWhatsAppMessage,
-		mediaBytes: Uint8Array | null,
-	): NewMessJob {
-		const sentAt = new Date(message.originalTimestamp ?? message.timestamp);
-		if (message.content.type === "text") {
-			return {
-				messageId: message.messageId,
-				senderJid: message.senderJid,
-				sentAt,
-				messageType: "text",
-				textBody: message.content.text ?? "",
-			};
-		}
-		if (!mediaBytes) {
-			throw new Error("Food announcement media download returned no content");
-		}
-		const mediaBuffer = Buffer.isBuffer(mediaBytes) ? mediaBytes : Buffer.from(mediaBytes);
-		return {
-			messageId: message.messageId,
-			senderJid: message.senderJid,
-			sentAt,
-			messageType: "media",
-			textBody: message.content.text,
-			mediaBuffer,
-			mediaMimeType: message.content.mimeType ?? "application/octet-stream",
-		};
 	}
 }

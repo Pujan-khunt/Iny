@@ -2,15 +2,18 @@ import type { WAMessage } from "@whiskeysockets/baileys";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectMessageInboundAdapter } from "../../../../src/adapters/inbound/whatsapp/DirectMessageInboundAdapter";
 import { FoodAnnouncementInboundAdapter } from "../../../../src/adapters/inbound/whatsapp/FoodAnnouncementInboundAdapter";
-import type { NormalizedWhatsAppMessage } from "../../../../src/adapters/inbound/whatsapp/router/NormalizedWhatsAppMessage";
+import type {
+	GroupWhatsAppMessage,
+	NormalizedWhatsAppMessage,
+} from "../../../../src/adapters/inbound/whatsapp/router/NormalizedWhatsAppMessage";
 import { WhatsAppMessageContentExtractor } from "../../../../src/adapters/inbound/whatsapp/router/WhatsAppMessageContentExtractor";
 import { WhatsAppMessageNormalizer } from "../../../../src/adapters/inbound/whatsapp/router/WhatsAppMessageNormalizer";
 import { WhatsAppMessageRouter } from "../../../../src/adapters/inbound/whatsapp/router/WhatsAppMessageRouter";
 import { PostgresMessInboxAdapter } from "../../../../src/adapters/outbound/mess/postgres/PostgresMessInboxAdapter";
 import { messInbox } from "../../../../src/adapters/outbound/mess/postgres/schema";
 import { InMemoryToolRegistry } from "../../../../src/adapters/outbound/tool-registry/InMemoryToolRegistry";
-import type { DialogueTurnRepositoryPort } from "../../../../src/core/ports/DialogueTurnRepositoryPort";
 import type { ChatLLMPort } from "../../../../src/core/ports/ChatLLMPort";
+import type { DialogueTurnRepositoryPort } from "../../../../src/core/ports/DialogueTurnRepositoryPort";
 import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 import type { MessageFeedbackPort } from "../../../../src/core/ports/MessageFeedbackPort";
 import type { MessInboxPort } from "../../../../src/core/ports/MessInboxPort";
@@ -33,12 +36,28 @@ function createMockLogger(): LoggerPort {
 	return logger;
 }
 
-describe("FoodAnnouncementInboundAdapter", () => {
-	const targetGroupJid = "120363045678901234@g.us";
+const TARGET_GROUP_JID = "120363045678901234@g.us";
 
-	function createAdapter(inbox: MessInboxPort, logger: LoggerPort) {
+function makeGroupMessage(overrides: Partial<GroupWhatsAppMessage> = {}): GroupWhatsAppMessage {
+	return {
+		messageId: "food-1",
+		chatJid: TARGET_GROUP_JID,
+		chatType: "group",
+		senderJid: "919876543210@s.whatsapp.net",
+		senderType: "pn",
+		pushName: null,
+		fromMe: false,
+		timestamp: 1793491200000,
+		upsertType: "notify",
+		content: { type: "text", text: "Dinner is delayed", preview: "Dinner is delayed" },
+		...overrides,
+	};
+}
+
+describe("FoodAnnouncementInboundAdapter", () => {
+	function createAdapter(inbox: MessInboxPort, logger: LoggerPort, groupJid = TARGET_GROUP_JID) {
 		return new FoodAnnouncementInboundAdapter({
-			targetGroupJid,
+			targetGroupJid: groupJid,
 			inbox,
 			logger,
 		});
@@ -58,94 +77,80 @@ describe("FoodAnnouncementInboundAdapter", () => {
 	});
 
 	describe("matches", () => {
-		it("matches target group document message", () => {
+		it("matches target group document, image, and text messages", () => {
 			const adapter = createAdapter(createMockInbox(), createMockLogger());
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "food-doc-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
-				content: {
-					type: "document",
-					text: "menu.pdf",
-					mimeType: "application/pdf",
+
+			expect(
+				adapter.matches(
+					makeGroupMessage({
+						content: {
+							type: "document",
+							text: "menu.pdf",
+							mimeType: "application/pdf",
+							preview: "[document: menu.pdf] (application/pdf)",
+							downloadMedia: vi.fn(),
+						},
+					}),
+				),
+			).toBe(true);
+
+			expect(
+				adapter.matches(
+					makeGroupMessage({
+						content: {
+							type: "image",
+							text: "menu.jpg",
+							mimeType: "image/jpeg",
+							preview: "menu.jpg (image/jpeg)",
+							downloadMedia: vi.fn(),
+						},
+					}),
+				),
+			).toBe(true);
+
+			expect(adapter.matches(makeGroupMessage())).toBe(true);
+		});
+
+		it("matches targetGroupJid using canonical JID equivalence (case/whitespace insensitive)", () => {
+			const adapter = createAdapter(
+				createMockInbox(),
+				createMockLogger(),
+				`  ${TARGET_GROUP_JID.toUpperCase()}  `,
+			);
+
+			expect(adapter.matches(makeGroupMessage())).toBe(true);
+		});
+
+		it("rejects text messages with empty or whitespace-only content and logs debug reason", () => {
+			const mockLogger = createMockLogger();
+			const adapter = createAdapter(createMockInbox(), mockLogger);
+
+			expect(
+				adapter.matches(
+					makeGroupMessage({
+						messageId: "food-empty-1",
+						content: { type: "text", text: "", preview: "" },
+					}),
+				),
+			).toBe(false);
+
+			expect(
+				adapter.matches(
+					makeGroupMessage({
+						messageId: "food-ws-1",
+						content: { type: "text", text: "   \n\t  ", preview: "" },
+					}),
+				),
+			).toBe(false);
+
+			expect(mockLogger.debug).toHaveBeenCalledWith(
+				"Food announcement handler skipped target group message",
+				{
+					messageId: "food-empty-1",
+					reason: "empty_text",
+					contentPreview: "",
 				},
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(msg)).toBe(true);
-		});
-
-		it("matches target group image message", () => {
-			const adapter = createAdapter(createMockInbox(), createMockLogger());
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "food-img-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
-				content: { type: "image", text: "menu.jpg", mimeType: "image/jpeg" },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(msg)).toBe(true);
-		});
-
-		it("matches target group text message", () => {
-			const adapter = createAdapter(createMockInbox(), createMockLogger());
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "food-txt-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
-				content: { type: "text", text: "Dinner is delayed", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
-
-			expect(adapter.matches(msg)).toBe(true);
-		});
-
-		it("rejects text messages with empty or whitespace-only content", () => {
-			const adapter = createAdapter(createMockInbox(), createMockLogger());
-			const emptyMsg: NormalizedWhatsAppMessage = {
-				messageId: "food-empty-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
-				content: { type: "text", text: "", mimeType: null },
-				downloadMedia: vi.fn(),
-			};
-			const whitespaceMsg: NormalizedWhatsAppMessage = {
-				...emptyMsg,
-				messageId: "food-ws-1",
-				content: { type: "text", text: "   \n\t  ", mimeType: null },
-			};
-
-			expect(adapter.matches(emptyMsg)).toBe(false);
-			expect(adapter.matches(whitespaceMsg)).toBe(false);
+			);
 		});
 
 		it("rejects direct messages and messages from other groups", () => {
@@ -157,20 +162,16 @@ describe("FoodAnnouncementInboundAdapter", () => {
 				senderJid: "919876543210@s.whatsapp.net",
 				senderType: "pn",
 				companionLidJid: null,
+				pushName: null,
 				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
+				timestamp: 1793491200000,
 				upsertType: "notify",
-				content: { type: "text", text: "Direct message", mimeType: null },
-				downloadMedia: vi.fn(),
+				content: { type: "text", text: "Direct message", preview: "Direct message" },
 			};
-			const otherGroupMsg: NormalizedWhatsAppMessage = {
-				...directMsg,
+			const otherGroupMsg = makeGroupMessage({
 				messageId: "other-grp-1",
 				chatJid: "120999999999999999@g.us",
-				chatType: "group",
-				content: { type: "text", text: "Other group message", mimeType: null },
-			};
+			});
 
 			expect(adapter.matches(directMsg)).toBe(false);
 			expect(adapter.matches(otherGroupMsg)).toBe(false);
@@ -179,26 +180,14 @@ describe("FoodAnnouncementInboundAdapter", () => {
 		it("rejects unsupported message type and logs diagnostic reason with rawKeys", () => {
 			const mockLogger = createMockLogger();
 			const adapter = createAdapter(createMockInbox(), mockLogger);
-			const unsupportedMsg: NormalizedWhatsAppMessage = {
+			const unsupportedMsg = makeGroupMessage({
 				messageId: "food-unsupported-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
 				content: {
 					type: "unsupported",
-					text: null,
-					mimeType: null,
 					preview: "[unsupported: groupMentionedMessage]",
 					rawKeys: ["groupMentionedMessage"],
 				},
-				downloadMedia: vi.fn(),
-			};
+			});
 
 			expect(adapter.matches(unsupportedMsg)).toBe(false);
 			expect(mockLogger.debug).toHaveBeenCalledWith(
@@ -221,24 +210,16 @@ describe("FoodAnnouncementInboundAdapter", () => {
 
 			const fakeBuffer = Buffer.from("pdf-bytes");
 			const downloadMedia = vi.fn().mockResolvedValue(fakeBuffer);
-			const msg: NormalizedWhatsAppMessage = {
+			const msg = makeGroupMessage({
 				messageId: "food-doc-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
 				content: {
 					type: "document",
 					text: "menu.pdf",
 					mimeType: "application/pdf",
+					preview: "[document: menu.pdf] (application/pdf)",
+					downloadMedia,
 				},
-				downloadMedia,
-			};
+			});
 
 			await adapter.handle(msg);
 
@@ -264,25 +245,23 @@ describe("FoodAnnouncementInboundAdapter", () => {
 
 		it("downloads media and enqueues NewMessJob for image messages", async () => {
 			const inbox = createMockInbox();
-			const mockLogger = createMockLogger();
-			const adapter = createAdapter(inbox, mockLogger);
+			const adapter = createAdapter(inbox, createMockLogger());
 
 			const fakeBuffer = Buffer.from("image-bytes");
 			const downloadMedia = vi.fn().mockResolvedValue(fakeBuffer);
-			const msg: NormalizedWhatsAppMessage = {
+			const msg = makeGroupMessage({
 				messageId: "food-img-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
 				senderJid: "123456789012345@lid",
 				senderType: "lid",
-				companionLidJid: null,
-				fromMe: false,
 				timestamp: 1793491250000,
-				originalTimestamp: null,
-				upsertType: "notify",
-				content: { type: "image", text: "Menu photo", mimeType: "image/jpeg" },
-				downloadMedia,
-			};
+				content: {
+					type: "image",
+					text: "Menu photo",
+					mimeType: "image/jpeg",
+					preview: "Menu photo (image/jpeg)",
+					downloadMedia,
+				},
+			});
 
 			await adapter.handle(msg);
 
@@ -297,30 +276,17 @@ describe("FoodAnnouncementInboundAdapter", () => {
 			});
 		});
 
-		it("skips media download and omits media fields for text messages", async () => {
+		it("enqueues text job directly without media fields", async () => {
 			const inbox = createMockInbox();
-			const mockLogger = createMockLogger();
-			const adapter = createAdapter(inbox, mockLogger);
+			const adapter = createAdapter(inbox, createMockLogger());
 
-			const downloadMedia = vi.fn().mockResolvedValue(null);
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "food-text-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
-				content: { type: "text", text: "Lunch is ready", mimeType: null },
-				downloadMedia,
-			};
+			await adapter.handle(
+				makeGroupMessage({
+					messageId: "food-text-1",
+					content: { type: "text", text: "Lunch is ready", preview: "Lunch is ready" },
+				}),
+			);
 
-			await adapter.handle(msg);
-
-			expect(downloadMedia).not.toHaveBeenCalled();
 			expect(inbox.addJob).toHaveBeenCalledWith({
 				messageId: "food-text-1",
 				senderJid: "919876543210@s.whatsapp.net",
@@ -330,35 +296,63 @@ describe("FoodAnnouncementInboundAdapter", () => {
 			});
 		});
 
-		it("throws with download phase logged when media download returns null", async () => {
-			const inbox = createMockInbox();
+		it.each([
+			{ label: "null buffer", downloadResult: null },
+			{ label: "empty 0-byte buffer", downloadResult: Buffer.alloc(0) },
+		])(
+			"throws with download phase logged when media download returns $label",
+			async ({ downloadResult }) => {
+				const inbox = createMockInbox();
+				const mockLogger = createMockLogger();
+				const adapter = createAdapter(inbox, mockLogger);
+
+				const msg = makeGroupMessage({
+					messageId: "food-fail-1",
+					content: {
+						type: "image",
+						text: "Caption",
+						mimeType: "image/jpeg",
+						preview: "Caption (image/jpeg)",
+						downloadMedia: vi.fn().mockResolvedValue(downloadResult),
+					},
+				});
+
+				await expect(adapter.handle(msg)).rejects.toThrow(
+					"Food announcement media download returned no content",
+				);
+				expect(inbox.addJob).not.toHaveBeenCalled();
+				expect(mockLogger.error).toHaveBeenCalledWith("Food announcement handling failed", {
+					error: expect.any(Error),
+					messageId: "food-fail-1",
+					phase: "download",
+				});
+			},
+		);
+
+		it("logs capture phase when inbox.addJob rejects", async () => {
+			const inbox: MessInboxPort = {
+				addJob: vi.fn().mockRejectedValue(new Error("Postgres connection lost")),
+				claimNextJob: vi.fn(),
+			};
 			const mockLogger = createMockLogger();
 			const adapter = createAdapter(inbox, mockLogger);
 
-			const msg: NormalizedWhatsAppMessage = {
-				messageId: "food-fail-1",
-				chatJid: targetGroupJid,
-				chatType: "group",
-				senderJid: "919876543210@s.whatsapp.net",
-				senderType: "pn",
-				companionLidJid: null,
-				fromMe: false,
-				timestamp: Date.now(),
-				originalTimestamp: 1793491200000,
-				upsertType: "notify",
-				content: { type: "image", text: "Caption", mimeType: "image/jpeg" },
-				downloadMedia: vi.fn().mockResolvedValue(null),
-			};
-
-			await expect(adapter.handle(msg)).rejects.toThrow(
-				"Food announcement media download returned no content",
+			await expect(adapter.handle(makeGroupMessage({ messageId: "food-db-fail" }))).rejects.toThrow(
+				"Postgres connection lost",
 			);
-			expect(inbox.addJob).not.toHaveBeenCalled();
 			expect(mockLogger.error).toHaveBeenCalledWith("Food announcement handling failed", {
 				error: expect.any(Error),
-				messageId: "food-fail-1",
-				phase: "download",
+				messageId: "food-db-fail",
+				phase: "capture",
 			});
+		});
+
+		it("returns early without side effects if handle receives a non-matching message", async () => {
+			const inbox = createMockInbox();
+			const adapter = createAdapter(inbox, createMockLogger());
+
+			await adapter.handle(makeGroupMessage({ chatJid: "other@g.us" }));
+			expect(inbox.addJob).not.toHaveBeenCalled();
 		});
 	});
 });
