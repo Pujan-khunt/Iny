@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FoodIngestionWorker } from "../../../../src/adapters/inbound/workers/FoodIngestionWorker";
 import type { MessInboxJob } from "../../../../src/core/entities/MessInboxJob";
+import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 import type { MessInboxPort } from "../../../../src/core/ports/MessInboxPort";
 import type { IngestMessMessage } from "../../../../src/core/use-cases/IngestMessMessage";
-import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
 
 describe("FoodIngestionWorker", () => {
 	let inbox: MessInboxPort;
@@ -37,6 +37,7 @@ describe("FoodIngestionWorker", () => {
 			warn: vi.fn(),
 			debug: vi.fn(),
 			fatal: vi.fn(),
+			child: vi.fn(),
 		} as unknown as LoggerPort;
 	});
 
@@ -44,9 +45,15 @@ describe("FoodIngestionWorker", () => {
 		vi.useRealTimers();
 	});
 
-	it("polls inbox periodically, claims job, and ignores duplicate starts", async () => {
-		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
-		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, 1_000, "worker-1");
+	it("polls inbox periodically, skips execute when idle, claims job, and ignores duplicate starts", async () => {
+		vi.mocked(inbox.claimNextJob).mockResolvedValueOnce(null).mockResolvedValue(sampleJob);
+		const worker = new FoodIngestionWorker({
+			inbox,
+			ingestMessMessage,
+			logger,
+			pollIntervalMs: 1_000,
+			workerId: "worker-1",
+		});
 
 		worker.start();
 		worker.start();
@@ -56,10 +63,14 @@ describe("FoodIngestionWorker", () => {
 
 		await vi.advanceTimersByTimeAsync(1);
 		expect(inbox.claimNextJob).toHaveBeenCalledTimes(1);
+		expect(ingestMessMessage.execute).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(inbox.claimNextJob).toHaveBeenCalledTimes(2);
 		expect(ingestMessMessage.execute).toHaveBeenCalledTimes(1);
 		expect(ingestMessMessage.execute).toHaveBeenCalledWith(sampleJob, expect.any(AbortSignal));
 
-		await vi.advanceTimersByTimeAsync(2_000);
+		await vi.advanceTimersByTimeAsync(1_000);
 		expect(inbox.claimNextJob).toHaveBeenCalledTimes(3);
 
 		await worker.stop();
@@ -76,14 +87,14 @@ describe("FoodIngestionWorker", () => {
 			});
 		});
 
-		const worker = new FoodIngestionWorker(
+		const worker = new FoodIngestionWorker({
 			inbox,
 			ingestMessMessage,
 			logger,
-			1_000,
-			"worker-1",
-			5_000,
-		);
+			pollIntervalMs: 1_000,
+			workerId: "worker-1",
+			deadlineMs: 5_000,
+		});
 		worker.start();
 
 		await vi.advanceTimersByTimeAsync(1_000);
@@ -97,19 +108,33 @@ describe("FoodIngestionWorker", () => {
 		await worker.stop();
 	});
 
-	it("isolates unexpected execution failures, logs error, and schedules next poll", async () => {
-		const unexpectedError = new Error("Transient database failure");
-		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
+	it("isolates claimNextJob and execute failures with workerId/jobId context and schedules next poll", async () => {
+		const claimError = new Error("Inbox query failed");
+		const executeError = new Error("Transient database failure");
+		vi.mocked(inbox.claimNextJob).mockRejectedValueOnce(claimError).mockResolvedValue(sampleJob);
 		vi.mocked(ingestMessMessage.execute)
-			.mockRejectedValueOnce(unexpectedError)
+			.mockRejectedValueOnce(executeError)
 			.mockResolvedValue(undefined);
 
-		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, 1_000);
+		const worker = new FoodIngestionWorker({
+			inbox,
+			ingestMessMessage,
+			logger,
+			workerId: "worker-9",
+		});
 		worker.start();
 
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(logger.error).toHaveBeenCalledWith("Food ingestion worker execution failed", {
-			error: unexpectedError,
+			error: claimError,
+			workerId: "worker-9",
+		});
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(logger.error).toHaveBeenCalledWith("Food ingestion worker execution failed", {
+			error: executeError,
+			workerId: "worker-9",
+			jobId: "msg-123",
 		});
 
 		await vi.advanceTimersByTimeAsync(1_000);
@@ -118,7 +143,7 @@ describe("FoodIngestionWorker", () => {
 		await worker.stop();
 	});
 
-	it("graceful shutdown: cancels scheduled timer, waits for in-flight active promise, and prevents new claims", async () => {
+	it("graceful shutdown: cancels scheduled timer, drains active run, and handles concurrent/post-stop calls", async () => {
 		let finishExecution!: () => void;
 		let executedCount = 0;
 		vi.mocked(inbox.claimNextJob).mockResolvedValue(sampleJob);
@@ -129,27 +154,49 @@ describe("FoodIngestionWorker", () => {
 			});
 		});
 
-		const worker = new FoodIngestionWorker(inbox, ingestMessMessage, logger, 1_000);
+		const worker = new FoodIngestionWorker({ inbox, ingestMessMessage, logger });
 		worker.start();
 
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(executedCount).toBe(1);
 
 		let stopped = false;
-		const stopPromise = worker.stop().then(() => {
+		const stopPromise1 = worker.stop().then(() => {
 			stopped = true;
 		});
+		const stopPromise2 = worker.stop();
 
 		await vi.advanceTimersByTimeAsync(0);
 		expect(stopped).toBe(false);
 
 		finishExecution();
-		await stopPromise;
+		await Promise.all([stopPromise1, stopPromise2]);
 		expect(stopped).toBe(true);
+		expect(logger.info).toHaveBeenCalledWith("Food ingestion worker stopping", {
+			workerId: "worker-1",
+		});
+		expect(logger.info).toHaveBeenCalledWith("Food ingestion worker stopped", {
+			workerId: "worker-1",
+		});
+		expect(
+			vi.mocked(logger.info).mock.calls.filter(([msg]) => msg === "Food ingestion worker stopped"),
+		).toHaveLength(1);
 
+		await worker.stop();
 		worker.start();
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(executedCount).toBe(1);
 		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("ignores start after stop is called while idle without logging spurious stopping/stopped", async () => {
+		const worker = new FoodIngestionWorker({ inbox, ingestMessMessage, logger });
+
+		await worker.stop();
+		worker.start();
+		await vi.advanceTimersByTimeAsync(5_000);
+
+		expect(inbox.claimNextJob).not.toHaveBeenCalled();
+		expect(logger.info).not.toHaveBeenCalled();
 	});
 });

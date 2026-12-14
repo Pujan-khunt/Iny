@@ -74,14 +74,12 @@ const ingestMessMessage = new IngestMessMessage(
 	logMod("food-ingestion"),
 );
 const workerLogger = logMod("food-worker");
-const worker = new FoodIngestionWorker(
-	messInboxAdapter,
+const worker = new FoodIngestionWorker({
+	inbox: messInboxAdapter,
 	ingestMessMessage,
-	workerLogger,
-	1000,
-	"worker-1",
-	config.FOOD_WORKER_DEADLINE_MS,
-);
+	logger: workerLogger,
+	deadlineMs: config.FOOD_WORKER_DEADLINE_MS,
+});
 [
 	new DisplayMessCardTool(messRepository, userIdentityAdapter),
 	new QueryMessDetailsTool(messRepository, userIdentityAdapter),
