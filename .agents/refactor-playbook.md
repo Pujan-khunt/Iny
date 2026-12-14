@@ -48,6 +48,7 @@ This living document captures the universal principles guiding our manual refact
 - **Prefer composition over inheritance for contract interfaces:** Compose metadata sub-objects (e.g., `Tool` composing `readonly definition: ToolDefinition`) instead of extending them.
 - **Make always-wired dependencies mandatory:** Don't mark a dependency optional (e.g., `LoggerPort` in `InMemoryToolRegistry`) if it's always provided; making it required eliminates defensive `?.` clutter.
 - **Resolve optional config fields to required internal fields with defaults:** Keep constructor config options optional for caller ergonomics, but assign concrete defaults in the constructor so internal class fields stay non-optional (e.g., `ttlMs: number` defaulted to `DEFAULT_TTL_MS`) and methods avoid unnecessary `undefined` branching.
+- **Canonicalize at the entry boundary once:** Normalize transport identifiers and enforce payload invariants (e.g., stripping WhatsApp device suffixes in `WhatsAppMessageNormalizer`, guaranteeing non-null `text` on `WhatsAppTextContent`) at the entry boundary so downstream adapters don't repeat defensive normalization or `??` fallbacks.
 
 ## 5. Readability, Naming & Documentation
 
