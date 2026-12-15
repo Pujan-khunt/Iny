@@ -17,7 +17,9 @@ import { BaileysConnectionManager } from "./adapters/outbound/whatsapp/BaileysCo
 import { BaileysMessageSenderAdapter } from "./adapters/outbound/whatsapp/BaileysMessageSenderAdapter";
 import { BaileysMessageFeedbackAdapter } from "./adapters/outbound/whatsapp/BaileysMessageFeedbackAdapter";
 import { suppressLibsignalLogs } from "./adapters/outbound/whatsapp/suppressLibsignalLogs";
-import * as mess from "./adapters/outbound/mess/postgres";
+import { PostgresMessInboxAdapter } from "./adapters/outbound/mess/postgres/PostgresMessInboxAdapter";
+import { PostgresMessIngestionRepository } from "./adapters/outbound/mess/postgres/PostgresMessIngestionRepository";
+import { PostgresMessRepository } from "./adapters/outbound/mess/postgres/PostgresMessRepository";
 import { PostgresPromptRegistryAdapter } from "./adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
 import { MessPipelinePass0Classify } from "./core/services/mess-ingestion/MessPipelinePass0Classify";
@@ -54,13 +56,13 @@ const sqlClient = postgres(config.DATABASE_URL, {
 	}),
 	db = drizzle(sqlClient, { schema: applicationSchema });
 const turns = new PostgresDialogueTurnRepository(db, logger),
-	messRepository = new mess.PostgresMessRepository(db, logMod("mess-repository"));
+	messRepository = new PostgresMessRepository(db, logMod("mess-repository"));
 const deepseekLLMAdapter = new DeepseekLLMAdapter(config.DEEPSEEK_API_KEY, logger, {
 	baseURL: config.DEEPSEEK_BASE_URL,
 	model: config.DEEPSEEK_MODEL,
 });
-const messInboxAdapter = new mess.PostgresMessInboxAdapter(db),
-	messIngestionRepository = new mess.PostgresMessIngestionRepository(db),
+const messInboxAdapter = new PostgresMessInboxAdapter(db),
+	messIngestionRepository = new PostgresMessIngestionRepository(db),
 	promptRegistryAdapter = new PostgresPromptRegistryAdapter(db),
 	userIdentityAdapter = new PostgresUserIdentityAdapter(db);
 const ingestMessMessage = new IngestMessMessage(

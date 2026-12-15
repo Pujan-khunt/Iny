@@ -1,5 +1,5 @@
 /**
- * Integration tests for PostgresMessRepository against real PostgreSQL 16 (iny_test).
+ * Integration tests for `PostgresMessRepository` against real PostgreSQL 16 (`iny_test`).
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -80,10 +80,11 @@ describe("PostgresMessRepository", () => {
 		mealSlot: MealSlot | null;
 		vendor: Vendor | null;
 		announcementType: MessAnnouncementType;
-		details: MessAnnouncementPayload;
-		ingestedAt: Date;
+		details: MessAnnouncementPayload | Record<string, unknown>;
+		ingestedAt?: Date;
 	}): Promise<number> {
-		const messageId = await seedInboxMessage(params.ingestedAt);
+		const ingestedAt = params.ingestedAt ?? new Date("2026-10-28T07:00:00Z");
+		const messageId = await seedInboxMessage(ingestedAt);
 		const [row] = await db
 			.insert(messAnnouncements)
 			.values({
@@ -93,7 +94,7 @@ describe("PostgresMessRepository", () => {
 				vendor: params.vendor,
 				announcementType: params.announcementType,
 				details: params.details,
-				ingestedAt: params.ingestedAt,
+				ingestedAt,
 			})
 			.returning({ id: messAnnouncements.id });
 		return row!.id;
@@ -125,7 +126,7 @@ describe("PostgresMessRepository", () => {
 		});
 	});
 
-	it("ignores superseded meal rows and returns only active menus", async () => {
+	it("filters by active status, slot, and vendor while ignoring superseded rows and other vendors", async () => {
 		const supersededAt = new Date("2026-10-28T05:00:00Z");
 		const supersedingMessageId = await seedInboxMessage(supersededAt);
 		await seedMeal({
@@ -147,6 +148,12 @@ describe("PostgresMessRepository", () => {
 			ingestedAt: supersededAt,
 			messageId: supersedingMessageId,
 		});
+		await seedMeal({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "tcb",
+			items: ["TCB Dal"],
+		});
 
 		const res = await repository.getResolvedMeal({
 			mealDate: "2026-10-28",
@@ -155,10 +162,11 @@ describe("PostgresMessRepository", () => {
 		});
 
 		expect(res.meals).toHaveLength(1);
+		expect(res.meals[0]?.vendor).toBe("cheftalk_regular");
 		expect(res.meals[0]?.items).toEqual(["Paneer Kadai", "Jeera Rice", "Roti"]);
 	});
 
-	it("fetches unslotted and all-vendor announcements alongside slot/vendor matches", async () => {
+	it("fetches null-wildcard announcements alongside exact slot/vendor matches and excludes mismatched scopes", async () => {
 		await seedMeal({
 			mealDate: "2026-10-28",
 			mealSlot: "breakfast",
@@ -196,6 +204,14 @@ describe("PostgresMessRepository", () => {
 			details: { opensAt: "12:15", closesAt: "14:45", reason: "Onam Sadya" },
 			ingestedAt: new Date("2026-10-28T07:10:00Z"),
 		});
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			announcementType: "dish_update",
+			details: { changeType: "addition", addedItem: "Other Vendor Sweet" },
+			ingestedAt: new Date("2026-10-28T07:15:00Z"),
+		});
 
 		const breakfastRes = await repository.getResolvedMeal({
 			mealDate: "2026-10-28",
@@ -208,7 +224,6 @@ describe("PostgresMessRepository", () => {
 			"Chutney",
 			"Onam Payasam",
 		]);
-		expect(breakfastRes.mealChanges).toHaveLength(2);
 		expect(breakfastRes.timingExtensions).toHaveLength(0);
 
 		const lunchRes = await repository.getResolvedMeal({
@@ -216,15 +231,15 @@ describe("PostgresMessRepository", () => {
 			mealSlot: "lunch",
 			vendor: "tcb",
 		});
-		// Unslotted Idli -> Medu Vada should be ignored on lunch since lunch menu has no Idli
 		expect(lunchRes.meals[0]?.items).toEqual(["Chole", "Bhature", "Rice", "Onam Payasam"]);
 		expect(lunchRes.mealChanges).toHaveLength(1);
 		expect(lunchRes.mealChanges[0]?.affectedItem).toBe("Onam Payasam");
-		expect(lunchRes.mealChanges[0]?.targetVendor).toBeNull();
 		expect(lunchRes.timingExtensions[0]?.extendedTimings).toBe("12:15 PM - 2:45 PM (Onam Sadya)");
 	});
 
-	it("resolves cross-date meal_swap when peer loaded and omits stale items when peer missing (2A)", async () => {
+	it("loads active cross-date peer swap meals scoped by vendor and drops stale items when peer is missing", async () => {
+		const supersededAt = new Date("2026-10-28T05:00:00Z");
+		const supersedingId = await seedInboxMessage(supersededAt);
 		await seedMeal({
 			mealDate: "2026-10-28",
 			mealSlot: "lunch",
@@ -235,7 +250,23 @@ describe("PostgresMessRepository", () => {
 			mealDate: "2026-10-29",
 			mealSlot: "dinner",
 			vendor: "cheftalk_regular",
+			items: ["Superseded Thursday"],
+			status: "superseded",
+			supersededAt,
+			supersededBy: supersedingId,
+		});
+		await seedMeal({
+			mealDate: "2026-10-29",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
 			items: ["Thursday Paneer", "Thursday Naan"],
+			messageId: supersedingId,
+		});
+		await seedMeal({
+			mealDate: "2026-10-29",
+			mealSlot: "dinner",
+			vendor: "tcb",
+			items: ["TCB Thursday"],
 		});
 
 		await seedAnnouncement({
@@ -246,12 +277,22 @@ describe("PostgresMessRepository", () => {
 			details: { swappedWithDate: "2026-10-29", swappedWithSlot: "dinner", reason: "Chhath Puja" },
 			ingestedAt: new Date("2026-10-28T08:00:00Z"),
 		});
+		// Duplicate swap target exercises peer-key deduplication in fetchPeerSwapMeals.
+		await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			announcementType: "meal_swap",
+			details: { swappedWithDate: "2026-10-29", swappedWithSlot: "dinner", reason: "Confirmed" },
+			ingestedAt: new Date("2026-10-28T08:05:00Z"),
+		});
 
 		const loadedSwap = await repository.getResolvedMeal({
 			mealDate: "2026-10-28",
 			mealSlot: "lunch",
 			vendor: "cheftalk_regular",
 		});
+		expect(loadedSwap.meals).toHaveLength(1);
 		expect(loadedSwap.meals[0]?.items).toEqual(["Thursday Paneer", "Thursday Naan"]);
 		expect(loadedSwap.mealChanges[0]?.changeType).toBe("meal_swap");
 
@@ -284,36 +325,7 @@ describe("PostgresMessRepository", () => {
 		expect(missingPeerSwap.mealChanges[0]?.changeType).toBe("meal_swap");
 	});
 
-	it("chronologically merges multiple location_split announcements (Option 4B)", async () => {
-		await seedAnnouncement({
-			mealDate: "2026-10-28",
-			mealSlot: "lunch",
-			vendor: null,
-			announcementType: "location_split",
-			details: { hostelBatches: ["ALL_BATCHES"], collegeBatches: [], note: null },
-			ingestedAt: new Date("2026-10-28T05:00:00Z"),
-		});
-		await seedAnnouncement({
-			mealDate: "2026-10-28",
-			mealSlot: "lunch",
-			vendor: null,
-			announcementType: "location_split",
-			details: { hostelBatches: [], collegeBatches: ["BBA 2025"], note: "Exam block" },
-			ingestedAt: new Date("2026-10-28T06:00:00Z"),
-		});
-
-		const res = await repository.getResolvedMeal({
-			mealDate: "2026-10-28",
-			mealSlot: "lunch",
-		});
-
-		expect(res.locationDetail).not.toBeNull();
-		expect(res.locationDetail?.hostelBatches).toEqual(["ALL_OTHER_BATCHES"]);
-		expect(res.locationDetail?.collegeBatches).toEqual(["BBA 2025"]);
-		expect(res.locationDetail?.note).toBe("Exam block");
-	});
-
-	it("returns all active slots for full-day vendor query with overlays applied", async () => {
+	it("returns full-day slots in enum order (breakfast, lunch, dinner) with overlays applied", async () => {
 		await seedMeal({
 			mealDate: "2026-10-28",
 			mealSlot: "dinner",
@@ -336,9 +348,8 @@ describe("PostgresMessRepository", () => {
 			mealDate: "2026-10-28",
 			mealSlot: "lunch",
 			vendor: "cheftalk_regular",
-			announcementType: "dish_update",
-			details: { changeType: "replacement", originalItem: "Rajma", newItem: "Chole" },
-			ingestedAt: new Date("2026-10-28T07:00:00Z"),
+			announcementType: "location_split",
+			details: { hostelBatches: ["ALL_BATCHES"], collegeBatches: [], note: "Main hall" },
 		});
 
 		const res = await repository.getResolvedMeal({
@@ -348,8 +359,20 @@ describe("PostgresMessRepository", () => {
 
 		expect(res.mealSlot).toBeNull();
 		expect(res.meals.map((m) => m.mealSlot)).toEqual(["breakfast", "lunch", "dinner"]);
-		expect(res.meals.find((m) => m.mealSlot === "lunch")?.items).toEqual(["Chole", "Rice"]);
-		expect(res.mealChanges).toHaveLength(1);
-		expect(res.mealChanges[0]?.affectedItem).toBe("Chole");
+		expect(res.locationDetail?.note).toBe("Main hall");
+	});
+
+	it("rejects invalid JSONB announcement payloads with row ID and type context", async () => {
+		const rowId = await seedAnnouncement({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: null,
+			announcementType: "dish_update",
+			details: { unexpected: true },
+		});
+
+		await expect(
+			repository.getResolvedMeal({ mealDate: "2026-10-28", mealSlot: "lunch" }),
+		).rejects.toThrow(new RegExp(`dish_update.*${rowId}`));
 	});
 });

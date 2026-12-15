@@ -1,9 +1,16 @@
 /**
- * PostgreSQL read repository implementing MessRepositoryPort over Gen-2 mess tables.
- * Fetches active menus, matching announcements (including unslotted and all-vendor rows),
+ * PostgreSQL read repository implementing `MessRepositoryPort`.
+ * Fetches active base menus, matching announcements (including unslotted and all-vendor rows),
  * and any peer slots referenced by meal swaps before resolving overlays in core.
  */
+
 import { and, asc, eq, isNull, or, type SQL } from "drizzle-orm";
+import {
+	parseDishUpdatePayload,
+	parseLocationSplitPayload,
+	parseMealSwapPayload,
+	parseTimingAdjustmentPayload,
+} from "../../../../core/entities/MessAnnouncement";
 import type { MessMeal, ResolvedMealInfo } from "../../../../core/entities/MessMeal";
 import type { LoggerPort } from "../../../../core/ports/LoggerPort";
 import type { GetMealQuery, MessRepositoryPort } from "../../../../core/ports/MessRepositoryPort";
@@ -12,12 +19,6 @@ import {
 	toPeerSlotKey,
 	type MessAnnouncementRecord,
 } from "../../../../core/services/MessOverlayResolver";
-import type {
-	DishUpdatePayload,
-	LocationSplitPayload,
-	MealSwapPayload,
-	TimingAdjustmentPayload,
-} from "../../../../core/entities/MessAnnouncement";
 import type { Database } from "../../databaseSchemas";
 import { messAnnouncements, messMeals } from "./schema";
 
@@ -31,9 +32,6 @@ function mapMealRow(row: typeof messMeals.$inferSelect): MessMeal {
 }
 
 function mapAnnouncementRow(row: typeof messAnnouncements.$inferSelect): MessAnnouncementRecord {
-	if (typeof row.details !== "object" || row.details === null) {
-		throw new Error(`Invalid announcement JSONB details payload on row ${row.id}`);
-	}
 	const base = {
 		id: row.id,
 		mealDate: row.mealDate,
@@ -41,42 +39,56 @@ function mapAnnouncementRow(row: typeof messAnnouncements.$inferSelect): MessAnn
 		vendor: row.vendor,
 		ingestedAt: row.ingestedAt,
 	};
-	switch (row.announcementType) {
-		case "location_split":
-			return {
-				...base,
-				announcementType: "location_split",
-				details: row.details as LocationSplitPayload,
-			};
-		case "timing_adjustment":
-			return {
-				...base,
-				announcementType: "timing_adjustment",
-				details: row.details as TimingAdjustmentPayload,
-			};
-		case "dish_update":
-			return {
-				...base,
-				announcementType: "dish_update",
-				details: row.details as DishUpdatePayload,
-			};
-		case "meal_swap":
-			return {
-				...base,
-				announcementType: "meal_swap",
-				details: row.details as MealSwapPayload,
-			};
+
+	try {
+		switch (row.announcementType) {
+			case "location_split":
+				return {
+					...base,
+					announcementType: "location_split",
+					details: parseLocationSplitPayload(row.details),
+				};
+			case "timing_adjustment":
+				return {
+					...base,
+					announcementType: "timing_adjustment",
+					details: parseTimingAdjustmentPayload(row.details),
+				};
+			case "dish_update":
+				return {
+					...base,
+					announcementType: "dish_update",
+					details: parseDishUpdatePayload(row.details),
+				};
+			case "meal_swap":
+				return {
+					...base,
+					announcementType: "meal_swap",
+					details: parseMealSwapPayload(row.details),
+				};
+			default: {
+				const unexpectedType: never = row.announcementType;
+				throw new Error(`Unsupported announcement type: ${String(unexpectedType)}`);
+			}
+		}
+	} catch (error) {
+		throw new Error(
+			`Invalid ${row.announcementType} JSONB payload on mess_announcements row ${row.id}`,
+			{ cause: error },
+		);
 	}
 }
 
+/** PostgreSQL implementation of `MessRepositoryPort` over `mess_meals` and `mess_announcements`. */
 export class PostgresMessRepository implements MessRepositoryPort {
 	constructor(
 		private readonly db: Database,
 		private readonly logger: LoggerPort,
 	) {}
 
-	public async getResolvedMeal(query: GetMealQuery): Promise<ResolvedMealInfo> {
-		const mealPredicates: SQL[] = [
+	/** Fetches active menus, matching announcements, and swap peers, then resolves overlays. */
+	async getResolvedMeal(query: GetMealQuery): Promise<ResolvedMealInfo> {
+		const mealPredicates: (SQL | undefined)[] = [
 			eq(messMeals.mealDate, query.mealDate),
 			eq(messMeals.status, "active"),
 		];
@@ -87,24 +99,18 @@ export class PostgresMessRepository implements MessRepositoryPort {
 			mealPredicates.push(eq(messMeals.vendor, query.vendor));
 		}
 
-		const announcementPredicates: SQL[] = [eq(messAnnouncements.mealDate, query.mealDate)];
+		const announcementPredicates: (SQL | undefined)[] = [
+			eq(messAnnouncements.mealDate, query.mealDate),
+		];
 		if (query.mealSlot) {
-			const slotMatch = or(
-				eq(messAnnouncements.mealSlot, query.mealSlot),
-				isNull(messAnnouncements.mealSlot),
+			announcementPredicates.push(
+				or(eq(messAnnouncements.mealSlot, query.mealSlot), isNull(messAnnouncements.mealSlot)),
 			);
-			if (slotMatch) {
-				announcementPredicates.push(slotMatch);
-			}
 		}
 		if (query.vendor) {
-			const vendorMatch = or(
-				eq(messAnnouncements.vendor, query.vendor),
-				isNull(messAnnouncements.vendor),
+			announcementPredicates.push(
+				or(eq(messAnnouncements.vendor, query.vendor), isNull(messAnnouncements.vendor)),
 			);
-			if (vendorMatch) {
-				announcementPredicates.push(vendorMatch);
-			}
 		}
 
 		const [mealRows, announcementRows] = await Promise.all([
@@ -147,7 +153,7 @@ export class PostgresMessRepository implements MessRepositoryPort {
 		query: GetMealQuery,
 	): Promise<Map<string, MessMeal[]>> {
 		const peerMap = new Map<string, MessMeal[]>();
-		const peerConditions: SQL[] = [];
+		const peerConditions: (SQL | undefined)[] = [];
 		const seenKeys = new Set<string>();
 
 		for (const announcement of announcements) {
@@ -160,24 +166,19 @@ export class PostgresMessRepository implements MessRepositoryPort {
 				continue;
 			}
 			seenKeys.add(key);
-			const pairPredicate = and(
-				eq(messMeals.mealDate, swappedWithDate),
-				eq(messMeals.mealSlot, swappedWithSlot),
+			peerConditions.push(
+				and(eq(messMeals.mealDate, swappedWithDate), eq(messMeals.mealSlot, swappedWithSlot)),
 			);
-			if (pairPredicate) {
-				peerConditions.push(pairPredicate);
-			}
 		}
 
 		if (peerConditions.length === 0) {
 			return peerMap;
 		}
 
-		const peerPredicates: SQL[] = [eq(messMeals.status, "active")];
-		const combinedPeers = or(...peerConditions);
-		if (combinedPeers) {
-			peerPredicates.push(combinedPeers);
-		}
+		const peerPredicates: (SQL | undefined)[] = [
+			eq(messMeals.status, "active"),
+			or(...peerConditions),
+		];
 		if (query.vendor) {
 			peerPredicates.push(eq(messMeals.vendor, query.vendor));
 		}
