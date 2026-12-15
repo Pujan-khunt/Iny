@@ -23,24 +23,30 @@ import {
 } from "drizzle-orm/pg-core";
 import { promptVersions } from "../../prompt-registry/postgres/schema";
 
-const inboxStatuses = ["queued", "processing", "completed", "failed"] as const;
-const phaseList = ["classify", "extract", "verify", "repair", "gate"] as const;
-const vendors = ["cheftalk_regular", "cheftalk_jain", "tcb"] as const;
-const slots = ["breakfast", "lunch", "dinner"] as const;
-const mealStatuses = ["active", "superseded"] as const;
-const outcomes = ["accepted", "rejected", "failed"] as const;
-const classList = ["menu", "announcement", "unsupported"] as const;
-const annTypes = ["location_split", "timing_adjustment", "dish_update", "meal_swap"] as const;
+const INBOX_STATUSES = ["queued", "processing", "completed", "failed"] as const;
+const INBOX_MESSAGE_TYPES = ["text", "media"] as const;
+const INGESTION_OUTCOMES = ["accepted", "rejected", "failed"] as const;
+const INGESTION_PHASES = ["classify", "extract", "verify", "repair", "gate"] as const;
+const CLASSIFICATIONS = ["menu", "announcement", "unsupported"] as const;
+const MEAL_SLOTS = ["breakfast", "lunch", "dinner"] as const;
+const VENDORS = ["cheftalk_regular", "cheftalk_jain", "tcb"] as const;
+const MEAL_STATUSES = ["active", "superseded"] as const;
+const ANNOUNCEMENT_TYPES = [
+	"location_split",
+	"timing_adjustment",
+	"dish_update",
+	"meal_swap",
+] as const;
 
-export const messInboxStatusEnum = pgEnum("mess_inbox_status", inboxStatuses);
-export const messInboxMessageTypeEnum = pgEnum("mess_inbox_message_type", ["text", "media"]);
-export const messIngestionOutcomeEnum = pgEnum("mess_ingestion_outcome", outcomes);
-export const messIngestionPhaseEnum = pgEnum("mess_ingestion_phase", phaseList);
-export const messClassificationEnum = pgEnum("mess_classification", classList);
-export const messSlotEnum = pgEnum("mess_slot", slots);
-export const messVendorEnum = pgEnum("mess_vendor", vendors);
-export const messMealStatusEnum = pgEnum("mess_meal_status", mealStatuses);
-export const messAnnouncementTypeEnum = pgEnum("mess_announcement_type", annTypes);
+export const messInboxStatusEnum = pgEnum("mess_inbox_status", INBOX_STATUSES);
+export const messInboxMessageTypeEnum = pgEnum("mess_inbox_message_type", INBOX_MESSAGE_TYPES);
+export const messIngestionOutcomeEnum = pgEnum("mess_ingestion_outcome", INGESTION_OUTCOMES);
+export const messIngestionPhaseEnum = pgEnum("mess_ingestion_phase", INGESTION_PHASES);
+export const messClassificationEnum = pgEnum("mess_classification", CLASSIFICATIONS);
+export const messSlotEnum = pgEnum("mess_slot", MEAL_SLOTS);
+export const messVendorEnum = pgEnum("mess_vendor", VENDORS);
+export const messMealStatusEnum = pgEnum("mess_meal_status", MEAL_STATUSES);
+export const messAnnouncementTypeEnum = pgEnum("mess_announcement_type", ANNOUNCEMENT_TYPES);
 
 export const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 const fkInbox = () => messInbox.id;
