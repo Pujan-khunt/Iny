@@ -9,12 +9,13 @@ import {
 	messInbox,
 	messMeals,
 } from "../../../../../src/adapters/outbound/mess/postgres/schema";
-import type { MessInboxJob } from "../../../../../src/core/entities/MessInboxJob";
+import type { MessIngestionOutcome } from "../../../../../src/core/ports/MessIngestionRepositoryPort";
 import { createPostgresTestDb } from "../../../../helpers/postgresTestDb";
 
 describe("PostgresMessIngestionRepository", () => {
 	const { db, sqlClient, close } = createPostgresTestDb();
 	const repository = new PostgresMessIngestionRepository(db);
+	const defaultSentAt = new Date("2026-11-20T10:00:00.000Z");
 	let promptVersionId: number;
 
 	beforeEach(async () => {
@@ -37,54 +38,60 @@ describe("PostgresMessIngestionRepository", () => {
 		await close();
 	});
 
-	function createJob(props: {
-		id: string;
-		attemptCount?: number;
-		textBody?: string;
-	}): MessInboxJob {
-		return {
-			id: props.id,
-			messageType: "text",
-			textBody: props.textBody ?? "Menu update",
-			sentAt: new Date("2026-11-20T10:00:00.000Z"),
-			attemptCount: props.attemptCount ?? 1,
-		};
-	}
-
-	async function insertInboxRow(
-		job: MessInboxJob,
-		status: "queued" | "processing" | "completed" | "failed" = "processing",
+	async function seedInboxRow(
+		id: string,
+		options: {
+			status?: "queued" | "processing" | "completed" | "failed";
+			attemptCount?: number;
+			textBody?: string;
+		} = {},
 	): Promise<void> {
 		await db.insert(messInbox).values({
-			id: job.id,
+			id,
 			sender: "admin@s.whatsapp.net",
-			sentAt: job.sentAt,
-			status,
-			attemptCount: job.attemptCount,
-			messageType: job.messageType,
-			textBody: job.textBody,
+			sentAt: defaultSentAt,
+			status: options.status ?? "processing",
+			attemptCount: options.attemptCount ?? 1,
+			messageType: "text",
+			textBody: options.textBody ?? "Menu update",
 		});
 	}
 
 	describe("accepted_menu & accepted_announcements", () => {
-		it("atomically commits menu: pre-purges old rows, supersedes active slots, inserts active slots, audits, and completes inbox", async () => {
+		it("atomically commits menu: pre-purges old rows, batch-supersedes matching slots only, inserts active slots, audits, and completes inbox", async () => {
 			const targetWamid = "wamid_menu_test";
-			const job = createJob({ id: targetWamid });
-			await insertInboxRow(job);
+			await seedInboxRow(targetWamid);
 
-			// Insert previous active slot that should be superseded
 			const baselineWamid = "wamid_baseline";
-			await insertInboxRow(createJob({ id: baselineWamid }), "completed");
-			await db.insert(messMeals).values({
-				messageId: baselineWamid,
-				mealDate: "2026-11-21",
-				mealSlot: "lunch",
-				vendor: "cheftalk_regular",
-				items: ["Old Dal", "Old Rice"],
-				status: "active",
-			});
+			await seedInboxRow(baselineWamid, { status: "completed" });
+			await db.insert(messMeals).values([
+				{
+					messageId: baselineWamid,
+					mealDate: "2026-11-21",
+					mealSlot: "lunch",
+					vendor: "cheftalk_regular",
+					items: ["Old Dal", "Old Rice"],
+					status: "active",
+				},
+				{
+					messageId: baselineWamid,
+					mealDate: "2026-11-21",
+					mealSlot: "dinner",
+					vendor: "cheftalk_regular",
+					items: ["Old Curry", "Old Roti"],
+					status: "active",
+				},
+				{
+					messageId: baselineWamid,
+					mealDate: "2026-11-22",
+					mealSlot: "breakfast",
+					vendor: "cheftalk_regular",
+					items: ["Unrelated Poha"],
+					status: "active",
+				},
+			]);
 
-			// Insert an old meal row with targetWamid to verify pre-purge on re-processing
+			// Pre-existing row for targetWamid simulates re-processing cleanup.
 			await db.insert(messMeals).values({
 				messageId: targetWamid,
 				mealDate: "2026-11-20",
@@ -113,8 +120,8 @@ describe("PostgresMessIngestionRepository", () => {
 				],
 				audit: {
 					classification: "menu",
-					inputText: job.textBody,
-					startedAt: job.sentAt,
+					inputText: "Menu update",
+					startedAt: defaultSentAt,
 					totalDurationMs: 1000,
 					totalCostUsd: 0.00015,
 					steps: [
@@ -137,24 +144,25 @@ describe("PostgresMessIngestionRepository", () => {
 				},
 			});
 
-			// Verify old row with targetWamid was purged and replaced
 			const staleRows = await db
 				.select()
 				.from(messMeals)
 				.where(eq(messMeals.mealDate, "2026-11-20"));
 			expect(staleRows).toHaveLength(0);
 
-			// Verify baseline slot was superseded
 			const baselineRows = await db
 				.select()
 				.from(messMeals)
 				.where(eq(messMeals.messageId, baselineWamid));
-			expect(baselineRows).toHaveLength(1);
-			expect(baselineRows[0]?.status).toBe("superseded");
-			expect(baselineRows[0]?.supersededBy).toBe(targetWamid);
-			expect(baselineRows[0]?.supersededAt).not.toBeNull();
+			const superseded = baselineRows.filter((row) => row.status === "superseded");
+			const untouched = baselineRows.filter((row) => row.status === "active");
+			expect(superseded).toHaveLength(2);
+			expect(superseded.every((row) => row.supersededBy === targetWamid && row.supersededAt)).toBe(
+				true,
+			);
+			expect(untouched).toHaveLength(1);
+			expect(untouched[0]?.mealDate).toBe("2026-11-22");
 
-			// Verify newly inserted active slots
 			const newSlots = await db
 				.select()
 				.from(messMeals)
@@ -162,7 +170,6 @@ describe("PostgresMessIngestionRepository", () => {
 			expect(newSlots).toHaveLength(2);
 			expect(newSlots.every((s) => s.status === "active")).toBe(true);
 
-			// Verify audit ledger
 			const audits = await db
 				.select()
 				.from(messAudits)
@@ -173,7 +180,6 @@ describe("PostgresMessIngestionRepository", () => {
 			expect(audits[0]?.terminalPhase).toBe("gate");
 			expect(Number(audits[0]?.totalCostUsd)).toBeCloseTo(0.00015, 5);
 
-			// Verify waterfall telemetry steps
 			const steps = await db
 				.select()
 				.from(messAuditSteps)
@@ -184,18 +190,15 @@ describe("PostgresMessIngestionRepository", () => {
 			expect(steps[0]?.durationMs).toBe(1000);
 			expect(steps[0]?.totalTokens).toBe(400);
 
-			// Verify inbox completion
 			const inboxRows = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
 			expect(inboxRows[0]?.status).toBe("completed");
-			expect(inboxRows[0]?.processedAt).not.toBeNull();
+			expect(inboxRows[0]?.processedAt?.getTime()).toBe(audits[0]?.processedAt.getTime());
 		});
 
-		it("atomically commits operational announcements including reciprocal swap rows", async () => {
+		it("atomically commits operational announcements including reciprocal swap rows and null slots", async () => {
 			const targetWamid = "wamid_ann_test";
-			const job = createJob({ id: targetWamid });
-			await insertInboxRow(job);
+			await seedInboxRow(targetWamid);
 
-			// Insert old announcement to verify pre-purge
 			await db.insert(messAnnouncements).values({
 				messageId: targetWamid,
 				mealDate: "2026-11-20",
@@ -231,43 +234,6 @@ describe("PostgresMessIngestionRepository", () => {
 							reason: "Chhath Puja",
 						},
 					},
-				],
-				audit: {
-					classification: "announcement",
-					inputText: job.textBody,
-					startedAt: job.sentAt,
-					totalDurationMs: 500,
-					totalCostUsd: 0,
-					steps: [],
-				},
-			});
-
-			const announcements = await db
-				.select()
-				.from(messAnnouncements)
-				.where(eq(messAnnouncements.messageId, targetWamid));
-			expect(announcements).toHaveLength(2);
-			expect(announcements[0]?.announcementType).toBe("meal_swap");
-			expect(announcements[1]?.announcementType).toBe("meal_swap");
-			expect(announcements[0]?.mealDate).toBe("2026-11-22");
-			expect(announcements[1]?.mealDate).toBe("2026-11-23");
-
-			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
-			expect(inbox[0]?.status).toBe("completed");
-		});
-
-		it("persists null mealSlot honestly when an extracted announcement omits mealSlot", async () => {
-			const targetWamid = "wamid_unslotted_dish_update";
-			const job = createJob({
-				id: targetWamid,
-				textBody: "Cheftalk Students: Sevai Kheer will be served instead of Carrot Halwa today.",
-			});
-			await insertInboxRow(job);
-
-			await repository.recordOutcome({
-				kind: "accepted_announcements",
-				messageId: targetWamid,
-				announcements: [
 					{
 						announcementType: "dish_update",
 						mealDate: "2026-11-20",
@@ -282,9 +248,9 @@ describe("PostgresMessIngestionRepository", () => {
 				],
 				audit: {
 					classification: "announcement",
-					inputText: job.textBody,
-					startedAt: job.sentAt,
-					totalDurationMs: 300,
+					inputText: "Menu update",
+					startedAt: defaultSentAt,
+					totalDurationMs: 500,
 					totalCostUsd: 0,
 					steps: [],
 				},
@@ -294,17 +260,24 @@ describe("PostgresMessIngestionRepository", () => {
 				.select()
 				.from(messAnnouncements)
 				.where(eq(messAnnouncements.messageId, targetWamid));
-			expect(announcements).toHaveLength(1);
-			expect(announcements[0]?.mealSlot).toBeNull();
-			expect(announcements[0]?.vendor).toBe("cheftalk_regular");
+			expect(announcements).toHaveLength(3);
+			expect(
+				announcements.map((a) => [a.announcementType, a.mealDate, a.mealSlot, a.vendor]),
+			).toEqual([
+				["meal_swap", "2026-11-22", "dinner", null],
+				["meal_swap", "2026-11-23", "dinner", null],
+				["dish_update", "2026-11-20", null, "cheftalk_regular"],
+			]);
+
+			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
+			expect(inbox[0]?.status).toBe("completed");
 		});
 	});
 
 	describe("rejected", () => {
-		it("commits fast-exit noise rejection: audit outcome rejected and inbox completed", async () => {
+		it("commits fast-exit noise rejection with default step fallbacks and inbox completed", async () => {
 			const targetWamid = "wamid_noise_test";
-			const job = createJob({ id: targetWamid });
-			await insertInboxRow(job);
+			await seedInboxRow(targetWamid);
 
 			await repository.recordOutcome({
 				kind: "rejected",
@@ -312,10 +285,10 @@ describe("PostgresMessIngestionRepository", () => {
 				reason: "Noise message rejected",
 				audit: {
 					classification: "unsupported",
-					inputText: job.textBody,
-					startedAt: job.sentAt,
+					inputText: "Menu update",
+					startedAt: defaultSentAt,
 					totalDurationMs: 250,
-					totalCostUsd: 0.00008,
+					totalCostUsd: 0,
 					steps: [
 						{
 							stepNumber: 1,
@@ -327,7 +300,6 @@ describe("PostgresMessIngestionRepository", () => {
 							cachedPromptTokens: 50,
 							uncachedPromptTokens: 100,
 							outputTokens: 20,
-							costUsd: 0.00008,
 							finishReason: "stop",
 							responseContent: '{"kind":"noise"}',
 						},
@@ -350,6 +322,9 @@ describe("PostgresMessIngestionRepository", () => {
 				.from(messAuditSteps)
 				.where(eq(messAuditSteps.auditId, audits[0]!.id));
 			expect(steps).toHaveLength(1);
+			expect(steps[0]?.costUsd).toBe("0.00000000");
+			expect(steps[0]?.reasoningTokens).toBe(0);
+			expect(steps[0]?.reasoningContent).toBeNull();
 
 			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
 			expect(inbox[0]?.status).toBe("completed");
@@ -358,79 +333,57 @@ describe("PostgresMessIngestionRepository", () => {
 	});
 
 	describe("failed", () => {
-		it("commits unfixable terminal failure with terminal_phase = verify and inbox failed", async () => {
-			const targetWamid = "wamid_fail_unfixable";
-			const job = createJob({ id: targetWamid });
-			await insertInboxRow(job);
-
-			await repository.recordOutcome({
-				kind: "failed",
-				messageId: targetWamid,
-				terminalPhase: "verify",
+		it.each([
+			{
+				targetWamid: "wamid_fail_unfixable",
+				terminalPhase: "verify" as const,
 				errorReason: "Unfixable hallucination error",
-				audit: {
-					classification: null,
-					inputText: job.textBody,
-					startedAt: job.sentAt,
-					totalDurationMs: 400,
-					totalCostUsd: 0,
-					steps: [],
-				},
-			});
-
-			const audits = await db
-				.select()
-				.from(messAudits)
-				.where(eq(messAudits.messageId, targetWamid));
-			expect(audits).toHaveLength(1);
-			expect(audits[0]?.outcome).toBe("failed");
-			expect(audits[0]?.terminalPhase).toBe("verify");
-			expect(audits[0]?.errorMessage).toBe("Unfixable hallucination error");
-
-			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
-			expect(inbox[0]?.status).toBe("failed");
-			expect(inbox[0]?.processedAt).not.toBeNull();
-		});
-
-		it("commits gate invariant terminal failure with terminal_phase = gate and inbox failed", async () => {
-			const targetWamid = "wamid_fail_gate";
-			const job = createJob({ id: targetWamid });
-			await insertInboxRow(job);
-
-			await repository.recordOutcome({
-				kind: "failed",
-				messageId: targetWamid,
-				terminalPhase: "gate",
+			},
+			{
+				targetWamid: "wamid_fail_gate",
+				terminalPhase: "gate" as const,
 				errorReason: "Gate validation failed: empty dishes",
-				audit: {
-					classification: null,
-					inputText: job.textBody,
-					startedAt: job.sentAt,
-					totalDurationMs: 400,
-					totalCostUsd: 0,
-					steps: [],
-				},
-			});
+			},
+		])(
+			"commits terminal failure ($terminalPhase) and marks inbox failed",
+			async ({ targetWamid, terminalPhase, errorReason }) => {
+				await seedInboxRow(targetWamid);
 
-			const audits = await db
-				.select()
-				.from(messAudits)
-				.where(eq(messAudits.messageId, targetWamid));
-			expect(audits).toHaveLength(1);
-			expect(audits[0]?.outcome).toBe("failed");
-			expect(audits[0]?.terminalPhase).toBe("gate");
-			expect(audits[0]?.errorMessage).toBe("Gate validation failed: empty dishes");
+				await repository.recordOutcome({
+					kind: "failed",
+					messageId: targetWamid,
+					terminalPhase,
+					errorReason,
+					audit: {
+						classification: null,
+						inputText: "Menu update",
+						startedAt: defaultSentAt,
+						totalDurationMs: 400,
+						totalCostUsd: 0,
+						steps: [],
+					},
+				});
 
-			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
-			expect(inbox[0]?.status).toBe("failed");
-		});
+				const audits = await db
+					.select()
+					.from(messAudits)
+					.where(eq(messAudits.messageId, targetWamid));
+				expect(audits).toHaveLength(1);
+				expect(audits[0]?.outcome).toBe("failed");
+				expect(audits[0]?.terminalPhase).toBe(terminalPhase);
+				expect(audits[0]?.errorMessage).toBe(errorReason);
+
+				const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
+				expect(inbox[0]?.status).toBe("failed");
+				expect(inbox[0]?.processedAt).not.toBeNull();
+			},
+		);
 	});
 
 	describe("retry", () => {
 		it("updates inbox row status to queued and sets attemptCount without writing audits", async () => {
 			const targetWamid = "wamid_retry_test";
-			const job = createJob({ id: targetWamid, attemptCount: 2 });
-			await insertInboxRow(job);
+			await seedInboxRow(targetWamid, { attemptCount: 2 });
 
 			await repository.recordOutcome({
 				kind: "retry",
@@ -447,6 +400,140 @@ describe("PostgresMessIngestionRepository", () => {
 				.from(messAudits)
 				.where(eq(messAudits.messageId, targetWamid));
 			expect(audits).toHaveLength(0);
+		});
+	});
+
+	describe("processing claim guard & rollback", () => {
+		const emptyAudit = {
+			classification: null,
+			inputText: "Menu update",
+			startedAt: defaultSentAt,
+			totalDurationMs: 100,
+			totalCostUsd: 0,
+			steps: [],
+		};
+
+		it("rolls back meals and audits when mess_inbox row is not in processing state", async () => {
+			const targetWamid = "wamid_already_completed";
+			await seedInboxRow(targetWamid, { status: "completed" });
+
+			await expect(
+				repository.recordOutcome({
+					kind: "accepted_menu",
+					messageId: targetWamid,
+					meals: [
+						{
+							mealDate: "2026-11-21",
+							mealSlot: "lunch",
+							vendor: "cheftalk_regular",
+							items: ["Dal", "Rice"],
+						},
+					],
+					audit: { ...emptyAudit, classification: "menu" },
+				}),
+			).rejects.toThrow(/processing/i);
+
+			expect(
+				await db.select().from(messMeals).where(eq(messMeals.messageId, targetWamid)),
+			).toHaveLength(0);
+			expect(
+				await db.select().from(messAudits).where(eq(messAudits.messageId, targetWamid)),
+			).toHaveLength(0);
+		});
+
+		it("rolls back inbox status and meals when a subsequent step insert fails inside the transaction", async () => {
+			const targetWamid = "wamid_tx_rollback";
+			await seedInboxRow(targetWamid);
+
+			await expect(
+				repository.recordOutcome({
+					kind: "accepted_menu",
+					messageId: targetWamid,
+					meals: [
+						{
+							mealDate: "2026-11-21",
+							mealSlot: "lunch",
+							vendor: "cheftalk_regular",
+							items: ["Dal", "Rice"],
+						},
+					],
+					audit: {
+						...emptyAudit,
+						classification: "menu",
+						steps: [
+							{
+								stepNumber: 1,
+								stepName: "classify",
+								promptVersionId: 999_999,
+								model: "deepseek-v4",
+								startedAt: defaultSentAt,
+								finishedAt: defaultSentAt,
+								cachedPromptTokens: 0,
+								uncachedPromptTokens: 10,
+								outputTokens: 5,
+								finishReason: "stop",
+								responseContent: "{}",
+							},
+						],
+					},
+				}),
+			).rejects.toThrow();
+
+			const inbox = await db.select().from(messInbox).where(eq(messInbox.id, targetWamid));
+			expect(inbox[0]?.status).toBe("processing");
+			expect(inbox[0]?.processedAt).toBeNull();
+			expect(
+				await db.select().from(messMeals).where(eq(messMeals.messageId, targetWamid)),
+			).toHaveLength(0);
+			expect(
+				await db.select().from(messAudits).where(eq(messAudits.messageId, targetWamid)),
+			).toHaveLength(0);
+		});
+
+		it.each<MessIngestionOutcome>([
+			{
+				kind: "accepted_announcements",
+				messageId: "wamid_missing",
+				announcements: [
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-21",
+						mealSlot: "lunch",
+						vendor: "tcb",
+						details: { changeType: "addition", addedItem: "Sweet" },
+					},
+				],
+				audit: { ...emptyAudit, classification: "announcement" },
+			},
+			{
+				kind: "rejected",
+				messageId: "wamid_missing",
+				reason: "Noise",
+				audit: { ...emptyAudit, classification: "unsupported" },
+			},
+			{
+				kind: "failed",
+				messageId: "wamid_missing",
+				terminalPhase: "verify",
+				errorReason: "Defect",
+				audit: emptyAudit,
+			},
+			{
+				kind: "retry",
+				messageId: "wamid_missing",
+				attemptCount: 1,
+			},
+		])("rejects $kind outcome when mess_inbox row is missing or unclaimed", async (outcome) => {
+			await expect(repository.recordOutcome(outcome)).rejects.toThrow(/processing/i);
+			expect(
+				await db
+					.select()
+					.from(messAnnouncements)
+					.where(eq(messAnnouncements.messageId, "wamid_missing")),
+			).toHaveLength(0);
+			expect(
+				await db.select().from(messAudits).where(eq(messAudits.messageId, "wamid_missing")),
+			).toHaveLength(0);
 		});
 	});
 });

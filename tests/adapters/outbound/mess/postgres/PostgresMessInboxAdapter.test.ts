@@ -98,7 +98,7 @@ describe("PostgresMessInboxAdapter", () => {
 	});
 
 	describe("claimNextJob", () => {
-		it("claims queued messages strictly in FIFO order by sent_at and skips completed or failed rows", async () => {
+		it("claims queued messages in FIFO order by sent_at, received_at, and id while skipping non-queued rows", async () => {
 			const earliest = new Date("2026-11-20T07:00:00.000Z");
 			const early = new Date("2026-11-20T08:00:00.000Z");
 			const late = new Date("2026-11-20T09:00:00.000Z");
@@ -121,25 +121,97 @@ describe("PostgresMessInboxAdapter", () => {
 				sentAt: late,
 			});
 
-			await adapter.addJob({
-				messageId: "msg_early",
-				senderJid: "admin@s.whatsapp.net",
-				messageType: "text",
-				textBody: "Earlier message",
-				sentAt: early,
-			});
+			await db.insert(messInbox).values([
+				{
+					id: "msg_early_b",
+					sender: "admin@s.whatsapp.net",
+					sentAt: early,
+					receivedAt: new Date("2026-11-20T08:00:00.200Z"),
+					messageType: "text",
+					textBody: "Second in same second",
+					status: "queued",
+					attemptCount: 0,
+				},
+				{
+					id: "msg_early_a",
+					sender: "admin@s.whatsapp.net",
+					sentAt: early,
+					receivedAt: new Date("2026-11-20T08:00:00.100Z"),
+					messageType: "text",
+					textBody: "First in same second",
+					status: "queued",
+					attemptCount: 0,
+				},
+			]);
 
 			const firstClaim = await adapter.claimNextJob();
-			expect(firstClaim).not.toBeNull();
-			expect(firstClaim?.id).toBe("msg_early");
+			expect(firstClaim?.id).toBe("msg_early_a");
 			expect(firstClaim?.attemptCount).toBe(1);
 
 			const secondClaim = await adapter.claimNextJob();
-			expect(secondClaim?.id).toBe("msg_late");
+			expect(secondClaim?.id).toBe("msg_early_b");
 			expect(secondClaim?.attemptCount).toBe(1);
 
 			const thirdClaim = await adapter.claimNextJob();
-			expect(thirdClaim).toBeNull();
+			expect(thirdClaim?.id).toBe("msg_late");
+			expect(thirdClaim?.attemptCount).toBe(1);
+
+			expect(await adapter.claimNextJob()).toBeNull();
+		});
+
+		it("maps claimed media jobs with buffer and mime type", async () => {
+			const sentAt = new Date("2026-11-20T10:05:00.000Z");
+			const pdfBuffer = Buffer.from("%PDF-1.4 sample");
+			await adapter.addJob({
+				messageId: "msg_media_claim",
+				senderJid: "caterer@s.whatsapp.net",
+				messageType: "media",
+				mediaBuffer: pdfBuffer,
+				mediaMimeType: "application/pdf",
+				sentAt,
+			});
+
+			const claimed = await adapter.claimNextJob();
+			expect(claimed).not.toBeNull();
+			expect(claimed?.messageType).toBe("media");
+			if (claimed?.messageType === "media") {
+				expect(claimed.textBody).toBeNull();
+				expect(claimed.mediaMimeType).toBe("application/pdf");
+				expect(claimed.mediaBuffer.equals(pdfBuffer)).toBe(true);
+				expect(claimed.sentAt.toISOString()).toBe(sentAt.toISOString());
+				expect(claimed.attemptCount).toBe(1);
+			}
+		});
+
+		it("skips row-locked queued jobs via FOR UPDATE SKIP LOCKED instead of blocking", async () => {
+			await adapter.addJob({
+				messageId: "msg_locked",
+				senderJid: "admin@s.whatsapp.net",
+				messageType: "text",
+				textBody: "Locked by peer transaction",
+				sentAt: new Date("2026-11-20T08:00:00.000Z"),
+			});
+			await adapter.addJob({
+				messageId: "msg_unlocked",
+				senderJid: "admin@s.whatsapp.net",
+				messageType: "text",
+				textBody: "Available immediately",
+				sentAt: new Date("2026-11-20T09:00:00.000Z"),
+			});
+
+			const peerDb = createPostgresTestDb();
+			try {
+				await peerDb.sqlClient.begin(async (tx) => {
+					await tx`SELECT id FROM mess_inbox WHERE id = 'msg_locked' FOR UPDATE`;
+					const claimedWhileLocked = await adapter.claimNextJob();
+					expect(claimedWhileLocked?.id).toBe("msg_unlocked");
+				});
+			} finally {
+				await peerDb.close();
+			}
+
+			const claimedAfterUnlock = await adapter.claimNextJob();
+			expect(claimedAfterUnlock?.id).toBe("msg_locked");
 		});
 
 		it("returns null when no queued jobs exist", async () => {
@@ -204,6 +276,10 @@ describe("PostgresMessInboxAdapter", () => {
 
 			expect(byId.get("msg_already_queued")?.status).toBe("queued");
 			expect(byId.get("msg_already_completed")?.status).toBe("completed");
+		});
+
+		it.each([0, -1, 1.5, NaN])("rejects invalid maxAttempts %s", async (maxAttempts) => {
+			await expect(adapter.recoverStaleProcessingJobs(maxAttempts)).rejects.toThrow(RangeError);
 		});
 	});
 });
