@@ -1,54 +1,34 @@
 /**
- * Represents a raw message item stored inside the recent messages buffer.
+ * Bounded in-memory FIFO buffer retaining recent inbound WhatsApp messages
+ * for pull-based MCP inspection (`get_recent_messages`) and test-slate draining.
  */
+
+import { WhatsAppJid } from "../../adapters/common/whatsapp/WhatsAppJid";
+
+const DEFAULT_MAX_CAPACITY = 50;
+const DEFAULT_FETCH_LIMIT = 5;
+
 export interface BufferedMessageItem {
-	messageId: string;
-	remoteJid: string;
-	text: string;
-	timestamp: string;
-	hasMedia: boolean;
-	reaction?: string;
+	readonly messageId: string;
+	readonly remoteJid: string;
+	readonly text: string;
+	readonly timestamp: string;
+	readonly hasMedia: boolean;
 }
 
-/**
- * Formatted message item returned in the get_recent_messages output envelope.
- */
-export interface RecentMessageItem {
-	messageId: string;
-	timestamp: string;
-	text: string;
-	hasMedia: boolean;
-	reaction?: string;
-}
-
-/**
- * Structured output envelope returned by the get_recent_messages tool.
- */
-export interface RecentMessagesEnvelope {
-	target: "bot" | "group";
-	targetJid: string;
-	count: number;
-	messages: RecentMessageItem[];
-}
-
-/**
- * In-memory circular buffer preserving recent WhatsApp stanzas for test assertion.
- */
+/** Retains the most recent inbound messages per process with canonical JID filtering. */
 export class RecentMessagesBuffer {
-	private readonly buffer: BufferedMessageItem[] = [];
+	public readonly maxCapacity: number;
+	private buffer: BufferedMessageItem[] = [];
 
-	/**
-	 * Creates a new buffer instance with a bounded capacity.
-	 *
-	 * @param maxCapacity Maximum number of messages to retain before dropping oldest.
-	 */
-	constructor(private readonly maxCapacity: number = 50) {}
+	constructor(maxCapacity: number = DEFAULT_MAX_CAPACITY) {
+		if (!Number.isInteger(maxCapacity) || maxCapacity <= 0) {
+			throw new RangeError("maxCapacity must be a positive integer");
+		}
+		this.maxCapacity = maxCapacity;
+	}
 
-	/**
-	 * Pushes a new incoming message into the buffer, evicting the oldest if capacity is reached.
-	 *
-	 * @param item The message item to buffer.
-	 */
+	/** Appends an incoming message, evicting the oldest entry when at capacity. */
 	public push(item: BufferedMessageItem): void {
 		if (this.buffer.length >= this.maxCapacity) {
 			this.buffer.shift();
@@ -56,28 +36,29 @@ export class RecentMessagesBuffer {
 		this.buffer.push(item);
 	}
 
-	/**
-	 * Retrieves the most recent messages matching a given remote JID.
-	 *
-	 * @param remoteJid The remote JID to filter by.
-	 * @param limit Maximum number of messages to return.
-	 * @returns Array of buffered message items in chronological descending order.
-	 */
-	public getMessages(remoteJid: string, limit: number = 5): BufferedMessageItem[] {
+	/** Returns up to `limit` buffered messages matching `remoteJid` in newest-first order. */
+	public getMessages(
+		remoteJid: string,
+		limit: number = DEFAULT_FETCH_LIMIT,
+	): BufferedMessageItem[] {
+		if (limit <= 0) {
+			return [];
+		}
 		return this.buffer
-			.filter((msg) => msg.remoteJid === remoteJid)
+			.filter((msg) => WhatsAppJid.isSameJid(msg.remoteJid, remoteJid))
 			.slice(-limit)
 			.reverse();
 	}
 
-	/**
-	 * Flushes all messages from the buffer.
-	 *
-	 * @returns Number of messages drained.
-	 */
-	public drain(): number {
-		const count = this.buffer.length;
-		this.buffer.length = 0;
-		return count;
+	/** Clears all buffered messages, or only those matching `remoteJid`, returning the removed count. */
+	public drain(remoteJid?: string): number {
+		if (remoteJid === undefined) {
+			const count = this.buffer.length;
+			this.buffer.length = 0;
+			return count;
+		}
+		const previousLength = this.buffer.length;
+		this.buffer = this.buffer.filter((msg) => !WhatsAppJid.isSameJid(msg.remoteJid, remoteJid));
+		return previousLength - this.buffer.length;
 	}
 }
