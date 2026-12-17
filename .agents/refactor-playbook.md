@@ -51,6 +51,7 @@ This living document captures the universal principles guiding our manual refact
 - **Canonicalize at the entry boundary once:** Normalize transport identifiers and enforce payload invariants (e.g., stripping WhatsApp device suffixes in `WhatsAppMessageNormalizer`, guaranteeing non-null `text` on `WhatsAppTextContent`) at the entry boundary so downstream adapters don't repeat defensive normalization or `??` fallbacks.
 - **Stage cache mutations after transaction commit:** When syncing or writing to both PostgreSQL and an in-memory cache (e.g., `PostgresPromptRegistryAdapter.syncFromDisk`), update the cache only after the database transaction commits so mid-batch rollbacks never leave stale entries in memory.
 - **Keep operational scripts narrowly coupled to required env vars:** Standalone developer/operator scripts (`scripts/*`) should validate only the environment variables they actually need instead of pulling in full runtime `loadConfig()`, and must never commit hardcoded operational secrets or invite codes.
+- **Preserve wrapper ordering when composing global process hooks:** When combining global console redirection with log filters (e.g., redirecting `console.log`/`console.info` to `stderr` for MCP stdio framing alongside `suppressLibsignalLogs()`), apply the transport redirect first so the suppression wrapper sits on top instead of being overwritten.
 
 ## 5. Readability, Naming & Documentation
 
@@ -78,6 +79,7 @@ This living document captures the universal principles guiding our manual refact
 - **Cover every branch of our logic:** Ensure tests exercise every branch, line, and function we wrote (for example, both sides of an `||` condition). Treat coverage as a missing-branch detector in our own `src/` code, never as a reason to pad tests with built-in or empty-subclass checks.
 - **Use co-located table-driven tests (`it.each`) for repetitive cases:** When testing multiple input/output or rejection variations against the same behavior, define the test-case array directly above its `it.each(...)` call (instead of separating table and assertion) so data and assertions stay readable together.
 - **Keep test I/O isolated and deterministic:** Write filesystem test fixtures inside `os.tmpdir()` (cleaned up in `afterEach`) rather than `process.cwd()`, and synchronize async streams via explicit lifecycle hooks (such as `await logger.flush()`) instead of `setTimeout` sleeps.
+- **Test protocol servers over real in-memory SDK transports:** Connect protocol clients over built-in in-memory transports (e.g., MCP SDK `Client` + `InMemoryTransport.createLinkedPair()`) so schemas, wire framing, and error envelopes are exercised end-to-end instead of adding test-only bypass methods or private-field reach-ins.
 
 ## 7. Pre-Decided Scope & Comprehension Gate
 
