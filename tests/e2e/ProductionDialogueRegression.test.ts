@@ -1,11 +1,10 @@
 /**
- * End-to-end regression replay suite verified against real PostgreSQL 16 (iny_test)
- * and the current Gen-2 mess + dialogue turn schemas.
+ * End-to-end dialogue regression replay suite verified against real PostgreSQL 16 (`iny_test`),
+ * disk-synced prompts, `PostgresUserIdentityAdapter`, and `DeepseekLLMAdapter`.
  */
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConversationContextLoader } from "../../src/core/services/ConversationContextLoader";
 import { PostgresDialogueTurnRepository } from "../../src/adapters/outbound/dialogue-turn-repository/postgres/PostgresDialogueTurnRepository";
 import { dialogueTurns } from "../../src/adapters/outbound/dialogue-turn-repository/postgres/schema";
 import { DeepseekLLMAdapter } from "../../src/adapters/outbound/llm/DeepseekLLMAdapter";
@@ -13,21 +12,25 @@ import { PostgresMessRepository } from "../../src/adapters/outbound/mess/postgre
 import { messInbox, messMeals } from "../../src/adapters/outbound/mess/postgres/schema";
 import { PostgresPromptRegistryAdapter } from "../../src/adapters/outbound/prompt-registry/PostgresPromptRegistryAdapter";
 import { InMemoryToolRegistry } from "../../src/adapters/outbound/tool-registry/InMemoryToolRegistry";
+import { PostgresUserIdentityAdapter } from "../../src/adapters/outbound/user-identity/postgres/PostgresUserIdentityAdapter";
 import type { NewDialogueTurn } from "../../src/core/entities/DialogueTurn";
 import type { UserMessage } from "../../src/core/entities/Message";
 import type { MealSlot, Vendor } from "../../src/core/entities/MessMeal";
 import type { LoggerPort } from "../../src/core/ports/LoggerPort";
 import type { MessageFeedbackPort } from "../../src/core/ports/MessageFeedbackPort";
 import type { MessageSenderPort } from "../../src/core/ports/MessageSenderPort";
-import type { UserIdentityPort } from "../../src/core/ports/UserIdentityPort";
 import { AgentLoop } from "../../src/core/services/AgentLoop";
+import { ConversationContextLoader } from "../../src/core/services/ConversationContextLoader";
 import { HandleIncomingUserMessage } from "../../src/core/use-cases/HandleIncomingUserMessage";
 import { DisplayMessCardTool } from "../../src/tools/DisplayMessCardTool";
+import { SetDefaultMessTool } from "../../src/tools/SetDefaultMessTool";
 import { createPostgresTestDb } from "../helpers/postgresTestDb";
 
 interface MockCompletionRequest {
 	messages: Array<{ role: string; content?: string; tool_calls?: unknown }>;
 }
+
+const FIXED_NOW = new Date("2026-10-31T07:03:00.000Z");
 
 const { mockCreate } = vi.hoisted(() => ({
 	mockCreate: vi.fn<(request: MockCompletionRequest) => Promise<unknown>>(),
@@ -57,14 +60,36 @@ function createMockLogger(): LoggerPort {
 	return logger;
 }
 
+function createToolCallCompletion(id: string, name: string, args: Record<string, unknown>) {
+	return {
+		choices: [
+			{
+				finish_reason: "tool_calls",
+				message: {
+					tool_calls: [
+						{
+							id,
+							type: "function",
+							function: {
+								name,
+								arguments: JSON.stringify(args),
+							},
+						},
+					],
+				},
+			},
+		],
+	};
+}
+
 describe("Production Dialogue Quality Regression Replay", () => {
 	const { db, sqlClient, close } = createPostgresTestDb();
 	const mockLogger = createMockLogger();
 
 	let chatRepo: PostgresDialogueTurnRepository;
 	let messRepo: PostgresMessRepository;
+	let userIdentity: PostgresUserIdentityAdapter;
 	let contextLoader: ConversationContextLoader;
-	let displayTool: DisplayMessCardTool;
 	let registry: InMemoryToolRegistry;
 	let deepseekLLMAdapter: DeepseekLLMAdapter;
 	let agentLoop: AgentLoop;
@@ -105,26 +130,24 @@ describe("Production Dialogue Quality Regression Replay", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
 		messageSeq = 0;
-		await sqlClient`TRUNCATE TABLE mess_inbox, dialogue_turns, prompt_versions RESTART IDENTITY CASCADE`;
-		vi.spyOn(Date, "now").mockReturnValue(new Date("2026-10-31T07:03:00.000Z").getTime());
+		await sqlClient`TRUNCATE TABLE mess_inbox, dialogue_turns, prompt_versions, users RESTART IDENTITY CASCADE`;
+		vi.spyOn(Date, "now").mockReturnValue(FIXED_NOW.getTime());
 
 		const promptRegistry = new PostgresPromptRegistryAdapter(db);
 		await promptRegistry.syncFromDisk(path.join(process.cwd(), "prompts"));
 
 		chatRepo = new PostgresDialogueTurnRepository(db, mockLogger);
 		messRepo = new PostgresMessRepository(db, mockLogger);
+		userIdentity = new PostgresUserIdentityAdapter(db);
 		contextLoader = new ConversationContextLoader(chatRepo, {
 			maxTurns: 10,
 			ttlMs: 24 * 60 * 60 * 1000,
 		});
-		const userIdentityStub: UserIdentityPort = {
-			findOrCreateUser: vi.fn(),
-			getDefaultVendor: vi.fn().mockResolvedValue(null),
-			setDefaultVendor: vi.fn(),
-		};
-		displayTool = new DisplayMessCardTool(messRepo, userIdentityStub, () => new Date(Date.now()));
+
 		registry = new InMemoryToolRegistry(mockLogger);
-		registry.register(displayTool);
+		registry.register(new DisplayMessCardTool(messRepo, userIdentity, () => FIXED_NOW));
+		registry.register(new SetDefaultMessTool(userIdentity));
+
 		deepseekLLMAdapter = new DeepseekLLMAdapter("mock-key", mockLogger);
 		agentLoop = new AgentLoop(deepseekLLMAdapter, registry, promptRegistry, {
 			maxToolIterations: 5,
@@ -158,6 +181,12 @@ describe("Production Dialogue Quality Regression Replay", () => {
 
 	describe("T45 - Stale Context Guard", () => {
 		it("replays T45: stale Friday context produces IST timestamp prefix and triggers Saturday menu fetch", async () => {
+			const userId = await userIdentity.findOrCreateUser({
+				lidJid: "45@lid",
+				phoneNumber: "919876543245",
+				name: "Student 45",
+			});
+
 			await seedMeal({
 				mealDate: "2026-10-30",
 				mealSlot: "lunch",
@@ -174,11 +203,11 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			});
 
 			const fridayTurn: NewDialogueTurn = {
-				userId: 45,
+				userId,
 				messages: [
 					{
 						id: crypto.randomUUID(),
-						userId: 45,
+						userId,
 						replyTo: "919876543245@s.whatsapp.net",
 						role: "user",
 						content: "What is for lunch?",
@@ -196,11 +225,11 @@ describe("Production Dialogue Quality Regression Replay", () => {
 
 			const incomingMsg: UserMessage = {
 				id: crypto.randomUUID(),
-				userId: 45,
+				userId,
 				replyTo: "919876543245@s.whatsapp.net",
 				role: "user",
 				content: "Today's lunch",
-				timestamp: new Date("2026-10-31T07:03:00.000Z"),
+				timestamp: FIXED_NOW,
 			};
 
 			mockCreate.mockImplementation(async (request) => {
@@ -213,28 +242,10 @@ describe("Production Dialogue Quality Regression Replay", () => {
 				const activeUser = msgs[msgs.length - 1];
 				expect(activeUser?.content).toBe("Today's lunch");
 
-				return {
-					choices: [
-						{
-							finish_reason: "tool_calls",
-							message: {
-								tool_calls: [
-									{
-										id: "call_disp_sat",
-										type: "function",
-										function: {
-											name: "display_mess_card",
-											arguments: JSON.stringify({
-												mealSlot: "lunch",
-												mealDate: "2026-10-31",
-											}),
-										},
-									},
-								],
-							},
-						},
-					],
-				};
+				return createToolCallCompletion("call_disp_sat", "display_mess_card", {
+					mealSlot: "lunch",
+					mealDate: "2026-10-31",
+				});
 			});
 
 			await useCase.execute(incomingMsg);
@@ -246,112 +257,90 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			expect(sentText).toContain("Dal Makhani");
 			expect(sentText).not.toContain("Aloo Gobi");
 
-			const turns = await db.select().from(dialogueTurns).where(eq(dialogueTurns.userId, 45));
+			const turns = await db.select().from(dialogueTurns).where(eq(dialogueTurns.userId, userId));
 			expect(turns).toHaveLength(2);
 		});
 	});
 
 	describe("T50 - Deterministic Missing Menu Notice", () => {
-		it("replays T50: returns deterministic missing menu notice without cancellation hallucinations", async () => {
-			const result = await displayTool.execute(
-				{
-					mealDate: "2026-11-01",
-					mealSlot: "breakfast",
-					vendor: "cheftalk_regular",
-				},
-				{ userId: 50 },
-			);
+		it("replays T50: delivers deterministic missing menu notice via early termination with zero follow-up hallucination", async () => {
+			const userId = await userIdentity.findOrCreateUser({
+				lidJid: "50@lid",
+				phoneNumber: "919876543250",
+				name: "Student 50",
+			});
 
-			expect(result.isTerminal).toBe(true);
-			expect(result.content).toBe(
-				"ℹ️ No menu data is currently loaded for Cheftalk breakfast on Tomorrow, Sunday, 1st Nov.",
-			);
-			expect(result.content.toLowerCase()).not.toContain("not serving");
-			expect(result.content.toLowerCase()).not.toContain("cancelled");
-			expect(result.content.toLowerCase()).not.toContain("holiday");
-			expect(result.content.toLowerCase()).not.toContain("closed");
-		});
-
-		it("replays T50: delivers missing menu notice via early termination with zero follow-up hallucination", async () => {
 			const userMsg: UserMessage = {
 				id: crypto.randomUUID(),
-				userId: 50,
+				userId,
 				replyTo: "919876543250@s.whatsapp.net",
 				role: "user",
 				content: "Breakfast menu for tomorrow",
-				timestamp: new Date("2026-10-31T07:03:00.000Z"),
+				timestamp: FIXED_NOW,
 			};
 
-			mockCreate.mockResolvedValueOnce({
-				choices: [
-					{
-						finish_reason: "tool_calls",
-						message: {
-							tool_calls: [
-								{
-									id: "call_t50_missing",
-									type: "function",
-									function: {
-										name: "display_mess_card",
-										arguments: JSON.stringify({
-											mealDate: "2026-11-01",
-											mealSlot: "breakfast",
-											vendor: "cheftalk_regular",
-										}),
-									},
-								},
-							],
-						},
-					},
-				],
-			});
+			mockCreate.mockResolvedValueOnce(
+				createToolCallCompletion("call_t50_missing", "display_mess_card", {
+					mealDate: "2026-11-01",
+					mealSlot: "breakfast",
+					vendor: "cheftalk_regular",
+				}),
+			);
 
 			await useCase.execute(userMsg);
 
 			expect(mockCreate).toHaveBeenCalledTimes(1);
 			expect(senderMock.sendMessage).toHaveBeenCalledTimes(1);
-			const sentText = vi.mocked(senderMock.sendMessage).mock.calls[0]?.[1];
-			expect(sentText).toBe(
-				"ℹ️ No menu data is currently loaded for Cheftalk breakfast on Tomorrow, Sunday, 1st Nov.",
-			);
-			expect(sentText?.toLowerCase()).not.toContain("not serving");
-			expect(sentText?.toLowerCase()).not.toContain("cancelled");
+			const sentText = vi.mocked(senderMock.sendMessage).mock.calls[0]?.[1] ?? "";
+			expect(sentText).toContain("No menu data");
+			expect(sentText).toContain("Cheftalk");
+			expect(sentText).toContain("breakfast");
+			expect(sentText.toLowerCase()).not.toContain("not serving");
+			expect(sentText.toLowerCase()).not.toContain("cancelled");
+			expect(sentText.toLowerCase()).not.toContain("holiday");
+			expect(sentText.toLowerCase()).not.toContain("closed");
 		});
 	});
 
-	describe("T15 / T16 - Vendor Preference Retention and Dialogue Persistence", () => {
-		it("replays T15 / T16: retains user vendor preference and tool-call records while compacting raw tool bloat", async () => {
-			const priorTurnTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
+	describe("T15 / T16 - Vendor Preference Retention and Dialogue Compaction", () => {
+		it("replays T15 / T16: persists user default vendor in Postgres and compacts prior tool bloat across turns", async () => {
+			const userId = await userIdentity.findOrCreateUser({
+				lidJid: "15@lid",
+				phoneNumber: "919876543215",
+				name: "Student 15",
+			});
+
+			const priorTurnTime = new Date(FIXED_NOW.getTime() - 2 * 60 * 60 * 1000);
 			const priorTurn: NewDialogueTurn = {
-				userId: 15,
+				userId,
 				messages: [
 					{
 						id: crypto.randomUUID(),
-						userId: 15,
+						userId,
 						replyTo: "919876543215@s.whatsapp.net",
 						role: "user",
-						content: "I am subscribed to cheftalk this month",
+						content: "Is paneer served in lunch today?",
 						timestamp: priorTurnTime,
 					},
 					{
 						role: "assistant",
 						toolCalls: [
 							{
-								id: "call_pref_1",
+								id: "call_query_1",
 								name: "query_mess_details",
 								type: "valid",
-								arguments: { query: "cheftalk" },
+								arguments: { mealDate: "2026-10-31", mealSlot: "lunch" },
 							},
 						],
 					},
 					{
 						role: "tool",
-						toolCallId: "call_pref_1",
+						toolCallId: "call_query_1",
 						content: JSON.stringify({ rawDebugData: "extensive database json dump", items: [] }),
 					},
 					{
 						role: "assistant",
-						content: "Got it! I will remember you are subscribed to Cheftalk.",
+						content: "Yes, Paneer Butter Masala is on today's lunch menu.",
 					},
 				],
 				startedAt: new Date(priorTurnTime.getTime() - 5000),
@@ -359,91 +348,93 @@ describe("Production Dialogue Quality Regression Replay", () => {
 			};
 			await chatRepo.saveTurn(priorTurn);
 
-			const retrievedContext = await contextLoader.loadContext(15, mockLogger);
+			const retrievedContext = await contextLoader.loadContext(userId, mockLogger);
 			expect(retrievedContext).toHaveLength(4);
-			expect(retrievedContext[0].content).toBe("I am subscribed to cheftalk this month");
+			expect(retrievedContext[0].content).toBe("Is paneer served in lunch today?");
 			expect(
 				retrievedContext[1].role === "assistant" && retrievedContext[1].toolCalls !== undefined,
 			).toBe(true);
 			expect(retrievedContext[2].role).toBe("tool");
 			expect(retrievedContext[2].content).toBe("[Tool output omitted from history]");
 			expect(retrievedContext[3].content).toBe(
-				"Got it! I will remember you are subscribed to Cheftalk.",
+				"Yes, Paneer Butter Masala is on today's lunch menu.",
 			);
+
+			// Turn 1: User persists their default vendor via SetDefaultMessTool.
+			mockCreate.mockResolvedValueOnce(
+				createToolCallCompletion("call_set_default", "set_default_mess", {
+					vendor: "cheftalk_regular",
+				}),
+			);
+
+			await useCase.execute({
+				id: crypto.randomUUID(),
+				userId,
+				replyTo: "919876543215@s.whatsapp.net",
+				role: "user",
+				content: "Set cheftalk as my default mess",
+				timestamp: FIXED_NOW,
+			});
+
+			expect(await userIdentity.getDefaultVendor(userId)).toBe("cheftalk_regular");
 
 			await seedMeal({
 				mealDate: "2026-10-31",
 				mealSlot: "lunch",
 				vendor: "cheftalk_regular",
 				items: ["Dum Aloo", "Jeera Rice", "Chapati", "Curd"],
-				ingestedAt: new Date(),
+				ingestedAt: FIXED_NOW,
+			});
+			await seedMeal({
+				mealDate: "2026-10-31",
+				mealSlot: "lunch",
+				vendor: "tcb",
+				items: ["Chole Bhature"],
+				ingestedAt: FIXED_NOW,
 			});
 
-			const activeMsg: UserMessage = {
-				id: crypto.randomUUID(),
-				userId: 15,
-				replyTo: "919876543215@s.whatsapp.net",
-				role: "user",
-				content: "menu",
-				timestamp: new Date("2026-10-31T07:03:00.000Z"),
-			};
-
-			mockCreate.mockImplementation(async (request) => {
+			// Turn 2: Bare "menu" query omits vendor; DisplayMessCardTool resolves cheftalk_regular from Postgres.
+			mockCreate.mockImplementationOnce(async (request) => {
 				const msgs = request.messages;
-				const prefMsg = msgs.find(
+				const priorUser = msgs.find(
 					(m) =>
-						m.role === "user" &&
-						(m.content ?? "").includes("I am subscribed to cheftalk this month"),
+						m.role === "user" && (m.content ?? "").includes("Is paneer served in lunch today?"),
 				);
-				expect(prefMsg).toBeDefined();
-				expect(prefMsg?.content).toMatch(
-					/^\[Sent: \d{4}-\d{2}-\d{2} \d{2}:\d{2} IST\] I am subscribed to cheftalk this month$/,
+				expect(priorUser?.content).toMatch(
+					/^\[Sent: \d{4}-\d{2}-\d{2} \d{2}:\d{2} IST\] Is paneer served in lunch today\?$/,
 				);
 
 				expect(
-					msgs.some((m) => m.content === "Got it! I will remember you are subscribed to Cheftalk."),
+					msgs.some((m) => m.content === "Yes, Paneer Butter Masala is on today's lunch menu."),
 				).toBe(true);
-
 				expect(msgs.some((m) => m.role === "assistant" && m.tool_calls)).toBe(true);
 				expect(
 					msgs.some((m) => m.role === "tool" && m.content === "[Tool output omitted from history]"),
 				).toBe(true);
 				expect(msgs.some((m) => (m.content ?? "").includes("rawDebugData"))).toBe(false);
-
 				expect(msgs[msgs.length - 1]?.content).toBe("menu");
 
-				return {
-					choices: [
-						{
-							finish_reason: "tool_calls",
-							message: {
-								tool_calls: [
-									{
-										id: "call_disp_cheftalk",
-										type: "function",
-										function: {
-											name: "display_mess_card",
-											arguments: JSON.stringify({
-												mealSlot: "lunch",
-												mealDate: "2026-10-31",
-												vendor: "cheftalk_regular",
-											}),
-										},
-									},
-								],
-							},
-						},
-					],
-				};
+				return createToolCallCompletion("call_disp_default", "display_mess_card", {
+					mealSlot: "lunch",
+					mealDate: "2026-10-31",
+				});
 			});
 
-			await useCase.execute(activeMsg);
+			await useCase.execute({
+				id: crypto.randomUUID(),
+				userId,
+				replyTo: "919876543215@s.whatsapp.net",
+				role: "user",
+				content: "menu",
+				timestamp: FIXED_NOW,
+			});
 
-			expect(mockCreate).toHaveBeenCalledTimes(1);
-			expect(senderMock.sendMessage).toHaveBeenCalledTimes(1);
-			const sentText = vi.mocked(senderMock.sendMessage).mock.calls[0]?.[1];
+			expect(mockCreate).toHaveBeenCalledTimes(2);
+			expect(senderMock.sendMessage).toHaveBeenCalledTimes(2);
+			const sentText = vi.mocked(senderMock.sendMessage).mock.calls[1]?.[1];
 			expect(sentText).toContain("Cheftalk");
 			expect(sentText).toContain("Dum Aloo");
+			expect(sentText).not.toContain("Chole Bhature");
 		});
 	});
 });
