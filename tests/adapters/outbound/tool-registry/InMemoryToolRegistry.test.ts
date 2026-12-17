@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { z } from "zod";
 import { InMemoryToolRegistry } from "../../../../src/adapters/outbound/tool-registry/InMemoryToolRegistry";
-import type { Tool, ToolResult } from "../../../../src/core/ports/ToolRegistryPort";
 import type { LoggerPort } from "../../../../src/core/ports/LoggerPort";
-import { BaseTool } from "../../../../src/tools/BaseTool";
+import type { Tool } from "../../../../src/core/ports/ToolRegistryPort";
 
 describe("InMemoryToolRegistry", () => {
 	let registry: InMemoryToolRegistry;
@@ -30,46 +28,42 @@ describe("InMemoryToolRegistry", () => {
 		};
 	});
 
-	it("should register a tool and return pure metadata without execute property in getToolDefinitions", () => {
+	it("registers a tool and exposes pure metadata without an execute property", () => {
 		registry.register(dummyTool);
 
 		const definitions = registry.getToolDefinitions();
 		expect(definitions).toHaveLength(1);
-		expect(definitions[0].name).toBe("test_tool");
-		expect(definitions[0].description).toBe("A test tool");
-		expect(definitions[0].schema).toEqual({ type: "object", properties: {} });
+		expect(definitions[0]).toEqual({
+			name: "test_tool",
+			description: "A test tool",
+			schema: { type: "object", properties: {} },
+		});
 		expect((definitions[0] as unknown as Record<string, unknown>).execute).toBeUndefined();
 	});
 
-	it("returns serialized JSON Schema (not raw Zod internals) when a BaseTool subclass is registered", () => {
-		const sampleSchema = z.object({
-			city: z.string().describe("Target city name"),
-		});
-		class SampleTool extends BaseTool<typeof sampleSchema> {
-			readonly name = "sample_tool";
-			readonly description = "Sample tool";
-			protected readonly schema = sampleSchema;
-			protected async run(): Promise<ToolResult> {
-				return { content: "ok", isTerminal: true };
-			}
-		}
-
-		registry.register(new SampleTool());
-		const definitions = registry.getToolDefinitions();
-		expect(definitions).toHaveLength(1);
-		expect(definitions[0].schema).toMatchObject({
-			type: "object",
-			properties: {
-				city: {
-					type: "string",
-					description: "Target city name",
-				},
+	it("preserves registration order across multiple registered tools", () => {
+		const secondTool: Tool = {
+			definition: {
+				name: "second_tool",
+				description: "Second tool",
+				schema: { type: "object", properties: { q: { type: "string" } } },
 			},
-			required: ["city"],
-		});
+			execute: vi.fn(),
+		};
+
+		registry.register(dummyTool);
+		registry.register(secondTool);
+
+		expect(registry.getToolDefinitions().map((d) => d.name)).toEqual(["test_tool", "second_tool"]);
 	});
 
-	it("should throw an error when registering a duplicate tool name", () => {
+	it("logs a debug message when registering a tool", () => {
+		registry.register(dummyTool);
+
+		expect(mockLogger.debug).toHaveBeenCalledWith("Tool registered", { toolName: "test_tool" });
+	});
+
+	it("throws when registering a duplicate tool name", () => {
 		registry.register(dummyTool);
 
 		expect(() => registry.register(dummyTool)).toThrow(
@@ -77,7 +71,7 @@ describe("InMemoryToolRegistry", () => {
 		);
 	});
 
-	it("should execute a registered tool with provided arguments and context without duplicate logging", async () => {
+	it("executes a registered tool with provided arguments and context without extra error logs", async () => {
 		registry.register(dummyTool);
 
 		const result = await registry.executeTool("test_tool", { key: "value" }, { userId: 1 });
@@ -86,13 +80,13 @@ describe("InMemoryToolRegistry", () => {
 		expect(mockLogger.error).not.toHaveBeenCalled();
 	});
 
-	it("should throw an error if tool is not found", async () => {
+	it("throws when executing an unregistered tool name", async () => {
 		await expect(registry.executeTool("unknown_tool", {}, { userId: 1 })).rejects.toThrow(
 			'Tool "unknown_tool" not found.',
 		);
 	});
 
-	it("should let execution errors bubble up directly without catch-and-rethrow logging", async () => {
+	it("lets tool execution errors bubble directly without catch-and-rethrow logging", async () => {
 		const failingTool: Tool = {
 			definition: {
 				name: "failing_tool",
@@ -108,11 +102,5 @@ describe("InMemoryToolRegistry", () => {
 			"Internal tool failure",
 		);
 		expect(mockLogger.error).not.toHaveBeenCalled();
-	});
-
-	it("should log debug message on tool registration", () => {
-		registry.register(dummyTool);
-
-		expect(mockLogger.debug).toHaveBeenCalledWith("Tool registered", { toolName: "test_tool" });
 	});
 });

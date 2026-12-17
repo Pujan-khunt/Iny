@@ -1,9 +1,14 @@
-import fs from "fs";
-import path from "path";
+/**
+ * Manages per-run session log files (`app-<timestamp>.log`), `latest.log` pointers,
+ * age-based retention pruning, and newest-log resolution for runtime boot and `scripts/inspect-logs.ts`.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
 
 export interface LogFileSession {
-	logFilePath: string;
-	latestSymlinkPath: string;
+	readonly logFilePath: string;
+	readonly latestSymlinkPath: string;
 }
 
 export class LogFileManager {
@@ -12,11 +17,13 @@ export class LogFileManager {
 		private readonly retentionDays: number = 7,
 	) {}
 
+	/** Creates a unique session log file in `logDir` and updates the `latest.log` pointer. */
 	initializeSession(now: Date = new Date()): LogFileSession {
 		fs.mkdirSync(this.logDir, { recursive: true });
 		const timestamp = now.toISOString().replace(/:/g, "-").split(".")[0];
 		const logFilePath = this.generateUniqueSessionPath(timestamp);
 
+		// Touch immediately so same-second boots detect collisions and latest.log points to an existing file.
 		fs.closeSync(fs.openSync(logFilePath, "w"));
 
 		const latestSymlinkPath = path.join(this.logDir, "latest.log");
@@ -28,13 +35,17 @@ export class LogFileManager {
 	private generateUniqueSessionPath(timestamp: string): string {
 		const base = path.join(this.logDir, `app-${timestamp}.log`);
 		if (!fs.existsSync(base)) return base;
+
 		let counter = 1;
-		while (fs.existsSync(path.join(this.logDir, `app-${timestamp}-${counter}.log`))) {
+		let candidate = path.join(this.logDir, `app-${timestamp}-${counter}.log`);
+		while (fs.existsSync(candidate)) {
 			counter++;
+			candidate = path.join(this.logDir, `app-${timestamp}-${counter}.log`);
 		}
-		return path.join(this.logDir, `app-${timestamp}-${counter}.log`);
+		return candidate;
 	}
 
+	/** Deletes session log files older than `retentionDays` and returns their paths. */
 	pruneOldLogs(now: Date = new Date()): string[] {
 		if (!fs.existsSync(this.logDir)) return [];
 		const maxAgeMs = this.retentionDays * 86_400_000;
@@ -51,6 +62,7 @@ export class LogFileManager {
 		return pruned;
 	}
 
+	/** Resolves the active log file via `latest.log` or falls back to the newest session log by mtime. */
 	resolveLatestLogFile(): string | null {
 		if (!fs.existsSync(this.logDir)) return null;
 		const latestPath = path.join(this.logDir, "latest.log");
@@ -78,25 +90,23 @@ export class LogFileManager {
 	}
 
 	private resolveSymlinkOrPointer(latestPath: string): string | null {
-		if (!fs.existsSync(latestPath)) return null;
 		try {
 			if (fs.lstatSync(latestPath).isSymbolicLink()) {
-				const real = fs.realpathSync(latestPath);
-				return fs.existsSync(real) ? real : null;
+				return fs.realpathSync(latestPath);
 			}
 			const content = fs.readFileSync(latestPath, "utf-8").trim();
-			return content && fs.existsSync(content) ? content : null;
+			return content !== "" && fs.existsSync(content) ? content : null;
 		} catch {
-			// Ignore pointer resolution errors
+			// Missing pointer or broken symlink triggers newest-file discovery fallback.
 			return null;
 		}
 	}
 
 	private discoverNewestLogFile(): string | null {
 		const files = fs
-			.readdirSync(this.logDir)
-			.filter((name) => name.startsWith("app-") && name.endsWith(".log"))
-			.map((name) => path.join(this.logDir, name));
+			.readdirSync(this.logDir, { withFileTypes: true })
+			.filter((entry) => this.isSessionLogFile(entry))
+			.map((entry) => path.join(this.logDir, entry.name));
 
 		if (files.length === 0) return null;
 		files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
@@ -105,11 +115,9 @@ export class LogFileManager {
 
 	private updateLatestPointer(target: string, link: string): void {
 		try {
-			if (fs.existsSync(link) || fs.lstatSync(link).isSymbolicLink()) {
-				fs.unlinkSync(link);
-			}
+			fs.rmSync(link, { force: true });
 		} catch {
-			// Ignore existing link removal failure
+			// Ignore existing pointer removal failure
 		}
 
 		try {
@@ -118,7 +126,7 @@ export class LogFileManager {
 			try {
 				fs.writeFileSync(link, target, "utf-8");
 			} catch {
-				// Ignore fallback file write failure
+				// Ignore fallback pointer file write failure
 			}
 		}
 	}

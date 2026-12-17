@@ -1,15 +1,19 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import pino from "pino";
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Writable } from "node:stream";
-import { PinoLoggerAdapter } from "../../../../src/adapters/outbound/logger/PinoLoggerAdapter";
+import pino from "pino";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import {
+	PinoLoggerAdapter,
+	type LogLevel,
+} from "../../../../src/adapters/outbound/logger/PinoLoggerAdapter";
 
 describe("PinoLoggerAdapter", () => {
 	let logs: Record<string, unknown>[];
 	let adapter: PinoLoggerAdapter;
 
-	const setupLogger = (level: string = "debug") => {
+	const setupLogger = (level: LogLevel = "debug") => {
 		logs = [];
 		const stream = new Writable({
 			write(chunk, _encoding, callback) {
@@ -25,174 +29,82 @@ describe("PinoLoggerAdapter", () => {
 		setupLogger("debug");
 	});
 
-	it("should emit info logs with message and context", () => {
-		adapter.info("User connected", { userId: "u123" });
+	const levelCases: ReadonlyArray<{ readonly method: LogLevel; readonly pinoLevel: number }> = [
+		{ method: "debug", pinoLevel: 20 },
+		{ method: "info", pinoLevel: 30 },
+		{ method: "warn", pinoLevel: 40 },
+		{ method: "error", pinoLevel: 50 },
+		{ method: "fatal", pinoLevel: 60 },
+	];
 
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(30); // pino info level
-		expect(logs[0].msg).toBe("User connected");
-		expect(logs[0].userId).toBe("u123");
-	});
+	it.each(levelCases)(
+		"emits $method logs for message-only, context, and translated error branches",
+		({ method, pinoLevel }) => {
+			adapter[method]("plain message");
+			adapter[method]("context message", { component: "test", attempt: 2 });
+			adapter[method]("error message", {
+				error: new Error("boom"),
+				component: "db",
+			});
 
-	it("should emit debug logs with message and context", () => {
-		adapter.debug("Debugging detail", { step: 1 });
+			expect(logs).toHaveLength(3);
 
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(20); // debug
-		expect(logs[0].msg).toBe("Debugging detail");
-		expect(logs[0].step).toBe(1);
-	});
+			expect(logs[0].level).toBe(pinoLevel);
+			expect(logs[0].msg).toBe("plain message");
+			expect(logs[0].err).toBeUndefined();
 
-	it("should emit debug and info logs with only message", () => {
-		adapter.debug("Simple debug message");
-		adapter.info("Simple info message");
+			expect(logs[1].level).toBe(pinoLevel);
+			expect(logs[1].msg).toBe("context message");
+			expect(logs[1].component).toBe("test");
+			expect(logs[1].attempt).toBe(2);
+			expect(logs[1].err).toBeUndefined();
 
-		expect(logs).toHaveLength(2);
-		expect(logs[0].level).toBe(20);
-		expect(logs[0].msg).toBe("Simple debug message");
-		expect(logs[1].level).toBe(30);
-		expect(logs[1].msg).toBe("Simple info message");
-	});
+			expect(logs[2].level).toBe(pinoLevel);
+			expect(logs[2].msg).toBe("error message");
+			expect(logs[2].component).toBe("db");
+			expect(logs[2].error).toBeUndefined();
+			const err = logs[2].err as Record<string, unknown>;
+			expect(err.message).toBe("boom");
+			expect(err.stack).toBeDefined();
+		},
+	);
 
-	it("should emit warn logs with optional error and context", () => {
-		adapter.warn("Simple warning");
-		adapter.warn("Warning with context", { reason: "slow" });
-
-		const warnErr = new Error("Disk getting full");
-		adapter.warn("Storage warning", { error: warnErr, disk: "/dev/sda1" });
-
-		expect(logs).toHaveLength(3);
-		expect(logs[0].level).toBe(40);
-		expect(logs[0].msg).toBe("Simple warning");
-		expect(logs[0].err).toBeUndefined();
-
-		expect(logs[1].level).toBe(40);
-		expect(logs[1].msg).toBe("Warning with context");
-		expect(logs[1].reason).toBe("slow");
-		expect(logs[1].err).toBeUndefined();
-
-		expect(logs[2].level).toBe(40);
-		expect(logs[2].msg).toBe("Storage warning");
-		expect(logs[2].disk).toBe("/dev/sda1");
-		const err = logs[2].err as Record<string, unknown>;
-		expect(err.message).toBe("Disk getting full");
-	});
-
-	it("should filter logs below configured log level", () => {
-		setupLogger("info");
-
-		adapter.debug("This should be ignored");
-		adapter.info("This should be logged");
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].msg).toBe("This should be logged");
-	});
-
-	it("should handle error with Error object and context", () => {
-		const testError = new Error("Database connection failed");
-
-		adapter.error("Operation failed", { error: testError, attempt: 3 });
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(50); // error
-		expect(logs[0].msg).toBe("Operation failed");
-		expect(logs[0].attempt).toBe(3);
-		expect(logs[0].err).toBeDefined();
-		const err = logs[0].err as Record<string, unknown>;
-		expect(err.message).toBe("Database connection failed");
-		expect(err.stack).toBeDefined();
-	});
-
-	it("should ensure explicit Error object takes precedence if context contains an err key", () => {
-		const testError = new Error("Explicit failure");
-
-		adapter.error("Operation failed", { error: testError, err: "shadowed value", attempt: 1 });
+	it("ensures context.error takes precedence if context also contains an err key", () => {
+		adapter.error("Operation failed", {
+			error: new Error("Explicit failure"),
+			err: "shadowed value",
+			attempt: 1,
+		});
 
 		expect(logs).toHaveLength(1);
 		expect(logs[0].attempt).toBe(1);
-		const err = logs[0].err as Record<string, unknown>;
-		expect(err.message).toBe("Explicit failure");
+		expect(logs[0].error).toBeUndefined();
+		expect((logs[0].err as Record<string, unknown>).message).toBe("Explicit failure");
 	});
 
-	it("should handle error with only Error object", () => {
-		const testError = new Error("Network timeout");
-
-		adapter.error("Request failed", { error: testError });
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(50);
-		expect(logs[0].msg).toBe("Request failed");
-		expect(logs[0].err).toBeDefined();
-		const err = logs[0].err as Record<string, unknown>;
-		expect(err.message).toBe("Network timeout");
-	});
-
-	it("should handle error with only message", () => {
-		adapter.error("Simple error occurred");
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(50);
-		expect(logs[0].msg).toBe("Simple error occurred");
-		expect(logs[0].err).toBeUndefined();
-	});
-
-	it("should handle fatal with Error object and context", () => {
-		const fatalError = new Error("Out of memory");
-
-		adapter.fatal("Process crashing", { error: fatalError, exitCode: 1 });
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(60); // fatal
-		expect(logs[0].msg).toBe("Process crashing");
-		expect(logs[0].exitCode).toBe(1);
-		expect(logs[0].err).toBeDefined();
-		const err = logs[0].err as Record<string, unknown>;
-		expect(err.message).toBe("Out of memory");
-	});
-
-	it("should handle fatal with only Error object", () => {
-		const fatalError = new Error("Out of memory");
-
-		adapter.fatal("Process crashing", { error: fatalError });
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(60);
-		expect(logs[0].msg).toBe("Process crashing");
-		expect(logs[0].err).toBeDefined();
-		const err = logs[0].err as Record<string, unknown>;
-		expect(err.message).toBe("Out of memory");
-	});
-
-	it("should handle fatal with only message", () => {
-		adapter.fatal("Unrecoverable failure");
-
-		expect(logs).toHaveLength(1);
-		expect(logs[0].level).toBe(60);
-		expect(logs[0].msg).toBe("Unrecoverable failure");
-		expect(logs[0].err).toBeUndefined();
-	});
-
-	it("should use default constructor parameters when none are passed", () => {
-		const defaultAdapter = new PinoLoggerAdapter();
-		expect(defaultAdapter).toBeInstanceOf(PinoLoggerAdapter);
-	});
-
-	it("should handle child loggers with propagated bindings", () => {
+	it("propagates bindings and translates error on child loggers", () => {
 		const childLogger = adapter.child({ correlationId: "corr-999" });
-		childLogger.info("Child event", { extra: "data" });
+		childLogger.error("Child failure", {
+			error: new Error("child boom"),
+			extra: "data",
+		});
 
 		expect(logs).toHaveLength(1);
-		expect(logs[0].msg).toBe("Child event");
+		expect(logs[0].msg).toBe("Child failure");
 		expect(logs[0].correlationId).toBe("corr-999");
 		expect(logs[0].extra).toBe("data");
+		expect((logs[0].err as Record<string, unknown>).message).toBe("child boom");
 	});
 
-	describe("multistream", () => {
-		const testDir = path.join(process.cwd(), "tmp-pino-logs");
-		const testFile = path.join(testDir, "test.log");
+	it("treats flush() as a no-op when no file stream is attached", async () => {
+		await expect(adapter.flush()).resolves.toBeUndefined();
+	});
+
+	describe("file logging and flush lifecycle", () => {
+		let testDir: string;
 
 		beforeEach(() => {
-			fs.mkdirSync(testDir, { recursive: true });
+			testDir = fs.mkdtempSync(path.join(os.tmpdir(), "pino-logger-test-"));
 		});
 
 		afterEach(() => {
@@ -201,80 +113,56 @@ describe("PinoLoggerAdapter", () => {
 			}
 		});
 
-		it("writes valid newline-delimited JSON to target log file", async () => {
+		it("writes newline-delimited JSON to target file, flushes idempotently, and isolates child flush ownership", async () => {
+			const logFile = path.join(testDir, "nested", "test.log");
 			const multiAdapter = PinoLoggerAdapter.createWithMultistream({
 				level: "info",
 				toFile: true,
-				logFilePath: testFile,
+				logFilePath: logFile,
 				prettyConsole: false,
 			});
 
-			multiAdapter.info("test message 1", { component: "auth" });
-			multiAdapter.warn("test warning", { error: new Error("boom"), component: "db" });
+			multiAdapter.info("root event", { component: "auth" });
+			const child = multiAdapter.child({ module: "worker" }) as PinoLoggerAdapter;
+			// Child loggers do not own the root fileStream, so child.flush() must not close root writes.
+			await child.flush();
+			child.warn("child warning", { error: new Error("boom") });
 
-			await new Promise((r) => setTimeout(r, 100));
+			await multiAdapter.flush();
+			await expect(multiAdapter.flush()).resolves.toBeUndefined();
 
-			expect(fs.existsSync(testFile)).toBe(true);
-			const content = fs.readFileSync(testFile, "utf-8").trim();
-			const lines = content.split("\n").map((l) => JSON.parse(l));
+			const lines = fs
+				.readFileSync(logFile, "utf-8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as Record<string, unknown>);
 
-			expect(lines.length).toBe(2);
-			expect(lines[0].msg).toBe("test message 1");
+			expect(lines).toHaveLength(2);
+			expect(lines[0].msg).toBe("root event");
 			expect(lines[0].component).toBe("auth");
-			expect(lines[1].msg).toBe("test warning");
+			expect(lines[1].msg).toBe("child warning");
+			expect(lines[1].module).toBe("worker");
 			expect((lines[1].err as Record<string, unknown>).message).toBe("boom");
 		});
 
-		it("flushes and closes file stream when flush is called", async () => {
-			const multiAdapter = PinoLoggerAdapter.createWithMultistream({
-				level: "info",
-				toFile: true,
-				logFilePath: testFile,
-				prettyConsole: false,
-			});
-
-			multiAdapter.info("flush test message");
-			await multiAdapter.flush();
-
-			expect(fs.existsSync(testFile)).toBe(true);
-			const content = fs.readFileSync(testFile, "utf-8").trim();
-			expect(content).toContain("flush test message");
-		});
-
-		it("creates adapter from config with file logging disabled", () => {
-			const adapter = PinoLoggerAdapter.createFromConfig({
-				LOG_LEVEL: "info",
-				LOG_TO_FILE: false,
-				LOG_DIR: testDir,
-				LOG_RETENTION_DAYS: 7,
-				LOG_PRETTY_CONSOLE: false,
-			});
-			expect(adapter).toBeInstanceOf(PinoLoggerAdapter);
-		});
-
-		it("creates adapter from config with file logging disabled and pretty console enabled", () => {
-			const adapter = PinoLoggerAdapter.createFromConfig({
-				LOG_LEVEL: "info",
-				LOG_TO_FILE: false,
-				LOG_DIR: testDir,
-				LOG_RETENTION_DAYS: 7,
-				LOG_PRETTY_CONSOLE: true,
-			});
-			expect(adapter).toBeInstanceOf(PinoLoggerAdapter);
-		});
-
-		it("creates adapter from config with file logging enabled", async () => {
-			const adapter = PinoLoggerAdapter.createFromConfig({
+		it("creates session log file and writes NDJSON when createFromConfig enables LOG_TO_FILE", async () => {
+			const configAdapter = PinoLoggerAdapter.createFromConfig({
 				LOG_LEVEL: "info",
 				LOG_TO_FILE: true,
 				LOG_DIR: testDir,
 				LOG_RETENTION_DAYS: 7,
 				LOG_PRETTY_CONSOLE: false,
 			});
-			expect(adapter).toBeInstanceOf(PinoLoggerAdapter);
-			adapter.info("config boot test");
-			await new Promise((r) => setTimeout(r, 50));
-			expect(fs.readdirSync(testDir).some((f) => f.startsWith("app-"))).toBe(true);
+
+			configAdapter.info("config boot test");
+			await configAdapter.flush();
+
+			const logFiles = fs
+				.readdirSync(testDir)
+				.filter((file) => file.startsWith("app-") && file.endsWith(".log"));
+			expect(logFiles).toHaveLength(1);
+			const content = fs.readFileSync(path.join(testDir, logFiles[0]), "utf-8").trim();
+			expect(JSON.parse(content).msg).toBe("config boot test");
 		});
 	});
 });

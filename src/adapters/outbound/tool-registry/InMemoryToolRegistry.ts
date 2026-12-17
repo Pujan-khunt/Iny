@@ -1,13 +1,9 @@
 /**
- * Outbound adapter implementing ToolRegistryPort using an in-memory Map.
- *
- * In Hexagonal Architecture, this adapter manages the lifecycle and execution
- * of executable tools available to domain use cases (such as AgentLoop and
- * HandleIncomingUserMessage). It strictly encapsulates internal tool instances:
- * callers discover tool capabilities via read-only ToolDefinition metadata and
- * execute tools polymorphically through executeTool.
+ * In-memory adapter implementing `ToolRegistryPort` backed by a `Map<string, Tool>`.
+ * Exposes read-only `ToolDefinition` metadata for LLM declarations and dispatches tool executions.
  */
 
+import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import type {
 	Tool,
 	ToolDefinition,
@@ -15,22 +11,13 @@ import type {
 	ToolRegistryPort,
 	ToolResult,
 } from "../../../core/ports/ToolRegistryPort";
-import type { LoggerPort } from "../../../core/ports/LoggerPort";
 
-/**
- * In-memory registry for storing, discovering, and dispatching tool executions.
- */
 export class InMemoryToolRegistry implements ToolRegistryPort {
 	private readonly tools = new Map<string, Tool>();
 
 	constructor(private readonly logger: LoggerPort) {}
 
-	/**
-	 * Registers a tool instance into the registry.
-	 *
-	 * @param tool The executable tool to register.
-	 * @throws {Error} If a tool with the same name is already registered.
-	 */
+	/** Registers an executable tool by unique name. */
 	register(tool: Tool): void {
 		const { name } = tool.definition;
 		if (this.tools.has(name)) {
@@ -40,19 +27,12 @@ export class InMemoryToolRegistry implements ToolRegistryPort {
 		this.logger.debug("Tool registered", { toolName: name });
 	}
 
-	/**
-	 * Retrieves read-only JSON Schema definitions for all registered tools,
-	 * without exposing execution logic.
-	 */
+	/** Returns read-only JSON Schema definitions for all registered tools without execution handlers. */
 	getToolDefinitions(): readonly ToolDefinition[] {
 		return Array.from(this.tools.values(), (tool) => tool.definition);
 	}
 
-	/**
-	 * Executes a registered tool by name with validated arguments and context.
-	 *
-	 * @throws {Error} If the requested tool name is not registered.
-	 */
+	/** Executes a registered tool by name and lets execution errors bubble directly to the caller. */
 	async executeTool(
 		name: string,
 		args: Readonly<Record<string, unknown>>,
@@ -62,6 +42,6 @@ export class InMemoryToolRegistry implements ToolRegistryPort {
 		if (!tool) {
 			throw new Error(`Tool "${name}" not found.`);
 		}
-		return await tool.execute(args, context);
+		return tool.execute(args, context);
 	}
 }

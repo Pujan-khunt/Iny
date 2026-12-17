@@ -1,47 +1,75 @@
+/**
+ * Pino-backed outbound adapter implementing `LoggerPort`.
+ * Translates library-agnostic `context.error` entries to Pino's `err` serializer key, keeps the
+ * constructor inert while bootstrapping file logs in `createFromConfig`, and exposes `flush()` off the port.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
 import pino from "pino";
-import fs from "fs";
-import path from "path";
-import { LoggerPort, LogContext } from "../../../core/ports/LoggerPort";
+import type { LogContext, LoggerPort } from "../../../core/ports/LoggerPort";
 import { LogFileManager } from "./LogFileManager";
 
+export type LogLevel = "debug" | "info" | "warn" | "error" | "fatal";
+
 export interface PinoLoggerAdapterOptions {
-	level: string;
-	toFile?: boolean;
-	logFilePath?: string;
-	prettyConsole?: boolean;
+	readonly level: LogLevel;
+	readonly toFile?: boolean;
+	readonly logFilePath?: string;
+	readonly prettyConsole?: boolean;
 }
 
 export interface LoggerRuntimeConfig {
-	LOG_LEVEL: string;
-	LOG_TO_FILE: boolean;
-	LOG_DIR: string;
-	LOG_RETENTION_DAYS: number;
-	LOG_PRETTY_CONSOLE: boolean;
+	readonly LOG_LEVEL: LogLevel;
+	readonly LOG_TO_FILE: boolean;
+	readonly LOG_DIR: string;
+	readonly LOG_RETENTION_DAYS: number;
+	readonly LOG_PRETTY_CONSOLE: boolean;
 }
 
 export class PinoLoggerAdapter implements LoggerPort {
-	private pino: pino.Logger;
-	private fileStream?: fs.WriteStream;
+	private readonly level: LogLevel;
+	private readonly pino: pino.Logger;
+	private readonly fileStream?: fs.WriteStream;
 
-	constructor(level: string = "info", baseLogger?: pino.Logger, fileStream?: fs.WriteStream) {
+	constructor(level: LogLevel = "info", baseLogger?: pino.Logger, fileStream?: fs.WriteStream) {
+		this.level = level;
 		this.pino = baseLogger ?? pino({ level });
 		this.fileStream = fileStream;
 	}
 
+	/** Flushes and closes the root adapter's file stream idempotently during shutdown. */
 	async flush(): Promise<void> {
-		if (!this.fileStream) return;
+		const stream = this.fileStream;
+		if (!stream || stream.writableEnded || stream.destroyed) {
+			return;
+		}
+
 		await new Promise<void>((resolve) => {
-			this.fileStream?.end(() => resolve());
+			let settled = false;
+			const finish = (): void => {
+				if (settled) return;
+				settled = true;
+				stream.off("finish", finish);
+				stream.off("error", finish);
+				stream.off("close", finish);
+				resolve();
+			};
+
+			stream.once("finish", finish);
+			stream.once("error", finish);
+			stream.once("close", finish);
+			stream.end();
 		});
 	}
 
+	/** Bootstraps file log retention/session setup eagerly so startup wiring can log immediately. */
 	static createFromConfig(config: LoggerRuntimeConfig): PinoLoggerAdapter {
 		let logFilePath: string | undefined;
 		if (config.LOG_TO_FILE) {
 			const manager = new LogFileManager(config.LOG_DIR, config.LOG_RETENTION_DAYS);
 			manager.pruneOldLogs();
-			const session = manager.initializeSession();
-			logFilePath = session.logFilePath;
+			logFilePath = manager.initializeSession().logFilePath;
 		}
 
 		return PinoLoggerAdapter.createWithMultistream({
@@ -52,17 +80,20 @@ export class PinoLoggerAdapter implements LoggerPort {
 		});
 	}
 
+	/** Creates a multistream Pino adapter writing to console and optionally an NDJSON log file. */
 	static createWithMultistream(options: PinoLoggerAdapterOptions): PinoLoggerAdapter {
 		const streams: pino.StreamEntry[] = [];
 		const consoleStream = PinoLoggerAdapter.resolveConsoleStream(options.prettyConsole);
-		streams.push({ stream: consoleStream, level: options.level as pino.Level });
+		streams.push({ stream: consoleStream, level: options.level });
 
 		let fileStream: fs.WriteStream | undefined;
 		if (options.toFile && options.logFilePath) {
 			const dir = path.dirname(options.logFilePath);
 			fs.mkdirSync(dir, { recursive: true });
 			fileStream = fs.createWriteStream(options.logFilePath, { flags: "a" });
-			streams.push({ stream: fileStream, level: options.level as pino.Level });
+			// Prevent unhandled async WriteStream errors (e.g. disk full) from crashing the process.
+			fileStream.on("error", () => {});
+			streams.push({ stream: fileStream, level: options.level });
 		}
 
 		const multi = pino.multistream(streams);
@@ -73,6 +104,7 @@ export class PinoLoggerAdapter implements LoggerPort {
 	private static resolveConsoleStream(prettyConsole?: boolean): NodeJS.WritableStream {
 		if (!prettyConsole) return process.stdout;
 		try {
+			// pino-pretty is an optional devDependency, so production environments fall back to stdout JSON.
 			// eslint-disable-next-line @typescript-eslint/no-require-imports
 			const buildPretty = require("pino-pretty");
 			return buildPretty({ colorize: true });
@@ -101,11 +133,7 @@ export class PinoLoggerAdapter implements LoggerPort {
 		this.emit("fatal", message, context);
 	}
 
-	private emit(
-		level: "debug" | "info" | "warn" | "error" | "fatal",
-		message: string,
-		context?: LogContext,
-	): void {
+	private emit(level: LogLevel, message: string, context?: LogContext): void {
 		if (context === undefined) {
 			this.pino[level](message);
 			return;
@@ -118,7 +146,8 @@ export class PinoLoggerAdapter implements LoggerPort {
 		this.pino[level](context, message);
 	}
 
+	/** Creates a scoped child logger without transferring `fileStream` flush ownership. */
 	child(bindings: LogContext): LoggerPort {
-		return new PinoLoggerAdapter(this.pino.level, this.pino.child(bindings), this.fileStream);
+		return new PinoLoggerAdapter(this.level, this.pino.child(bindings));
 	}
 }
