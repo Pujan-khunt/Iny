@@ -3,8 +3,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { loadConfig } from "./config";
-import { runDatabaseMigrations } from "./adapters/outbound/dialogue-turn-repository/postgres/migrator";
 import { applicationSchema } from "./adapters/outbound/databaseSchemas";
 import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter";
 import { InMemoryToolRegistry } from "./adapters/outbound/tool-registry/InMemoryToolRegistry";
@@ -130,7 +130,7 @@ const lifecycle = new ApplicationLifecycle({
 	startupSteps: [
 		{
 			name: "migrations",
-			run: () => runDatabaseMigrations(db, logger),
+			run: () => migrate(db, { migrationsFolder: "./drizzle/migrations" }),
 		},
 		{
 			name: "prompts",

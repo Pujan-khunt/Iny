@@ -2,21 +2,27 @@ import { describe, it, expect } from "vitest";
 import { extractTurnMetadata } from "../../../../src/adapters/outbound/dialogue-turn-repository/postgres/metadata";
 import type { NewDialogueTurn } from "../../../../src/core/entities/DialogueTurn";
 
+const baseTimestamp = new Date("2026-09-29T10:00:00Z");
+
+function makeUserMessage(content: string) {
+	return {
+		id: "m1",
+		userId: 1,
+		replyTo: "919876543210@s.whatsapp.net",
+		role: "user" as const,
+		content,
+		timestamp: baseTimestamp,
+	};
+}
+
 describe("extractTurnMetadata", () => {
-	it("should extract user query, assistant response, and empty toolNames for standard turns", () => {
+	it("extracts user query, assistant response, and empty toolNames/reasoning for standard turns", () => {
 		const turn: NewDialogueTurn = {
 			userId: 1,
-			startedAt: new Date(),
-			completedAt: new Date(),
+			startedAt: baseTimestamp,
+			completedAt: baseTimestamp,
 			messages: [
-				{
-					id: "m1",
-					userId: 1,
-					replyTo: "919876543210@s.whatsapp.net",
-					role: "user",
-					content: "Hello Iny",
-					timestamp: new Date(),
-				},
+				makeUserMessage("Hello Iny"),
 				{
 					role: "assistant",
 					content: "Hello! How can I help?",
@@ -24,98 +30,153 @@ describe("extractTurnMetadata", () => {
 			],
 		};
 
-		const metadata = extractTurnMetadata(turn);
-		expect(metadata.userQuery).toBe("Hello Iny");
-		expect(metadata.assistantResponse).toBe("Hello! How can I help?");
-		expect(metadata.toolNames).toEqual([]);
+		expect(extractTurnMetadata(turn)).toEqual({
+			userQuery: "Hello Iny",
+			assistantResponse: "Hello! How can I help?",
+			toolNames: [],
+			reasoning: [],
+		});
 	});
 
-	it("should extract and deduplicate tool names across tool call messages", () => {
+	it("extracts and deduplicates tool names across multiple assistant messages including malformed calls", () => {
 		const turn: NewDialogueTurn = {
 			userId: 1,
-			startedAt: new Date(),
-			completedAt: new Date(),
+			startedAt: baseTimestamp,
+			completedAt: baseTimestamp,
 			messages: [
-				{
-					id: "m1",
-					userId: 1,
-					replyTo: "919876543210@s.whatsapp.net",
-					role: "user",
-					content: "Calculate 2+2 and 3+3",
-					timestamp: new Date(),
-				},
+				makeUserMessage("Check lunch and dinner"),
 				{
 					role: "assistant",
 					toolCalls: [
-						{ type: "valid", id: "c1", name: "CalculatorTool", arguments: { expr: "2+2" } },
-						{ type: "valid", id: "c2", name: "CalculatorTool", arguments: { expr: "3+3" } },
+						{ type: "valid", id: "c1", name: "QueryMessDetailsTool", arguments: { slot: "lunch" } },
+						{
+							type: "valid",
+							id: "c2",
+							name: "QueryMessDetailsTool",
+							arguments: { slot: "dinner" },
+						},
 					],
 				},
-				{
-					role: "tool",
-					toolCallId: "c1",
-					content: "4",
-				},
-				{
-					role: "tool",
-					toolCallId: "c2",
-					content: "6",
-				},
+				{ role: "tool", toolCallId: "c1", content: "Lunch menu" },
+				{ role: "tool", toolCallId: "c2", content: "Dinner menu" },
 				{
 					role: "assistant",
-					content: "Results are 4 and 6.",
+					toolCalls: [
+						{
+							type: "malformed",
+							id: "c3",
+							name: "DisplayMessCardTool",
+							rawArguments: "{bad",
+							parseError: "Unexpected token",
+						},
+						{
+							type: "valid",
+							id: "c4",
+							name: "QueryMessDetailsTool",
+							arguments: { slot: "breakfast" },
+						},
+					],
+				},
+				{ role: "tool", toolCallId: "c3", content: "Invalid JSON" },
+				{ role: "tool", toolCallId: "c4", content: "Breakfast menu" },
+				{
+					role: "assistant",
+					content: "Here are the menus.",
 				},
 			],
 		};
 
 		const metadata = extractTurnMetadata(turn);
-		expect(metadata.userQuery).toBe("Calculate 2+2 and 3+3");
-		expect(metadata.assistantResponse).toBe("Results are 4 and 6.");
-		expect(metadata.toolNames).toEqual(["CalculatorTool"]);
+		expect(metadata.userQuery).toBe("Check lunch and dinner");
+		expect(metadata.assistantResponse).toBe("Here are the menus.");
+		expect(metadata.toolNames).toEqual(["QueryMessDetailsTool", "DisplayMessCardTool"]);
 		expect(metadata.reasoning).toEqual([]);
 	});
 
-	it("should extract reasoning across intermediate tool calls and final text", () => {
+	it("extracts non-blank reasoning across intermediate and final assistant messages while ignoring blank reasoning", () => {
 		const turn: NewDialogueTurn = {
 			userId: 1,
-			startedAt: new Date(),
-			completedAt: new Date(),
+			startedAt: baseTimestamp,
+			completedAt: baseTimestamp,
 			messages: [
-				{
-					id: "m1",
-					userId: 1,
-					replyTo: "919876543210@s.whatsapp.net",
-					role: "user",
-					content: "What is the weather?",
-					timestamp: new Date(),
-				},
+				makeUserMessage("What is for lunch?"),
 				{
 					role: "assistant",
-					reasoning: "Need to check location first.",
-					toolCalls: [
-						{ type: "valid", id: "c1", name: "GetWeather", arguments: { city: "Tokyo" } },
-					],
+					reasoning: "Need to check lunch menu.",
+					toolCalls: [{ type: "valid", id: "c1", name: "QueryMessDetailsTool", arguments: {} }],
 				},
-				{
-					role: "tool",
-					toolCallId: "c1",
-					content: "Sunny 22C",
-				},
+				{ role: "tool", toolCallId: "c1", content: "Dal rice" },
 				{
 					role: "assistant",
-					reasoning: "Synthesizing weather summary.",
-					content: "The weather in Tokyo is sunny at 22C.",
+					reasoning: "   \n\t ",
+					toolCalls: [{ type: "valid", id: "c2", name: "DisplayMessCardTool", arguments: {} }],
+				},
+				{ role: "tool", toolCallId: "c2", content: "Card sent" },
+				{
+					role: "assistant",
+					reasoning: "",
+					toolCalls: [{ type: "valid", id: "c3", name: "SetDefaultMessTool", arguments: {} }],
+				},
+				{ role: "tool", toolCallId: "c3", content: "Default set" },
+				{
+					role: "assistant",
+					reasoning: "Synthesizing final summary.",
+					content: "Lunch has dal rice.",
 				},
 			],
 		};
 
 		const metadata = extractTurnMetadata(turn);
-		expect(metadata.userQuery).toBe("What is the weather?");
-		expect(metadata.assistantResponse).toBe("The weather in Tokyo is sunny at 22C.");
-		expect(metadata.toolNames).toEqual(["GetWeather"]);
 		expect(metadata.reasoning).toEqual([
-			"Need to check location first.",
-			"Synthesizing weather summary.",
+			"Need to check lunch menu.",
+			"Synthesizing final summary.",
 		]);
+	});
+
+	const invalidTurns: ReadonlyArray<{
+		readonly label: string;
+		readonly messages: NewDialogueTurn["messages"];
+		readonly error: string;
+	}> = [
+		{
+			label: "empty messages array",
+			messages: [],
+			error: "Invalid turn: first message must be a user message",
+		},
+		{
+			label: "first message is not user",
+			messages: [
+				{ role: "assistant", content: "Hi" },
+				{ role: "assistant", content: "Bye" },
+			],
+			error: "Invalid turn: first message must be a user message",
+		},
+		{
+			label: "final message is AssistantToolCallMessage",
+			messages: [
+				makeUserMessage("Hi"),
+				{
+					role: "assistant",
+					toolCalls: [{ type: "valid", id: "c1", name: "QueryMessDetailsTool", arguments: {} }],
+				},
+			],
+			error: "Invalid turn: final message must be an assistant text message",
+		},
+		{
+			label: "final message is ToolResultMessage",
+			messages: [makeUserMessage("Hi"), { role: "tool", toolCallId: "c1", content: "result" }],
+			error: "Invalid turn: final message must be an assistant text message",
+		},
+	];
+
+	it.each(invalidTurns)("rejects invalid turn when $label", ({ messages, error }) => {
+		const turn: NewDialogueTurn = {
+			userId: 1,
+			startedAt: baseTimestamp,
+			completedAt: baseTimestamp,
+			messages,
+		};
+
+		expect(() => extractTurnMetadata(turn)).toThrow(error);
 	});
 });

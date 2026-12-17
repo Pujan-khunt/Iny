@@ -1,6 +1,11 @@
+/**
+ * Drizzle PostgreSQL table definition for turn-atomic conversation history (`dialogue_turns`).
+ * Stores full message JSONB payloads alongside extracted relational query columns.
+ */
+
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
-import { Message } from "../../../../core/entities/Message";
+import type { Message } from "../../../../core/entities/Message";
 
 export const dialogueTurns = pgTable(
 	"dialogue_turns",
@@ -33,6 +38,3 @@ export const dialogueTurns = pgTable(
 		),
 	],
 );
-
-export type DialogueTurnRow = typeof dialogueTurns.$inferSelect;
-export type NewDialogueTurnRow = typeof dialogueTurns.$inferInsert;

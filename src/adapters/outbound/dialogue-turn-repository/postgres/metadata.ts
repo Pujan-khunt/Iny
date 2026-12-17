@@ -1,19 +1,28 @@
+/**
+ * Pure projection helper extracting flat relational metadata columns from a `NewDialogueTurn`.
+ * Enables SQL indexing and human inspection views without unpacking `messages` JSONB payloads.
+ */
+
 import type { NewDialogueTurn } from "../../../../core/entities/DialogueTurn";
-import { UserMessage, AssistantTextMessage } from "../../../../core/entities/Message";
 
 export interface TurnMetadata {
-	userQuery: string;
-	assistantResponse: string;
-	toolNames: string[];
-	reasoning: string[];
+	readonly userQuery: string;
+	readonly assistantResponse: string;
+	readonly toolNames: readonly string[];
+	readonly reasoning: readonly string[];
 }
 
-/**
- * Extracts first-class relational metadata from a domain DialogueTurn.
- */
+/** Extracts relational query columns (`userQuery`, `assistantResponse`, `toolNames`, `reasoning`). */
 export function extractTurnMetadata(turn: NewDialogueTurn): TurnMetadata {
-	const first = turn.messages[0] as UserMessage;
-	const last = turn.messages[turn.messages.length - 1] as AssistantTextMessage;
+	const first = turn.messages[0];
+	if (!first || first.role !== "user") {
+		throw new Error("Invalid turn: first message must be a user message");
+	}
+
+	const last = turn.messages[turn.messages.length - 1];
+	if (!last || last.role !== "assistant" || last.toolCalls !== undefined) {
+		throw new Error("Invalid turn: final message must be an assistant text message");
+	}
 
 	const toolNamesSet = new Set<string>();
 	const reasoning: string[] = [];
