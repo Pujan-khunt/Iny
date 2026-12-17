@@ -133,9 +133,17 @@ SELECT
 		)
 		WHEN 'dish_update' THEN CASE a.details->>'changeType'
 			WHEN 'replacement' THEN concat_ws(' replacing ', a.details->>'newItem', NULLIF(a.details->>'originalItem', ''))
-			WHEN 'addition' THEN 'Added: ' || COALESCE(a.details->>'newItem', '')
-			WHEN 'cancellation' THEN 'Cancelled: ' || COALESCE(a.details->>'originalItem', '')
-			WHEN 'full_replacement' THEN 'Menu replaced with ' || COALESCE(a.details->>'newItem', '')
+			WHEN 'addition' THEN 'Added: ' || COALESCE(a.details->>'addedItem', '')
+			WHEN 'cancellation' THEN 'Cancelled: ' || COALESCE(a.details->>'cancelledItem', '')
+			WHEN 'full_replacement' THEN 'Menu replaced with: ' || COALESCE(
+				CASE
+					WHEN jsonb_typeof(a.details->'items') = 'array' THEN (
+						SELECT string_agg(val, ', ')
+						FROM jsonb_array_elements_text(a.details->'items') AS val
+					)
+				END,
+				''
+			)
 			ELSE a.details::text
 		END
 		WHEN 'timing_adjustment' THEN concat_ws(
