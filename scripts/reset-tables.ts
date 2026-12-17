@@ -1,25 +1,41 @@
+/**
+ * Interactive developer-only CLI to truncate selected `public` PostgreSQL tables (`RESTART IDENTITY CASCADE`).
+ * Refuses production environments and requires exact target database name confirmation before wiping rows.
+ */
+
 import readline from "node:readline/promises";
 import postgres from "postgres";
-import { loadConfig } from "../src/config";
+
+const DB_POOL_MAX = 2;
+const DB_IDLE_TIMEOUT_SECONDS = 10;
+const DB_CONNECT_TIMEOUT_SECONDS = 10;
+const DB_SHUTDOWN_TIMEOUT_SECONDS = 5;
 
 export interface ResetTablesIo {
-	print?: (message: string) => void;
-	prompt?: (query: string) => Promise<string>;
+	readonly print?: (message: string) => void;
+	readonly prompt?: (query: string) => Promise<string>;
 }
 
 export interface ResetTablesDependencies {
-	listTables: () => Promise<string[]>;
-	truncateTables: (tables: string[]) => Promise<void>;
+	readonly listTables: () => Promise<string[]>;
+	readonly truncateTables: (tables: string[]) => Promise<void>;
 }
 
 export interface ResetSelectedTablesOptions {
-	nodeEnv?: string;
-	databaseUrl?: string;
-	confirmDatabaseName?: string;
-	io?: ResetTablesIo;
-	dependencies: ResetTablesDependencies;
+	readonly nodeEnv?: string;
+	readonly databaseUrl?: string;
+	readonly confirmDatabaseName?: string;
+	readonly io?: ResetTablesIo;
+	readonly dependencies: ResetTablesDependencies;
 }
 
+function assertNotProduction(nodeEnv: string | undefined): void {
+	if (nodeEnv?.trim().toLowerCase() === "production") {
+		throw new Error("Refusing to run destructive reset in production environment.");
+	}
+}
+
+/** Parses 1-based table selections and inclusive ranges (e.g. `"1,3-5"`) into sorted indices. */
 export function parseSelection(input: string, count: number): number[] {
 	const tokens = input
 		.split(",")
@@ -61,11 +77,9 @@ function expandToken(token: string): number[] {
 	return [Number(token)];
 }
 
+/** Executes the guarded interactive table reset workflow against injected DB and I/O dependencies. */
 export async function resetSelectedTables(options: ResetSelectedTablesOptions): Promise<string[]> {
-	const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
-	if (nodeEnv?.trim().toLowerCase() === "production") {
-		throw new Error("Refusing to run destructive reset in production environment.");
-	}
+	assertNotProduction(options.nodeEnv ?? process.env.NODE_ENV);
 
 	const { host, dbName } = parseDatabaseTarget(options.databaseUrl ?? process.env.DATABASE_URL);
 	options.io?.print?.(`⚠️ TARGET DATABASE: postgres://...@${host}/${dbName}`);
@@ -112,7 +126,11 @@ async function promptForSelection(io: ResetTablesIo | undefined): Promise<string
 	return io.prompt("Select tables by number (e.g. 1,3,5 or 2-4): ");
 }
 
-function parseDatabaseTarget(databaseUrl: string | undefined) {
+function parseDatabaseTarget(databaseUrl: string | undefined): {
+	readonly url: string;
+	readonly host: string;
+	readonly dbName: string;
+} {
 	if (!databaseUrl) {
 		throw new Error("DATABASE_URL is required to perform reset.");
 	}
@@ -124,12 +142,16 @@ function parseDatabaseTarget(databaseUrl: string | undefined) {
 		throw new Error(`Invalid database URL: "${databaseUrl}"`);
 	}
 
-	const dbName = parsed.pathname.replace(/^\//, "").split("?")[0];
+	if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+		throw new Error(`Invalid database URL protocol: "${parsed.protocol}". Expected postgres://.`);
+	}
+
+	const dbName = parsed.pathname.replace(/^\/+|\/+$/g, "");
 	if (!dbName) {
 		throw new Error(`Unable to extract database name from URL: "${databaseUrl}"`);
 	}
 
-	return { host: parsed.host || parsed.hostname, dbName };
+	return { url: databaseUrl, host: parsed.host || parsed.hostname, dbName };
 }
 
 async function confirmTarget(options: ResetSelectedTablesOptions, dbName: string): Promise<void> {
@@ -150,22 +172,25 @@ function quoteIdentifier(identifier: string): string {
 	return `"${identifier.replace(/"/g, '""')}"`;
 }
 
-export async function main(): Promise<void> {
-	const config = loadConfig();
+async function main(): Promise<void> {
+	const nodeEnv = process.env.NODE_ENV;
+	assertNotProduction(nodeEnv);
+	const target = parseDatabaseTarget(process.env.DATABASE_URL);
+
 	const rl = readline.createInterface({
 		input: process.stdin,
 		output: process.stdout,
 	});
-	const sqlClient = postgres(config.DATABASE_URL, {
-		max: 2,
-		idle_timeout: 10,
-		connect_timeout: 10,
+	const sqlClient = postgres(target.url, {
+		max: DB_POOL_MAX,
+		idle_timeout: DB_IDLE_TIMEOUT_SECONDS,
+		connect_timeout: DB_CONNECT_TIMEOUT_SECONDS,
 	});
 
 	try {
 		await resetSelectedTables({
-			nodeEnv: process.env.NODE_ENV,
-			databaseUrl: config.DATABASE_URL,
+			nodeEnv,
+			databaseUrl: target.url,
 			dependencies: {
 				listTables: async () => {
 					const rows = await sqlClient<{ table_name: string }[]>`
@@ -189,18 +214,12 @@ export async function main(): Promise<void> {
 		});
 	} finally {
 		rl.close();
-		await sqlClient.end();
+		await sqlClient.end({ timeout: DB_SHUTDOWN_TIMEOUT_SECONDS });
 	}
 }
 
-const isDirectExecution = (): boolean => {
-	if (process.env.VITEST) return false;
-	if (!process.argv[1]) return false;
-	return process.argv[1].endsWith("reset-tables.ts") || process.argv[1].endsWith("reset-tables.js");
-};
-
-if (isDirectExecution()) {
-	main().catch((err) => {
+if (require.main === module) {
+	void main().catch((err) => {
 		console.error("Fatal Reset Error:", err instanceof Error ? err.message : err);
 		process.exit(1);
 	});

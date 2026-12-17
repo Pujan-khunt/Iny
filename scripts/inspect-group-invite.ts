@@ -1,167 +1,206 @@
-import postgres from "postgres";
+/**
+ * Operator CLI to inspect a WhatsApp group invite link/code or list participating groups
+ * using Iny's persisted Baileys session, printing the `FOOD_ANNOUNCEMENTS_GROUP_JID` value.
+ */
+
+import type { WASocket } from "@whiskeysockets/baileys";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { loadConfig } from "../src/config";
-import { PinoLoggerAdapter } from "../src/adapters/outbound/logger/PinoLoggerAdapter";
-import { PostgresBaileysSessionManager } from "../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
-import { BaileysPairingManager } from "../src/adapters/outbound/whatsapp/BaileysPairingManager";
-import { BaileysConnectionManager } from "../src/adapters/outbound/whatsapp/BaileysConnectionManager";
+import postgres from "postgres";
 import { applicationSchema } from "../src/adapters/outbound/databaseSchemas";
-import { LoggerPort } from "../src/core/ports/LoggerPort";
+import {
+	PinoLoggerAdapter,
+	type LogLevel,
+} from "../src/adapters/outbound/logger/PinoLoggerAdapter";
+import { BaileysConnectionManager } from "../src/adapters/outbound/whatsapp/BaileysConnectionManager";
+import { BaileysPairingManager } from "../src/adapters/outbound/whatsapp/BaileysPairingManager";
+import { PostgresBaileysSessionManager } from "../src/adapters/outbound/whatsapp/PostgresBaileysSessionManager";
+import { suppressLibsignalLogs } from "../src/adapters/outbound/whatsapp/suppressLibsignalLogs";
 
-// ============================================================================
-// 1. CONFIGURATION: You can either hardcode the invite link/code here or
-// pass it as an argument: npx tsx --env-file=.env scripts/inspect-group-invite.ts <INVITE_LINK_OR_CODE>
-// Example: 'https://chat.whatsapp.com/AbCdEf12345' OR 'AbCdEf12345'
-// ============================================================================
-const HARDCODED_INVITE_CODE_OR_URL = "FdiFgux6RXaAAiT27KziX0";
+const DB_POOL_MAX = 2;
+const DB_IDLE_TIMEOUT_SECONDS = 10;
+const DB_CONNECT_TIMEOUT_SECONDS = 10;
+const DB_SHUTDOWN_TIMEOUT_SECONDS = 5;
+const WHATSAPP_SESSION_ID = "default";
+const SEPARATOR = "=".repeat(60);
+const VALID_LOG_LEVELS: ReadonlySet<string> = new Set(["debug", "info", "warn", "error", "fatal"]);
 
-async function main(): Promise<void> {
-	// Allow running even if FOOD_ANNOUNCEMENTS_GROUP_JID is not yet configured
-	const config = loadConfig({
-		FOOD_ANNOUNCEMENTS_GROUP_JID: "placeholder@g.us",
-		...process.env,
-	});
+function readRequiredEnv(name: string): string {
+	const value = process.env[name]?.trim();
+	if (!value) {
+		throw new Error(`${name} is required.`);
+	}
+	return value;
+}
 
-	const baseLogger = new PinoLoggerAdapter(config.LOG_LEVEL);
+function resolveDatabaseUrl(): string {
+	const databaseUrl = readRequiredEnv("DATABASE_URL");
+	if (!databaseUrl.startsWith("postgres://") && !databaseUrl.startsWith("postgresql://")) {
+		throw new Error("DATABASE_URL must be a valid PostgreSQL connection URI.");
+	}
+	return databaseUrl;
+}
 
-	// Custom logger to format the pairing code clearly in ANSI color if needed
-	const pairingLogger: LoggerPort = {
-		debug: (msg, ctx) => baseLogger.debug(msg, ctx),
-		info: (msg, context) => {
-			baseLogger.info(msg, context);
-			if (context && typeof context === "object" && "pairingCode" in context) {
-				const code = (context as { pairingCode: string }).pairingCode;
-				console.log("\n" + "=".repeat(60));
-				console.log("\x1b[1;32m👉 WHATSAPP PAIRING CODE:\x1b[0m \x1b[1;33m" + code + "\x1b[0m");
-				console.log("=".repeat(60));
-				console.log("1. Open WhatsApp on your phone (" + config.BOT_PHONE_NUMBER + ")");
-				console.log("2. Go to Settings > Linked Devices > Link a Device");
-				console.log('3. Tap "Link with phone number instead"');
-				console.log("4. Enter the 8-character code shown above");
-				console.log("=".repeat(60) + "\n");
-			}
-		},
-		warn: (msg, ctx) => baseLogger.warn(msg, ctx),
-		error: (msg, ctx) => baseLogger.error(msg, ctx),
-		fatal: (msg, ctx) => baseLogger.fatal(msg, ctx),
-		child: () => pairingLogger,
-	};
+function resolveLogLevel(): LogLevel {
+	const raw = process.env.LOG_LEVEL?.trim().toLowerCase();
+	if (raw !== undefined && VALID_LOG_LEVELS.has(raw)) {
+		return raw as LogLevel;
+	}
+	return "info";
+}
 
-	const sqlClient = postgres(config.DATABASE_URL, {
-		max: 2,
-		idle_timeout: 10,
-		connect_timeout: 10,
-	});
+function parseInviteCode(rawInput: string | undefined): string | null {
+	if (!rawInput) {
+		return null;
+	}
+	const cleaned = rawInput
+		.trim()
+		.replace(/^https?:\/\/chat\.whatsapp\.com\//i, "")
+		.replace(/[?#].*$/, "")
+		.replace(/^\/+|\/+$/g, "")
+		.trim();
+	return cleaned === "" ? null : cleaned;
+}
 
-	const db = drizzle(sqlClient, { schema: applicationSchema });
+async function listParticipatingGroups(sock: WASocket): Promise<void> {
+	console.log("\nFetching all participating groups for this account...\n");
+	const groups = await sock.groupFetchAllParticipating();
+	const entries = Object.entries(groups);
 
-	const sessionManager = new PostgresBaileysSessionManager(db, baseLogger, "default");
-	const pairingManager = new BaileysPairingManager(pairingLogger);
-	const connectionManager = new BaileysConnectionManager(
-		baseLogger,
-		pairingManager,
-		sessionManager,
-	);
-
-	console.log("\n🚀 Initializing WhatsApp session...");
-	const session = await sessionManager.initSession();
-
-	let resolved = false;
-
-	async function cleanup(): Promise<void> {
-		try {
-			connectionManager.disconnect();
-		} catch {
-			// ignore
-		}
-		try {
-			await sqlClient.end({ timeout: 2 });
-		} catch {
-			// ignore
+	if (entries.length === 0) {
+		console.log("No groups found for this WhatsApp account.");
+	} else {
+		console.log(SEPARATOR);
+		console.log("PARTICIPATING GROUPS FOUND:");
+		console.log(SEPARATOR);
+		for (const [jid, group] of entries) {
+			console.log(`Title: ${group.subject}`);
+			console.log(`JID:   ${jid}`);
+			console.log("-".repeat(60));
 		}
 	}
 
-	connectionManager.subscribe("connection.update", async (update) => {
-		if (update.connection === "open" && !resolved) {
-			resolved = true;
-			console.log("\n✅ WhatsApp connection established!");
+	console.log("\nTo query a specific group by invite link, run:");
+	console.log('npx tsx --env-file=.env scripts/inspect-group-invite.ts "<INVITE_LINK_OR_CODE>"\n');
+}
 
+async function inspectInviteCode(sock: WASocket, inviteCode: string): Promise<void> {
+	console.log(`\nFetching group metadata for invite code: "${inviteCode}"...`);
+	const info = await sock.groupGetInviteInfo(inviteCode);
+	const groupJid = info.id.endsWith("@g.us") ? info.id : `${info.id}@g.us`;
+
+	console.log(`\n${SEPARATOR}`);
+	console.log("GROUP DETAILS RETRIEVED SUCCESSFULLY");
+	console.log(SEPARATOR);
+	console.log(`Group Name:   ${info.subject}`);
+	console.log(`Group JID:    ${groupJid}`);
+	if (info.size) console.log(`Members:      ${info.size}`);
+	if (info.owner) console.log(`Owner:        ${info.owner}`);
+	if (info.desc) console.log(`Description:  ${info.desc}`);
+	console.log(SEPARATOR);
+	console.log("\nUpdate your .env file with this JID:");
+	console.log(`FOOD_ANNOUNCEMENTS_GROUP_JID=${groupJid}\n`);
+}
+
+async function main(): Promise<void> {
+	const databaseUrl = resolveDatabaseUrl();
+	const botPhoneNumber = readRequiredEnv("BOT_PHONE_NUMBER");
+	const inviteCode = parseInviteCode(process.argv[2]);
+
+	suppressLibsignalLogs();
+	const logger = new PinoLoggerAdapter(resolveLogLevel());
+
+	const sqlClient = postgres(databaseUrl, {
+		max: DB_POOL_MAX,
+		idle_timeout: DB_IDLE_TIMEOUT_SECONDS,
+		connect_timeout: DB_CONNECT_TIMEOUT_SECONDS,
+	});
+	const db = drizzle(sqlClient, { schema: applicationSchema });
+
+	const sessionManager = new PostgresBaileysSessionManager(db, logger, WHATSAPP_SESSION_ID);
+	const pairingManager = new BaileysPairingManager(logger);
+	const connectionManager = new BaileysConnectionManager(logger, pairingManager, sessionManager);
+
+	const shutdownController = new AbortController();
+	let cleanupPromise: Promise<void> | null = null;
+
+	const detachSignalHandlers = (): void => {
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
+	};
+
+	const cleanup = (): Promise<void> => {
+		if (cleanupPromise !== null) {
+			return cleanupPromise;
+		}
+		cleanupPromise = (async () => {
+			detachSignalHandlers();
+			shutdownController.abort();
+			try {
+				connectionManager.disconnect();
+			} catch {
+				// Ignore disconnect errors during teardown.
+			}
+			try {
+				await sqlClient.end({ timeout: DB_SHUTDOWN_TIMEOUT_SECONDS });
+			} catch {
+				// Ignore DB pool close errors during teardown.
+			}
+		})();
+		return cleanupPromise;
+	};
+
+	const onSignal = (): void => {
+		void cleanup().finally(() => {
+			process.exit(0);
+		});
+	};
+
+	process.on("SIGINT", onSignal);
+	process.on("SIGTERM", onSignal);
+
+	console.log("\nInitializing WhatsApp session...");
+	const session = await sessionManager.initSession();
+
+	let handled = false;
+	connectionManager.subscribe("connection.update", async (update) => {
+		if (update.connection !== "open" || handled) {
+			return;
+		}
+		handled = true;
+		console.log("\nWhatsApp connection established!");
+
+		let exitCode = 0;
+		try {
 			const sock = connectionManager.getSocket();
 			if (!sock) {
-				console.error("❌ Active socket not found.");
-				await cleanup();
-				process.exit(1);
+				throw new Error("Active socket not found.");
 			}
 
-			// Resolve the invite code from CLI argument or hardcoded constant
-			const rawInput = (process.argv[2] || HARDCODED_INVITE_CODE_OR_URL).trim();
-			const inviteCode = rawInput.replace(/^https?:\/\/chat\.whatsapp\.com\//i, "").trim();
-
-			if (!inviteCode || inviteCode === "PASTE_YOUR_INVITE_CODE_OR_URL_HERE") {
-				console.log(
-					"\n⚠️ No invite code provided. Fetching all participating groups for this account...\n",
-				);
-
-				try {
-					const groups = await sock.groupFetchAllParticipating();
-					const entries = Object.entries(groups);
-					if (entries.length === 0) {
-						console.log("No groups found for this WhatsApp account.");
-					} else {
-						console.log("=".repeat(60));
-						console.log("📋 PARTICIPATING GROUPS FOUND:");
-						console.log("=".repeat(60));
-						for (const [jid, group] of entries) {
-							console.log(`Title: ${group.subject}`);
-							console.log(`JID:   ${jid}`);
-							console.log("-".repeat(60));
-						}
-					}
-				} catch (fetchErr) {
-					console.error("Failed to query participating groups:", fetchErr);
-				}
-
-				console.log("\n👉 To query a specific group by invite link, run:");
-				console.log(
-					'npx tsx --env-file=.env scripts/inspect-group-invite.ts "<INVITE_LINK_OR_CODE>"\n',
-				);
-				await cleanup();
-				process.exit(0);
+			if (inviteCode === null) {
+				await listParticipatingGroups(sock);
+			} else {
+				await inspectInviteCode(sock, inviteCode);
 			}
-
-			console.log(`\n🔍 Fetching group metadata for invite code: "${inviteCode}"...`);
-			try {
-				const info = await sock.groupGetInviteInfo(inviteCode);
-				const groupJid = info.id.endsWith("@g.us") ? info.id : `${info.id}@g.us`;
-
-				console.log("\n" + "=".repeat(60));
-				console.log("🎯 GROUP DETAILS RETRIEVED SUCCESSFULLY");
-				console.log("=".repeat(60));
-				console.log(`Group Name:   ${info.subject}`);
-				console.log(`Group JID:    ${groupJid}`);
-				if (info.size) console.log(`Members:      ${info.size}`);
-				if (info.owner) console.log(`Owner:        ${info.owner}`);
-				if (info.desc) console.log(`Description:  ${info.desc}`);
-				console.log("=".repeat(60));
-				console.log("\n👉 Update your .env file with this JID:");
-				console.log(`\x1b[1;32mFOOD_ANNOUNCEMENTS_GROUP_JID=${groupJid}\x1b[0m\n`);
-			} catch (err: any) {
-				console.error("\n❌ Failed to query invite code. Error details:", err?.message ?? err);
-				console.log("Tip: Check if the invite code/link is valid, active, and not revoked.");
-			} finally {
-				await cleanup();
-				process.exit(0);
-			}
+		} catch (error) {
+			exitCode = 1;
+			const message = error instanceof Error ? error.message : String(error);
+			console.error("\nFailed to inspect WhatsApp group:", message);
+		} finally {
+			await cleanup();
+			process.exit(exitCode);
 		}
 	});
 
 	await connectionManager.start({
 		session,
-		botPhoneNumber: config.BOT_PHONE_NUMBER,
+		botPhoneNumber,
+		signal: shutdownController.signal,
 	});
 }
 
-main().catch((err) => {
-	console.error("Fatal script error:", err);
-	process.exit(1);
-});
+if (require.main === module) {
+	void main().catch((err) => {
+		console.error("Fatal script error:", err instanceof Error ? err.message : err);
+		process.exit(1);
+	});
+}

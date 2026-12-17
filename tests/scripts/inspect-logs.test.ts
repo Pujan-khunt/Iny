@@ -1,47 +1,49 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	parseDurationMs,
-	parseSinceOption,
-	parseCliArgs,
-	parseLogLine,
 	filterLogEntries,
 	formatLogEntry,
+	parseCliArgs,
+	parseDurationMs,
+	parseLogLine,
+	parseSinceOption,
 	runInspectLogs,
+	type InspectLogsOptions,
 } from "../../scripts/inspect-logs";
 
 describe("inspect-logs helpers", () => {
 	describe("parseDurationMs", () => {
-		it("parses valid relative duration strings into milliseconds", () => {
-			expect(parseDurationMs("30s")).toBe(30_000);
-			expect(parseDurationMs("5m")).toBe(300_000);
-			expect(parseDurationMs("2h")).toBe(7_200_000);
-			expect(parseDurationMs("3d")).toBe(259_200_000);
-		});
+		const cases: ReadonlyArray<readonly [string, number | null]> = [
+			["30s", 30_000],
+			["5m", 300_000],
+			["2h", 7_200_000],
+			["3d", 259_200_000],
+			["invalid", null],
+			["", null],
+			["-5m", null],
+		];
 
-		it("returns null for invalid duration strings", () => {
-			expect(parseDurationMs("invalid")).toBeNull();
-			expect(parseDurationMs("")).toBeNull();
-			expect(parseDurationMs("-5m")).toBeNull();
+		it.each(cases)("parses %j -> %j", (input, expected) => {
+			expect(parseDurationMs(input)).toBe(expected);
 		});
 	});
 
 	describe("parseSinceOption", () => {
-		it("parses relative durations against base timestamp", () => {
-			const now = 1730810000000;
-			expect(parseSinceOption("5m", now)).toBe(now - 300_000);
-			expect(parseSinceOption("1h", now)).toBe(now - 3_600_000);
-		});
+		const baseNow = 1730810000000;
+		const iso = "2026-11-05T12:00:00.000Z";
 
-		it("parses ISO-8601 timestamps into epoch milliseconds", () => {
-			const iso = "2026-11-05T12:00:00.000Z";
-			expect(parseSinceOption(iso)).toBe(Date.parse(iso));
-		});
+		const cases: ReadonlyArray<readonly [string, number | null]> = [
+			["5m", baseNow - 300_000],
+			["1h", baseNow - 3_600_000],
+			[iso, Date.parse(iso)],
+			["not-a-date", null],
+			["", null],
+		];
 
-		it("returns null for invalid since specifications", () => {
-			expect(parseSinceOption("not-a-date")).toBeNull();
-			expect(parseSinceOption("")).toBeNull();
+		it.each(cases)("parses %j -> %j", (input, expected) => {
+			expect(parseSinceOption(input, baseNow)).toBe(expected);
 		});
 	});
 
@@ -51,16 +53,40 @@ describe("inspect-logs helpers", () => {
 			expect(opts.tail).toBe(30);
 		});
 
-		it("parses custom tail, dir, and since arguments", () => {
-			const opts = parseCliArgs(["-n", "50", "-d", "custom-logs", "--since", "15m"]);
+		it("parses custom tail, dir, since, and boolean flags", () => {
+			const opts = parseCliArgs([
+				"-n",
+				"50",
+				"-d",
+				"custom-logs",
+				"--since",
+				"15m",
+				"-e",
+				"-w",
+				"-r",
+				"--list",
+			]);
 			expect(opts.tail).toBe(50);
 			expect(opts.dir).toBe("custom-logs");
 			expect(opts.since).toBe("15m");
+			expect(opts.errorsOnly).toBe(true);
+			expect(opts.follow).toBe(true);
+			expect(opts.raw).toBe(true);
+			expect(opts.list).toBe(true);
 		});
 
 		it("allows tail of 0 to mean unbounded", () => {
 			const opts = parseCliArgs(["-n", "0"]);
 			expect(opts.tail).toBe(0);
+		});
+
+		it.each([
+			["invalid tail string", ["-n", "abc"], /Invalid --tail/i],
+			["negative tail", ["--tail=-1"], /Invalid --tail/i],
+			["unknown flag", ["--unknown-flag"], Error],
+			["missing flag value", ["-n"], Error],
+		])("rejects %s", (_label, argv, pattern) => {
+			expect(() => parseCliArgs(argv)).toThrow(pattern);
 		});
 	});
 
@@ -73,10 +99,15 @@ describe("inspect-logs helpers", () => {
 			expect(parsed?.level).toBe(30);
 		});
 
-		it("returns null for corrupted or partial JSON lines without throwing", () => {
-			expect(parseLogLine('{"level":30,"time":1730810000000,"msg":"serv')).toBeNull();
-			expect(parseLogLine("")).toBeNull();
-			expect(parseLogLine("random text")).toBeNull();
+		it.each([
+			'{"level":30,"time":1730810000000,"msg":"serv',
+			"",
+			"   ",
+			"random text",
+			"[]",
+			'"just a string"',
+		])("returns null for non-object or malformed line: %j", (line) => {
+			expect(parseLogLine(line)).toBeNull();
 		});
 	});
 
@@ -125,6 +156,18 @@ describe("inspect-logs helpers", () => {
 			expect(result[0].msg).toBe("slow query warning");
 			expect(result[1].msg).toBe("db connection failed");
 		});
+
+		it("throws a clear error on invalid log level", () => {
+			expect(() => filterLogEntries(baseEntries, { level: "verbose" })).toThrow(
+				/Invalid log level/i,
+			);
+		});
+
+		it("throws a clear error on invalid grep regex", () => {
+			expect(() => filterLogEntries(baseEntries, { grep: "[unclosed" })).toThrow(
+				/Invalid grep pattern/i,
+			);
+		});
 	});
 
 	describe("formatLogEntry", () => {
@@ -162,17 +205,16 @@ describe("inspect-logs helpers", () => {
 	});
 
 	describe("runInspectLogs", () => {
-		const testDir = path.join(process.cwd(), "tmp-test-inspect");
-		const testLog = path.join(testDir, "app-2026-11-05T10-00-00.log");
+		let testDir: string;
+		let testLog: string;
 
 		beforeEach(() => {
-			fs.mkdirSync(testDir, { recursive: true });
+			testDir = fs.mkdtempSync(path.join(os.tmpdir(), "iny-inspect-logs-"));
+			testLog = path.join(testDir, "app-2026-11-05T10-00-00.log");
 		});
 
 		afterEach(() => {
-			if (fs.existsSync(testDir)) {
-				fs.rmSync(testDir, { recursive: true, force: true });
-			}
+			fs.rmSync(testDir, { recursive: true, force: true });
 			vi.restoreAllMocks();
 		});
 
@@ -203,6 +245,55 @@ describe("inspect-logs helpers", () => {
 			await runInspectLogs({ dir: testDir });
 
 			expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("custom dir entry"));
+		});
+
+		it("prints raw JSON lines when raw option is true", async () => {
+			const rawLine = '{"level":30,"time":1730810000000,"msg":"raw entry"}';
+			fs.writeFileSync(testLog, rawLine, "utf-8");
+
+			const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+			await runInspectLogs({ file: testLog, raw: true });
+
+			expect(logSpy).toHaveBeenCalledWith(rawLine);
+		});
+
+		it("lists session log files sorted descending and skips non-log entries", async () => {
+			fs.writeFileSync(path.join(testDir, "app-2026-11-04T10-00-00.log"), "", "utf-8");
+			fs.writeFileSync(path.join(testDir, "app-2026-11-05T10-00-00.log"), "", "utf-8");
+			fs.writeFileSync(path.join(testDir, "notes.txt"), "", "utf-8");
+			fs.mkdirSync(path.join(testDir, "app-subdir.log"));
+
+			const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+			await runInspectLogs({ dir: testDir, list: true });
+
+			const output = logSpy.mock.calls.map((c) => String(c[0]));
+			expect(output[0]).toContain("(2)");
+			expect(output[1]).toContain("app-2026-11-05T10-00-00.log");
+			expect(output[2]).toContain("app-2026-11-04T10-00-00.log");
+			expect(output.join("\n")).not.toContain("notes.txt");
+			expect(output.join("\n")).not.toContain("app-subdir.log");
+		});
+
+		it("logs a not-found message when no log file exists", async () => {
+			const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+			await runInspectLogs({ file: path.join(testDir, "missing.log") });
+
+			expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Log file not found"));
+		});
+
+		it("throws a clear error on invalid --since and does not mutate caller options", async () => {
+			fs.writeFileSync(testLog, '{"level":30,"time":1730810000000,"msg":"ok"}', "utf-8");
+			await expect(runInspectLogs({ file: testLog, since: "bogus" })).rejects.toThrow(
+				/Invalid --since/i,
+			);
+
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			const options: InspectLogsOptions = { file: testLog, since: "5m" };
+			await runInspectLogs(options);
+			expect(options.sinceTimeMs).toBeUndefined();
 		});
 	});
 });
