@@ -1,88 +1,84 @@
-import { TestClientSocketManager } from "../socket/TestClientSocketManager";
-import { TestMessageSender } from "../messaging/TestMessageSender";
-import { TestMessageAwaiter } from "../messaging/TestMessageAwaiter";
-import { RecentMessagesBuffer } from "../messaging/RecentMessagesBuffer";
-import { TestClientConfigValues } from "../config/TestClientConfig";
-
 /**
- * Executes domain tool requests and formats responses according to spec contracts.
+ * Orchestrates the five domain-locked WhatsApp test client MCP tool operations
+ * across `TestClientSocketManager`, `TestMessageSender`, `TestMessageAwaiter`, and `RecentMessagesBuffer`.
  */
+
+import type { TestClientConfig } from "../config/TestClientConfig";
+import { RecentMessagesBuffer } from "../messaging/RecentMessagesBuffer";
+import { TestMessageAwaiter, type EvidenceEnvelope } from "../messaging/TestMessageAwaiter";
+import { TestMessageSender, type PostAnnouncementResult } from "../messaging/TestMessageSender";
+import type { ConnectionStatus, TestClientSocketManager } from "../socket/TestClientSocketManager";
+
+export interface RecentMessageItem {
+	readonly messageId: string;
+	readonly timestamp: string;
+	readonly text: string;
+	readonly hasMedia: boolean;
+}
+
+export interface RecentMessagesEnvelope {
+	readonly target: "bot" | "group";
+	readonly targetJid: string;
+	readonly count: number;
+	readonly messages: readonly RecentMessageItem[];
+}
+
+export interface DrainInboxResult {
+	readonly success: true;
+	readonly drainedCount: number;
+	readonly timestamp: string;
+}
+
+/** Executes domain-locked test client operations invoked by MCP tool handlers. */
 export class ToolExecutor {
 	constructor(
 		private readonly socketManager: TestClientSocketManager,
 		private readonly sender: TestMessageSender,
 		private readonly awaiter: TestMessageAwaiter,
 		private readonly buffer: RecentMessagesBuffer,
-		private readonly config: TestClientConfigValues,
+		private readonly config: TestClientConfig,
 	) {}
 
-	private readonly dispatchMap: Record<
-		string,
-		(args: Record<string, unknown>) => Promise<unknown> | unknown
-	> = {
-		chat_with_bot: (args) =>
-			this.executeChatWithBot({
-				message: String(args.message || ""),
-				timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
-			}),
-		post_announcement_to_group: (args) =>
-			this.executePostAnnouncement({
-				text: typeof args.text === "string" ? args.text : undefined,
-				mediaPath: typeof args.mediaPath === "string" ? args.mediaPath : undefined,
-			}),
-		get_recent_messages: (args) =>
-			this.executeGetRecentMessages({
-				target: args.target === "group" ? "group" : "bot",
-				limit: typeof args.limit === "number" ? args.limit : undefined,
-			}),
-		get_connection_status: () => this.executeGetConnectionStatus(),
-		drain_inbox: () => this.executeDrainInbox(),
-	};
-
-	/**
-	 * Dispatches tool execution by name.
-	 *
-	 * @param name MCP tool identifier.
-	 * @param args Tool input arguments.
-	 * @returns Resulting JSON-serializable output payload.
-	 */
-	public async execute(name: string, args: Record<string, unknown>): Promise<unknown> {
-		const handler = this.dispatchMap[name];
-		if (!handler) throw new Error(`UNKNOWN_TOOL: ${name}`);
-		return handler(args);
-	}
-
-	/**
-	 * Sends direct message to bot and awaits response.
-	 */
-	public async executeChatWithBot(args: { message: string; timeoutMs?: number }): Promise<unknown> {
-		this.buffer.drain();
+	/** Clears prior bot replies, sends a direct message to `botJid`, and awaits the bot response. */
+	public async executeChatWithBot(args: {
+		message: string;
+		timeoutMs?: number;
+	}): Promise<EvidenceEnvelope> {
+		// Scope the drain to botJid so buffered testGroupJid announcements remain intact.
+		this.buffer.drain(this.config.botJid);
 		return this.awaiter.awaitReply(
 			{ sentMessageId: "", sentTimestamp: new Date(), timeoutMs: args.timeoutMs },
 			() => this.sender.sendDirectMessage(args.message),
 		);
 	}
 
-	/**
-	 * Posts broadcast announcement or media attachment to test group.
-	 */
+	/** Broadcasts a text announcement or media attachment to `testGroupJid`. */
 	public async executePostAnnouncement(args: {
 		text?: string;
 		mediaPath?: string;
-	}): Promise<unknown> {
+	}): Promise<PostAnnouncementResult> {
 		return this.sender.postGroupAnnouncement({
 			text: args.text,
 			mediaPath: args.mediaPath,
 		});
 	}
 
-	/**
-	 * Retrieves recent incoming messages from bot or test group.
-	 */
-	public executeGetRecentMessages(args: { target?: "bot" | "group"; limit?: number }): unknown {
-		const isGroup = args.target === "group";
-		const jid = isGroup ? this.config.testGroupJid : this.config.botJid;
-		const capacity = 50;
+	/** Retrieves recent incoming messages from `botJid` or `testGroupJid` up to buffer capacity. */
+	public executeGetRecentMessages(args: {
+		target?: "bot" | "group";
+		limit?: number;
+	}): RecentMessagesEnvelope {
+		let target: "bot" | "group" = "bot";
+		let jid = this.config.botJid;
+		if (args.target === "group") {
+			if (this.config.testGroupJid === null) {
+				throw new Error("MISSING_CONFIG: INY_TEST_GROUP_JID is not configured");
+			}
+			target = "group";
+			jid = this.config.testGroupJid;
+		}
+
+		const capacity = this.buffer.maxCapacity;
 		const limit =
 			typeof args.limit === "number" ? Math.min(Math.max(args.limit, 1), capacity) : capacity;
 		const rawMessages = this.buffer.getMessages(jid, limit);
@@ -91,27 +87,22 @@ export class ToolExecutor {
 			timestamp: m.timestamp,
 			text: m.text,
 			hasMedia: m.hasMedia,
-			reaction: m.reaction,
 		}));
 		return {
-			target: isGroup ? "group" : "bot",
+			target,
 			targetJid: jid,
 			count: messages.length,
 			messages,
 		};
 	}
 
-	/**
-	 * Returns current connection and operational status metadata.
-	 */
-	public executeGetConnectionStatus(): unknown {
+	/** Returns current WhatsApp socket connectivity and target configuration metadata. */
+	public executeGetConnectionStatus(): ConnectionStatus {
 		return this.socketManager.getStatus();
 	}
 
-	/**
-	 * Clears buffered incoming messages.
-	 */
-	public executeDrainInbox(): unknown {
+	/** Clears all buffered incoming messages across both bot and group targets. */
+	public executeDrainInbox(): DrainInboxResult {
 		return {
 			success: true,
 			drainedCount: this.buffer.drain(),
