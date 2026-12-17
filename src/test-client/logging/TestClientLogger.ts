@@ -1,26 +1,21 @@
-import fs from "fs";
-import path from "path";
-import pino, { Logger } from "pino";
-
 /**
- * Creates and configures a dedicated Pino file logger for the test client subsystem.
- *
- * All logs are written strictly to the specified file path to prevent
- * contamination of standard output (stdio) used by MCP JSON-RPC transports.
- *
- * @param logFilePath Absolute path to destination log file.
- * @param level Logging threshold level (defaults to "info").
- * @returns Configured synchronous Pino logger instance.
+ * File-only synchronous Pino logger factory for the WhatsApp test-client subsystem.
+ * Routes all log output strictly to disk so MCP JSON-RPC framing over stdout is never corrupted.
  */
-export function createTestClientLogger(logFilePath: string, level: string = "info"): Logger {
-	const dir = path.dirname(logFilePath);
-	if (!fs.existsSync(dir)) {
-		fs.mkdirSync(dir, { recursive: true });
-	}
 
+import pino, { type Logger } from "pino";
+import type { TestClientLogLevel } from "../config/TestClientConfig";
+
+/** Creates a synchronous file-backed Pino logger, creating missing parent directories automatically. */
+export function createTestClientLogger(
+	logFilePath: string,
+	level: TestClientLogLevel = "info",
+): Logger {
+	// `sync: true` guarantees entries flush to disk before abrupt MCP host teardown or process exit.
 	const destination = pino.destination({
 		dest: logFilePath,
 		sync: true,
+		mkdir: true,
 	});
 
 	return pino(

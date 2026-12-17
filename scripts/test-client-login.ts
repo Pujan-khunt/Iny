@@ -1,7 +1,7 @@
 /**
  * Interactive CLI to pair the WhatsApp test-client account (`npm run test-client:login`).
  * Requests a phone-number pairing code via Baileys and persists multi-file credentials
- * into `TestClientConfig.load().authDir` for non-interactive MCP runs.
+ * into `resolveTestClientAuthDir()` for non-interactive MCP runs.
  */
 
 import readline from "node:readline/promises";
@@ -15,10 +15,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { suppressLibsignalLogs } from "../src/adapters/outbound/whatsapp/suppressLibsignalLogs";
-import {
-	TestClientConfig,
-	type TestClientConfigValues,
-} from "../src/test-client/config/TestClientConfig";
+import { resolveTestClientAuthDir } from "../src/test-client/config/TestClientConfig";
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RESTART_RECONNECT_DELAY_MS = 500;
@@ -67,7 +64,7 @@ async function resolvePhoneNumber(): Promise<string> {
 
 function scheduleReconnect(
 	runtime: PairingRuntime,
-	config: TestClientConfigValues,
+	authDir: string,
 	phoneNumber: string,
 	nextAttempt: number,
 	delayMs: number,
@@ -83,7 +80,7 @@ function scheduleReconnect(
 		if (runtime.isShuttingDown) {
 			return;
 		}
-		void startPairingSocket(runtime, config, phoneNumber, nextAttempt).catch((err: unknown) => {
+		void startPairingSocket(runtime, authDir, phoneNumber, nextAttempt).catch((err: unknown) => {
 			console.error("Reconnect failed:", err instanceof Error ? err.message : String(err));
 			runtime.cleanup();
 			process.exit(1);
@@ -96,7 +93,7 @@ async function handlePairingUpdate(
 	sock: WASocket,
 	saveCreds: () => Promise<void>,
 	runtime: PairingRuntime,
-	config: TestClientConfigValues,
+	authDir: string,
 	phoneNumber: string,
 	pairingState: { requested: boolean },
 	retryAttempt: number,
@@ -125,7 +122,7 @@ async function handlePairingUpdate(
 	if (connection === "open") {
 		runtime.isShuttingDown = true;
 		await saveCreds();
-		console.log(`\n✅ Authenticated successfully! Credentials stored in ${config.authDir}`);
+		console.log(`\n✅ Authenticated successfully! Credentials stored in ${authDir}`);
 		runtime.cleanup();
 		process.exit(0);
 	}
@@ -136,14 +133,14 @@ async function handlePairingUpdate(
 			lastDisconnect?.error instanceof Error ? lastDisconnect.error.message : "unknown";
 
 		if (statusCode === DisconnectReason.loggedOut) {
-			console.error(`Device logged out (401). Clear ${config.authDir} and re-run login.`);
+			console.error(`Device logged out (401). Clear ${authDir} and re-run login.`);
 			runtime.cleanup();
 			process.exit(1);
 		}
 
 		if (statusCode === DisconnectReason.restartRequired) {
 			console.log("WhatsApp requested restart (515) after pairing, reconnecting...");
-			scheduleReconnect(runtime, config, phoneNumber, 0, RESTART_RECONNECT_DELAY_MS);
+			scheduleReconnect(runtime, authDir, phoneNumber, 0, RESTART_RECONNECT_DELAY_MS);
 			return;
 		}
 
@@ -158,13 +155,13 @@ async function handlePairingUpdate(
 		console.log(
 			`Connection closed (status=${statusCode ?? "unknown"}, reason=${reason}), reconnecting (attempt ${retryAttempt + 1}/${MAX_RECONNECT_ATTEMPTS})...`,
 		);
-		scheduleReconnect(runtime, config, phoneNumber, retryAttempt + 1, ERROR_RECONNECT_DELAY_MS);
+		scheduleReconnect(runtime, authDir, phoneNumber, retryAttempt + 1, ERROR_RECONNECT_DELAY_MS);
 	}
 }
 
 async function startPairingSocket(
 	runtime: PairingRuntime,
-	config: TestClientConfigValues,
+	authDir: string,
 	phoneNumber: string,
 	retryAttempt = 0,
 ): Promise<void> {
@@ -172,7 +169,7 @@ async function startPairingSocket(
 		return;
 	}
 
-	const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+	const { state, saveCreds } = await useMultiFileAuthState(authDir);
 	const { version, isLatest, error } = await fetchLatestWaWebVersion();
 	if (runtime.isShuttingDown) {
 		return;
@@ -201,7 +198,7 @@ async function startPairingSocket(
 				sock,
 				saveCreds,
 				runtime,
-				config,
+				authDir,
 				phoneNumber,
 				pairingState,
 				retryAttempt,
@@ -212,11 +209,11 @@ async function startPairingSocket(
 
 async function login(): Promise<void> {
 	suppressLibsignalLogs();
-	const config = TestClientConfig.load();
+	const authDir = resolveTestClientAuthDir();
 	console.log("Starting WhatsApp test client authentication...");
-	console.log(`Credentials directory: ${config.authDir}`);
+	console.log(`Credentials directory: ${authDir}`);
 
-	const initialAuth = await useMultiFileAuthState(config.authDir);
+	const initialAuth = await useMultiFileAuthState(authDir);
 	let phoneNumber = "";
 
 	if (initialAuth.state.creds.registered) {
@@ -253,7 +250,7 @@ async function login(): Promise<void> {
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
 
-	await startPairingSocket(runtime, config, phoneNumber);
+	await startPairingSocket(runtime, authDir, phoneNumber);
 }
 
 if (require.main === module) {
