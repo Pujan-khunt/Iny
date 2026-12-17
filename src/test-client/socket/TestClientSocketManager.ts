@@ -1,88 +1,189 @@
-import fs from "fs";
-import path from "path";
-import makeWASocket, {
-	useMultiFileAuthState,
-	DisconnectReason,
-	WASocket,
-	proto,
-	fetchLatestWaWebVersion,
-} from "@whiskeysockets/baileys";
-import { Logger } from "pino";
-import { Boom } from "@hapi/boom";
-import { TestClientConfigValues } from "../config/TestClientConfig";
-import { ConnectionStatus } from "./types";
-import { extractPhoneNumber } from "./phoneUtils";
-
 /**
- * Manages the Baileys WebSocket lifecycle, authentication, and reconnection for testing.
+ * Manages the Baileys WebSocket lifecycle for the WhatsApp test client: multi-file auth state,
+ * WA Web version negotiation, reconnect policy, clean teardown, status snapshots, and message fan-out.
  */
+
+import fs from "node:fs";
+import path from "node:path";
+import type { Boom } from "@hapi/boom";
+import makeWASocket, {
+	DisconnectReason,
+	fetchLatestWaWebVersion,
+	type proto,
+	useMultiFileAuthState,
+	type WASocket,
+} from "@whiskeysockets/baileys";
+import pino, { type Logger } from "pino";
+import { WhatsAppJid } from "../../adapters/common/whatsapp/WhatsAppJid";
+import type { TestClientConfig } from "../config/TestClientConfig";
+
+const INITIAL_RECONNECT_DELAY_MS = 1_000;
+const MAX_RECONNECT_DELAY_MS = 10_000;
+
+export interface ConnectionStatus {
+	readonly isConnected: boolean;
+	readonly phoneNumber?: string;
+	readonly targetBotJid: string;
+	readonly targetGroupJid: string | null;
+	readonly authDir: string;
+	readonly logFile: string;
+	readonly uptimeSeconds: number;
+}
+
+function resolvePhoneNumber(socket: WASocket | null, authDir: string): string | undefined {
+	const liveUserId = socket?.user?.id;
+	if (typeof liveUserId === "string") {
+		const livePhone = WhatsAppJid.toPhoneNumber(liveUserId);
+		if (livePhone !== null) {
+			return livePhone;
+		}
+	}
+
+	try {
+		const credsPath = path.join(authDir, "creds.json");
+		if (!fs.existsSync(credsPath)) {
+			return undefined;
+		}
+		const parsed = JSON.parse(fs.readFileSync(credsPath, "utf-8")) as {
+			me?: { id?: unknown };
+		};
+		if (typeof parsed.me?.id === "string") {
+			return WhatsAppJid.toPhoneNumber(parsed.me.id) ?? undefined;
+		}
+	} catch {
+		// Status snapshots must stay non-throwing even if creds.json is partially written or corrupt.
+	}
+
+	return undefined;
+}
+
+/** Coordinates Baileys socket lifecycle, reconnection, and incoming message distribution. */
 export class TestClientSocketManager {
 	private socket: WASocket | null = null;
-	private isConnected: boolean = false;
-	private reconnectAttempts: number = 0;
-	private readonly startTime: number = Date.now();
+	private isConnected = false;
+	private isShuttingDown = false;
+	private reconnectAttempts = 0;
+	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private readonly startTime = Date.now();
 	private readonly onMessageHandlers: Array<(msg: proto.IWebMessageInfo) => void> = [];
 
-	/**
-	 * Creates a new TestClientSocketManager.
-	 *
-	 * @param config Validated test client configuration.
-	 * @param logger Synchronous Pino logger instance for test client events.
-	 */
 	constructor(
-		private readonly config: TestClientConfigValues,
+		private readonly config: TestClientConfig,
 		private readonly logger: Logger,
 	) {}
 
-	/**
-	 * Checks if valid credentials exist on the host filesystem.
-	 *
-	 * @returns True if creds.json exists in authDir.
-	 */
+	/** Returns `true` when Baileys multi-file credentials exist in `authDir`. */
 	public hasCredentials(): boolean {
 		return fs.existsSync(path.join(this.config.authDir, "creds.json"));
 	}
 
-	/**
-	 * Registers an incoming message listener for socket updates.
-	 *
-	 * @param handler Callback invoked when a message is received.
-	 */
-	public onMessage(handler: (msg: proto.IWebMessageInfo) => void): void {
+	/** Subscribes a listener to incoming `messages.upsert` stanzas and returns an unsubscribe callback. */
+	public onMessage(handler: (msg: proto.IWebMessageInfo) => void): () => void {
 		this.onMessageHandlers.push(handler);
+		return () => {
+			const index = this.onMessageHandlers.indexOf(handler);
+			if (index !== -1) {
+				this.onMessageHandlers.splice(index, 1);
+			}
+		};
 	}
 
-	/**
-	 * Establishes a connection to WhatsApp using stored auth credentials.
-	 *
-	 * @returns Active Baileys WASocket instance.
-	 */
-	public async connect(): Promise<WASocket> {
-		if (this.socket && this.isConnected) return this.socket;
+	/** Negotiates WA Web version, opens a `WASocket`, and wires credential and event handlers. */
+	public async connect(): Promise<void> {
+		if (this.socket && this.isConnected) {
+			return;
+		}
+
+		this.isShuttingDown = false;
+		this.clearReconnectTimer();
 
 		const { state, saveCreds } = await useMultiFileAuthState(this.config.authDir);
+		if (this.isShuttingDown) {
+			return;
+		}
+
 		const { version, isLatest, error } = await fetchLatestWaWebVersion();
+		if (this.isShuttingDown) {
+			return;
+		}
 		if (!isLatest) {
 			this.logger.warn(
 				{ err: error instanceof Error ? error.message : String(error) },
 				"Could not fetch latest WhatsApp Web version; using bundled default",
 			);
 		}
-		this.socket = makeWASocket({
+
+		const sock = makeWASocket({
 			version,
 			auth: state,
-			logger: this.logger as unknown as Parameters<typeof makeWASocket>[0]["logger"],
+			// Silence Baileys' verbose internal logs; lifecycle transitions are logged explicitly via this.logger.
+			logger: pino({ level: "silent" }),
 		});
 
-		this.registerSocketEvents(saveCreds);
-		return this.socket;
+		const previousSocket = this.socket;
+		this.socket = sock;
+		this.isConnected = false;
+		previousSocket?.end(undefined);
+
+		this.registerSocketEvents(sock, saveCreds);
 	}
 
-	private registerSocketEvents(saveCreds: () => Promise<void>): void {
-		if (!this.socket) return;
+	/** Closes the active socket and cancels any pending reconnect timer. */
+	public disconnect(): void {
+		this.isShuttingDown = true;
+		this.isConnected = false;
+		this.clearReconnectTimer();
 
-		this.socket.ev.on("creds.update", saveCreds);
-		this.socket.ev.on("connection.update", (update) => {
+		if (this.socket !== null) {
+			const active = this.socket;
+			this.socket = null;
+			active.end(undefined);
+		}
+	}
+
+	/** Returns the active `WASocket` or throws a contextual error when unauthenticated or disconnected. */
+	public getSocket(): WASocket {
+		if (this.socket) {
+			return this.socket;
+		}
+		if (!this.hasCredentials()) {
+			throw new Error(
+				'UNAUTHENTICATED: No WhatsApp credentials found. Please run "npm run test-client:login" to pair the test client.',
+			);
+		}
+		throw new Error("SOCKET_NOT_INITIALIZED: Connect must be called first");
+	}
+
+	/** Returns a snapshot of connection state, identity, targets, and uptime. */
+	public getStatus(): ConnectionStatus {
+		return {
+			isConnected: this.isConnected,
+			phoneNumber: resolvePhoneNumber(this.socket, this.config.authDir),
+			targetBotJid: this.config.botJid,
+			targetGroupJid: this.config.testGroupJid,
+			authDir: this.config.authDir,
+			logFile: this.config.logFile,
+			uptimeSeconds: Math.floor((Date.now() - this.startTime) / 1000),
+		};
+	}
+
+	private registerSocketEvents(sock: WASocket, saveCreds: () => Promise<void>): void {
+		sock.ev.on("creds.update", () => {
+			if (this.socket !== sock) {
+				return;
+			}
+			void saveCreds().catch((err: unknown) => {
+				this.logger.error(
+					{ err: err instanceof Error ? err.message : String(err) },
+					"Failed to save WhatsApp test client credentials",
+				);
+			});
+		});
+
+		sock.ev.on("connection.update", (update) => {
+			if (this.socket !== sock) {
+				return;
+			}
 			const { connection, lastDisconnect } = update;
 			if (connection === "open") {
 				this.isConnected = true;
@@ -94,66 +195,88 @@ export class TestClientSocketManager {
 			}
 		});
 
-		this.socket.ev.on("messages.upsert", (upsert) => {
+		sock.ev.on("messages.upsert", (upsert) => {
+			if (this.socket !== sock) {
+				return;
+			}
 			for (const msg of upsert.messages) {
-				for (const handler of this.onMessageHandlers) handler(msg);
+				for (const handler of [...this.onMessageHandlers]) {
+					try {
+						handler(msg);
+					} catch (err: unknown) {
+						this.logger.error(
+							{ err: err instanceof Error ? err.message : String(err) },
+							"Message handler failed in TestClientSocketManager",
+						);
+					}
+				}
 			}
 		});
 	}
 
 	private handleDisconnect(lastDisconnect: { error?: Error; date?: Date } | undefined): void {
+		if (this.isShuttingDown) {
+			return;
+		}
+
 		const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
-		const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-		if (shouldReconnect) {
-			const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 10000);
-			this.reconnectAttempts += 1;
-			this.logger.warn(
-				{ statusCode, delay, attempt: this.reconnectAttempts },
-				"Test WhatsApp socket disconnected, scheduling reconnect",
-			);
-			setTimeout(() => {
-				this.connect().catch((err: unknown) => {
-					this.logger.error(
-						{ err: err instanceof Error ? err.message : String(err) },
-						"Automatic reconnect failed",
-					);
-				});
-			}, delay);
-		} else {
+
+		if (statusCode === DisconnectReason.loggedOut) {
+			this.socket = null;
 			this.logger.warn({ statusCode }, "Test WhatsApp logged out, manual re-login required");
+			return;
 		}
-	}
 
-	/**
-	 * Retrieves the active Baileys socket.
-	 *
-	 * @returns Connected WASocket instance.
-	 * @throws Error if unauthenticated or socket not yet initialized.
-	 */
-	public getSocket(): WASocket {
-		if (this.socket) return this.socket;
-		if (!this.hasCredentials()) {
-			throw new Error(
-				'UNAUTHENTICATED: No WhatsApp credentials found. Please run "npm run test-client:login" to pair the test client.',
+		if (statusCode === DisconnectReason.badSession) {
+			this.socket = null;
+			this.logger.error(
+				{ statusCode },
+				"Test WhatsApp session corrupted (badSession), manual re-login required",
 			);
+			return;
 		}
-		throw new Error("SOCKET_NOT_INITIALIZED: Connect must be called first");
+
+		if (statusCode === DisconnectReason.restartRequired) {
+			this.logger.info(
+				{ statusCode },
+				"WhatsApp requested restart (515), reconnecting immediately",
+			);
+			this.scheduleReconnect(0);
+			return;
+		}
+
+		const delayMs = Math.min(
+			INITIAL_RECONNECT_DELAY_MS * 2 ** this.reconnectAttempts,
+			MAX_RECONNECT_DELAY_MS,
+		);
+		this.reconnectAttempts += 1;
+		this.logger.warn(
+			{ statusCode, delayMs, attempt: this.reconnectAttempts },
+			"Test WhatsApp socket disconnected, scheduling reconnect",
+		);
+		this.scheduleReconnect(delayMs);
 	}
 
-	/**
-	 * Retrieves connection and operational status metadata.
-	 *
-	 * @returns Full ConnectionStatus record.
-	 */
-	public getStatus(): ConnectionStatus {
-		return {
-			isConnected: this.isConnected,
-			phoneNumber: extractPhoneNumber(this.socket, this.config.authDir),
-			targetBotJid: this.config.botJid,
-			targetGroupJid: this.config.testGroupJid,
-			authDir: this.config.authDir,
-			logFile: this.config.logFile,
-			uptimeSeconds: Math.floor((Date.now() - this.startTime) / 1000),
-		};
+	private scheduleReconnect(delayMs: number): void {
+		this.clearReconnectTimer();
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
+			if (this.isShuttingDown) {
+				return;
+			}
+			void this.connect().catch((err: unknown) => {
+				this.logger.error(
+					{ err: err instanceof Error ? err.message : String(err) },
+					"Automatic reconnect failed",
+				);
+			});
+		}, delayMs);
+	}
+
+	private clearReconnectTimer(): void {
+		if (this.reconnectTimer !== null) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
 	}
 }
