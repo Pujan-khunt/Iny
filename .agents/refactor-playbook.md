@@ -49,6 +49,7 @@ This living document captures the universal principles guiding our manual refact
 - **Make always-wired dependencies mandatory:** Don't mark a dependency optional (e.g., `LoggerPort` in `InMemoryToolRegistry`) if it's always provided; making it required eliminates defensive `?.` clutter.
 - **Resolve optional config fields to required internal fields with defaults:** Keep constructor config options optional for caller ergonomics, but assign concrete defaults in the constructor so internal class fields stay non-optional (e.g., `ttlMs: number` defaulted to `DEFAULT_TTL_MS`) and methods avoid unnecessary `undefined` branching.
 - **Canonicalize at the entry boundary once:** Normalize transport identifiers and enforce payload invariants (e.g., stripping WhatsApp device suffixes in `WhatsAppMessageNormalizer`, guaranteeing non-null `text` on `WhatsAppTextContent`) at the entry boundary so downstream adapters don't repeat defensive normalization or `??` fallbacks.
+- **Stage cache mutations after transaction commit:** When syncing or writing to both PostgreSQL and an in-memory cache (e.g., `PostgresPromptRegistryAdapter.syncFromDisk`), update the cache only after the database transaction commits so mid-batch rollbacks never leave stale entries in memory.
 
 ## 5. Readability, Naming & Documentation
 
@@ -75,6 +76,7 @@ This living document captures the universal principles guiding our manual refact
 - Focus unit tests strictly on our own custom parsing, validation predicates, cross-field rules, state transitions, and regression-prone edge cases so tests prove Iny behaves the way we understand it to behave.
 - **Cover every branch of our logic:** Ensure tests exercise every branch, line, and function we wrote (for example, both sides of an `||` condition). Treat coverage as a missing-branch detector in our own `src/` code, never as a reason to pad tests with built-in or empty-subclass checks.
 - **Use co-located table-driven tests (`it.each`) for repetitive cases:** When testing multiple input/output or rejection variations against the same behavior, define the test-case array directly above its `it.each(...)` call (instead of separating table and assertion) so data and assertions stay readable together.
+- **Keep test I/O isolated and deterministic:** Write filesystem test fixtures inside `os.tmpdir()` (cleaned up in `afterEach`) rather than `process.cwd()`, and synchronize async streams via explicit lifecycle hooks (such as `await logger.flush()`) instead of `setTimeout` sleeps.
 
 ## 7. Pre-Decided Scope & Comprehension Gate
 
