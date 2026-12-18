@@ -350,4 +350,27 @@ describe("IngestMessMessage", () => {
 			}),
 		);
 	});
+
+	it("aborts immediately without retrying when Pass 4 deterministic gate rejects on first attempt", async () => {
+		vi.mocked(mockPass4.validate).mockImplementationOnce(() => {
+			throw new Error("Date 2026-11-29 is outside [-7, +14] days of sentAt");
+		});
+
+		await createUseCase().execute(createJob({ attemptCount: 1 }));
+
+		expect(mockChildLogger.warn).toHaveBeenCalledWith(
+			"Pass 4 deterministic gate rejected payload; aborting without retry",
+			{ errorReason: "Date 2026-11-29 is outside [-7, +14] days of sentAt" },
+		);
+		expect(mockChildLogger.error).not.toHaveBeenCalled();
+		expect(mockRepository.recordOutcome).toHaveBeenCalledTimes(1);
+		expect(mockRepository.recordOutcome).toHaveBeenCalledWith(
+			expect.objectContaining({
+				kind: "failed",
+				messageId: "wamid-test-123",
+				terminalPhase: "gate",
+				errorReason: "Date 2026-11-29 is outside [-7, +14] days of sentAt",
+			}),
+		);
+	});
 });

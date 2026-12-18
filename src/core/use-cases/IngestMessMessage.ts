@@ -136,7 +136,24 @@ export class IngestMessMessage {
 			}
 
 			currentPhase = "gate";
-			const validated = this.pass4.validate(job.sentAt, extracted);
+			let validated: ValidatedPayload;
+			try {
+				validated = this.pass4.validate(job.sentAt, extracted);
+			} catch (gateError) {
+				const errorReason = gateError instanceof Error ? gateError.message : String(gateError);
+				log.warn("Pass 4 deterministic gate rejected payload; aborting without retry", {
+					errorReason,
+				});
+				await this.ingestionRepository.recordOutcome({
+					kind: "failed",
+					messageId: job.id,
+					terminalPhase: "gate",
+					errorReason,
+					audit: buildAuditSummary(job, classification, accumulator),
+				});
+				return;
+			}
+
 			const audit = buildAuditSummary(job, classification, accumulator);
 			await this.ingestionRepository.recordOutcome(buildAcceptedOutcome(job.id, validated, audit));
 			log.info("Ingestion pipeline completed and committed successfully");
