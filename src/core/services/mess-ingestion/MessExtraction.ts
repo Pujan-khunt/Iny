@@ -113,6 +113,7 @@ const announcementDraftSchema = z.discriminatedUnion("announcementType", [
 					.object({
 						changeType: z.literal("full_replacement"),
 						items: z.array(z.string()).readonly(),
+						reason: nullableStringSchema,
 					})
 					.readonly(),
 			]),

@@ -85,6 +85,7 @@ const dishUpdatePayloadSchema = z.discriminatedUnion("changeType", [
 				.array(nonEmptyStringSchema)
 				.min(1, "Full replacement must have at least one dish")
 				.readonly(),
+			reason: optionalNonEmptyStringSchema,
 		})
 		.readonly(),
 ]);

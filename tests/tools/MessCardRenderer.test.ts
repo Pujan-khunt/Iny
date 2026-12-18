@@ -249,9 +249,39 @@ describe("MessCardRenderer", () => {
 					"• Kadai Paneer replacing Paneer Butter Masala at Cheftalk\n" +
 					"• Sunday, 4th Oct Menu replaced at Cheftalk\n" +
 					"• Swapped with Dinner menu from Thursday, 8th Oct\n" +
-					"• Menu replaced with Biryani (ref 2026-02-30)\n" +
+					"• Biryani (ref 2026-02-30)\n" +
 					"• Raita cancelled",
 			);
+		});
+
+		it("renders concise Gala Dinner full_replacement banner label without listing dishes", () => {
+			const rendered = renderMultiVendorSlotDigest({
+				info: createInfo({
+					mealSlot: "dinner",
+					meals: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "dinner",
+							vendor: "cheftalk_regular",
+							items: ["Fruit Juice", "Paneer Maharaja", "Ice Cream"],
+						},
+					],
+					mealChanges: [
+						{
+							mealDate: "2026-10-07",
+							mealSlot: "dinner",
+							targetVendor: "cheftalk_regular",
+							changeType: "full_replacement",
+							affectedItem: "Gala Dinner",
+							originalItem: null,
+						},
+					],
+				}),
+				now: OCT_7_NOON_IST,
+			});
+
+			expect(rendered).toContain("📢 *Active Updates:* Gala Dinner\n");
+			expect(rendered).not.toContain("Menu replaced with");
 		});
 
 		it("renders single timing extension inline", () => {

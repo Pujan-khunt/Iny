@@ -128,7 +128,7 @@ function formatSingleChange(change: MessMealChange): string {
 				: `${affected} replaced${vendorSuffix}`;
 		}
 		case "full_replacement":
-			return `Menu replaced with ${affected}${vendorSuffix}`;
+			return affected;
 		case "meal_swap":
 			return `Swapped with ${affected}${vendorSuffix}`;
 		case "addition":

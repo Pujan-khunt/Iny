@@ -138,7 +138,7 @@ describe("resolveMealOverlays", () => {
 					changeType: "addition",
 					addedItem: "Gulab Jamun",
 				}),
-				// Duplicate addition should not duplicate item in meal.items
+				// Duplicate addition should not duplicate item in meal.items or mealChanges
 				makeAnnouncement(4, "dish_update", {
 					changeType: "addition",
 					addedItem: "gulab jamun",
@@ -147,7 +147,7 @@ describe("resolveMealOverlays", () => {
 		});
 
 		expect(result.meals[0]?.items).toEqual(["Steamed Rice", "Paneer Tikka", "Roti", "Gulab Jamun"]);
-		expect(result.mealChanges).toHaveLength(4);
+		expect(result.mealChanges).toHaveLength(3);
 		expect(result.mealChanges[0]?.changeType).toBe("replacement");
 		expect(result.mealChanges[1]?.changeType).toBe("cancellation");
 		expect(result.mealChanges[2]?.changeType).toBe("addition");
@@ -161,12 +161,16 @@ describe("resolveMealOverlays", () => {
 				makeAnnouncement(10, "dish_update", {
 					changeType: "full_replacement",
 					items: ["Veg Biryani", "Raita", "Papad"],
+					reason: null,
 				}),
 			],
 		});
 
 		expect(fullReplaced.meals[0]?.items).toEqual(["Veg Biryani", "Raita", "Papad"]);
-		expect(fullReplaced.mealChanges[0]?.changeType).toBe("full_replacement");
+		expect(fullReplaced.mealChanges[0]).toMatchObject({
+			changeType: "full_replacement",
+			affectedItem: "Menu updated",
+		});
 	});
 
 	it("resolves meal_swap from peer slot and applies subsequent dish_update overlays", () => {
@@ -574,5 +578,246 @@ describe("resolveMealOverlays", () => {
 			],
 		});
 		expect(fullDayDefaulted.timingExtensions[0]?.mealSlot).toBe("lunch");
+	});
+
+	it("deduplicates repeated reminders and supersedes latest-wins overlays per scope", () => {
+		const emptyBaseDuplicates = resolveMealOverlays({
+			mealDate: "2026-10-28",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			baseMeals: [],
+			announcements: [
+				makeAnnouncement(
+					1,
+					"dish_update",
+					{ changeType: "addition", addedItem: "Gulab Jamun" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					2,
+					"dish_update",
+					{ changeType: "addition", addedItem: "gulab jamun" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					3,
+					"dish_update",
+					{ changeType: "replacement", originalItem: "Dal Fry", newItem: "Rajma" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					4,
+					"dish_update",
+					{ changeType: "replacement", originalItem: "dal fry", newItem: "rajma" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					5,
+					"dish_update",
+					{ changeType: "cancellation", cancelledItem: "Papad" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					6,
+					"dish_update",
+					{ changeType: "cancellation", cancelledItem: "papad" },
+					{ mealSlot: "dinner" },
+				),
+			],
+		});
+		expect(emptyBaseDuplicates.mealChanges.map((c) => c.changeType)).toEqual([
+			"addition",
+			"replacement",
+			"cancellation",
+		]);
+
+		const addCancelReAdd = resolveMealOverlays({
+			mealDate: "2026-10-28",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			baseMeals: [makeMeal({ mealSlot: "dinner", items: ["Dal Fry"] })],
+			announcements: [
+				makeAnnouncement(
+					1,
+					"dish_update",
+					{ changeType: "addition", addedItem: "Gulab Jamun" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					2,
+					"dish_update",
+					{ changeType: "cancellation", cancelledItem: "Gulab Jamun" },
+					{ mealSlot: "dinner" },
+				),
+				makeAnnouncement(
+					3,
+					"dish_update",
+					{ changeType: "addition", addedItem: "Gulab Jamun" },
+					{ mealSlot: "dinner" },
+				),
+			],
+		});
+		expect(addCancelReAdd.meals[0]?.items).toEqual(["Dal Fry", "Gulab Jamun"]);
+		expect(addCancelReAdd.mealChanges.map((c) => c.changeType)).toEqual([
+			"addition",
+			"cancellation",
+			"addition",
+		]);
+
+		const peerMap = new Map<string, readonly MessMeal[]>([
+			[
+				toPeerSlotKey("2026-10-29", "dinner"),
+				[makeMeal({ mealDate: "2026-10-29", mealSlot: "dinner", items: ["Biryani"] })],
+			],
+			[
+				toPeerSlotKey("2026-10-30", "lunch"),
+				[makeMeal({ mealDate: "2026-10-30", mealSlot: "lunch", items: ["Khichdi"] })],
+			],
+		]);
+		const latestWins = resolveMealOverlays({
+			mealDate: "2026-10-28",
+			mealSlot: "lunch",
+			vendor: "cheftalk_regular",
+			baseMeals: [makeMeal({ mealSlot: "lunch" })],
+			peerMealsBySlot: peerMap,
+			announcements: [
+				makeAnnouncement(1, "meal_swap", {
+					swappedWithDate: "2026-10-29",
+					swappedWithSlot: "dinner",
+					reason: null,
+				}),
+				makeAnnouncement(2, "meal_swap", {
+					swappedWithDate: "2026-10-30",
+					swappedWithSlot: "lunch",
+					reason: "Updated",
+				}),
+				makeAnnouncement(3, "dish_update", {
+					changeType: "full_replacement",
+					items: ["Poha"],
+					reason: null,
+				}),
+				makeAnnouncement(4, "dish_update", {
+					changeType: "full_replacement",
+					items: ["Pulao", "Raita"],
+					reason: "Special Feast",
+				}),
+				makeAnnouncement(
+					5,
+					"timing_adjustment",
+					{ opensAt: null, closesAt: "14:30", reason: null },
+					{ vendor: "cheftalk_regular" },
+				),
+				makeAnnouncement(
+					6,
+					"timing_adjustment",
+					{ opensAt: null, closesAt: "15:00", reason: "Extended" },
+					{ vendor: "cheftalk_regular" },
+				),
+				makeAnnouncement(
+					7,
+					"timing_adjustment",
+					{ opensAt: "12:00", closesAt: "14:00", reason: null },
+					{ vendor: null },
+				),
+			],
+		});
+		expect(latestWins.meals[0]?.items).toEqual(["Pulao", "Raita"]);
+		expect(latestWins.mealChanges).toEqual([
+			{
+				mealDate: "2026-10-28",
+				mealSlot: "lunch",
+				targetVendor: "cheftalk_regular",
+				changeType: "meal_swap",
+				affectedItem: "Lunch menu from 2026-10-30 (Updated)",
+				originalItem: "Lunch menu",
+			},
+			{
+				mealDate: "2026-10-28",
+				mealSlot: "lunch",
+				targetVendor: "cheftalk_regular",
+				changeType: "full_replacement",
+				affectedItem: "Special Feast",
+				originalItem: null,
+			},
+		]);
+		expect(latestWins.timingExtensions).toEqual([
+			{
+				mealDate: "2026-10-28",
+				mealSlot: "lunch",
+				targetVendor: "cheftalk_regular",
+				extendedTimings: "Open until 3:00 PM (Extended)",
+			},
+			{
+				mealDate: "2026-10-28",
+				mealSlot: "lunch",
+				targetVendor: null,
+				extendedTimings: "12:00 PM - 2:00 PM",
+			},
+		]);
+	});
+
+	it("populates in-memory meals from full_replacement when baseMeals is empty and overrides base menu when loaded", () => {
+		const galaPoster = makeAnnouncement(
+			1,
+			"dish_update",
+			{
+				changeType: "full_replacement",
+				items: ["Fruit Juice", "Paneer Maharaja", "Ice Cream"],
+				reason: "Gala Dinner",
+			},
+			{ mealDate: "2026-12-20", mealSlot: "dinner", vendor: "cheftalk_regular" },
+		);
+
+		const singleSlotNoBase = resolveMealOverlays({
+			mealDate: "2026-12-20",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			baseMeals: [],
+			announcements: [galaPoster],
+		});
+		expect(singleSlotNoBase.meals).toEqual([
+			{
+				mealDate: "2026-12-20",
+				mealSlot: "dinner",
+				vendor: "cheftalk_regular",
+				items: ["Fruit Juice", "Paneer Maharaja", "Ice Cream"],
+			},
+		]);
+		expect(singleSlotNoBase.mealChanges).toEqual([
+			{
+				mealDate: "2026-12-20",
+				mealSlot: "dinner",
+				targetVendor: "cheftalk_regular",
+				changeType: "full_replacement",
+				affectedItem: "Gala Dinner",
+				originalItem: null,
+			},
+		]);
+
+		const fullDayNoBase = resolveMealOverlays({
+			mealDate: "2026-12-20",
+			mealSlot: null,
+			vendor: null,
+			baseMeals: [],
+			announcements: [galaPoster],
+		});
+		expect(fullDayNoBase.meals).toHaveLength(1);
+		expect(fullDayNoBase.meals[0]?.mealSlot).toBe("dinner");
+
+		const withBaseLoaded = resolveMealOverlays({
+			mealDate: "2026-12-20",
+			mealSlot: "dinner",
+			vendor: "cheftalk_regular",
+			baseMeals: [
+				makeMeal({
+					mealDate: "2026-12-20",
+					mealSlot: "dinner",
+					vendor: "cheftalk_regular",
+					items: ["Gala Dinner"],
+				}),
+			],
+			announcements: [galaPoster],
+		});
+		expect(withBaseLoaded.meals[0]?.items).toEqual(["Fruit Juice", "Paneer Maharaja", "Ice Cream"]);
 	});
 });

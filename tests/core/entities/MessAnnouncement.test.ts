@@ -156,7 +156,19 @@ describe("MessAnnouncement Payload Parsers", () => {
 			},
 			{
 				input: { changeType: "full_replacement", items: ["  Pav Bhaji ", "Pulao"] },
-				expected: { changeType: "full_replacement", items: ["Pav Bhaji", "Pulao"] },
+				expected: { changeType: "full_replacement", items: ["Pav Bhaji", "Pulao"], reason: null },
+			},
+			{
+				input: {
+					changeType: "full_replacement",
+					items: ["Paneer Maharaja"],
+					reason: "  Gala Dinner ",
+				},
+				expected: {
+					changeType: "full_replacement",
+					items: ["Paneer Maharaja"],
+					reason: "Gala Dinner",
+				},
 			},
 		];
 		it.each(validUpdates)("parses $expected.changeType", ({ input, expected }) => {

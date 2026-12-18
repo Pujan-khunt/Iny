@@ -104,6 +104,60 @@ function collectSwapTargetVendors(
 	return [...vendors];
 }
 
+function upsertScopedChange(mealChanges: MessMealChange[], next: MessMealChange): void {
+	const existingIndex = mealChanges.findIndex(
+		(existing) =>
+			existing.changeType === next.changeType &&
+			existing.mealDate === next.mealDate &&
+			existing.mealSlot === next.mealSlot &&
+			existing.targetVendor === next.targetVendor,
+	);
+	if (existingIndex !== -1) {
+		mealChanges[existingIndex] = next;
+		return;
+	}
+	mealChanges.push(next);
+}
+
+function hasSameOptionalDish(a: string | null, b: string | null): boolean {
+	if (a === null || b === null) {
+		return a === b;
+	}
+	return normalizeDishText(a) === normalizeDishText(b);
+}
+
+function hasEquivalentDishChange(
+	mealChanges: readonly MessMealChange[],
+	candidate: MessMealChange,
+): boolean {
+	const affectedNorm = normalizeDishText(candidate.affectedItem);
+	return mealChanges.some(
+		(existing) =>
+			existing.changeType === candidate.changeType &&
+			existing.mealDate === candidate.mealDate &&
+			existing.mealSlot === candidate.mealSlot &&
+			existing.targetVendor === candidate.targetVendor &&
+			normalizeDishText(existing.affectedItem) === affectedNorm &&
+			hasSameOptionalDish(existing.originalItem, candidate.originalItem),
+	);
+}
+
+function appendUniqueTargetedChange(
+	mealChanges: MessMealChange[],
+	isUnslotted: boolean,
+	matchedAny: boolean,
+	candidateCount: number,
+	candidate: MessMealChange,
+): void {
+	// Unslotted updates only emit a banner when matching a loaded slot or when no base menu is loaded.
+	if (
+		(!isUnslotted || matchedAny || candidateCount === 0) &&
+		!hasEquivalentDishChange(mealChanges, candidate)
+	) {
+		mealChanges.push(candidate);
+	}
+}
+
 function applyMealSwapAnnouncements(
 	swaps: readonly MealSwapAnnouncementRecord[],
 	input: OverlayResolutionInput,
@@ -152,7 +206,7 @@ function applyMealSwapAnnouncements(
 		}
 
 		const reasonSuffix = details.reason ? ` (${details.reason})` : "";
-		mealChanges.push({
+		upsertScopedChange(mealChanges, {
 			mealDate: announcement.mealDate,
 			mealSlot: announcement.mealSlot,
 			targetVendor: announcement.vendor,
@@ -181,6 +235,7 @@ function applyTargetedDishMatch(
 
 function applyDishUpdateAnnouncements(
 	dishUpdates: readonly DishUpdateAnnouncementRecord[],
+	input: Pick<OverlayResolutionInput, "mealSlot" | "vendor">,
 	workingMeals: MutableMessMeal[],
 	mealChanges: MessMealChange[],
 ): void {
@@ -195,15 +250,28 @@ function applyDishUpdateAnnouncements(
 
 		switch (details.changeType) {
 			case "full_replacement": {
-				for (const meal of candidates) {
-					meal.items = [...details.items];
+				if (candidates.length > 0) {
+					for (const meal of candidates) {
+						meal.items = [...details.items];
+					}
+				} else {
+					const targetSlot = announcement.mealSlot ?? input.mealSlot;
+					const targetVendor = announcement.vendor ?? input.vendor;
+					if (targetSlot !== null && targetVendor !== null) {
+						workingMeals.push({
+							mealDate: announcement.mealDate,
+							mealSlot: targetSlot,
+							vendor: targetVendor,
+							items: [...details.items],
+						});
+					}
 				}
-				mealChanges.push({
+				upsertScopedChange(mealChanges, {
 					mealDate: announcement.mealDate,
 					mealSlot: announcement.mealSlot,
 					targetVendor: announcement.vendor,
 					changeType: "full_replacement",
-					affectedItem: details.items.join(", "),
+					affectedItem: details.reason ?? "Menu updated",
 					originalItem: null,
 				});
 				break;
@@ -217,17 +285,14 @@ function applyDishUpdateAnnouncements(
 						items[idx] = details.newItem;
 					},
 				);
-				// Unslotted updates only emit a banner when matching a loaded slot or when no base menu is loaded.
-				if (!isUnslotted || matchedAny || candidates.length === 0) {
-					mealChanges.push({
-						mealDate: announcement.mealDate,
-						mealSlot: announcement.mealSlot,
-						targetVendor: announcement.vendor,
-						changeType: "replacement",
-						affectedItem: details.newItem,
-						originalItem: details.originalItem,
-					});
-				}
+				appendUniqueTargetedChange(mealChanges, isUnslotted, matchedAny, candidates.length, {
+					mealDate: announcement.mealDate,
+					mealSlot: announcement.mealSlot,
+					targetVendor: announcement.vendor,
+					changeType: "replacement",
+					affectedItem: details.newItem,
+					originalItem: details.originalItem,
+				});
 				break;
 			}
 
@@ -239,35 +304,41 @@ function applyDishUpdateAnnouncements(
 						items.splice(idx, 1);
 					},
 				);
-				if (!isUnslotted || matchedAny || candidates.length === 0) {
-					mealChanges.push({
-						mealDate: announcement.mealDate,
-						mealSlot: announcement.mealSlot,
-						targetVendor: announcement.vendor,
-						changeType: "cancellation",
-						affectedItem: details.cancelledItem,
-						originalItem: null,
-					});
-				}
+				appendUniqueTargetedChange(mealChanges, isUnslotted, matchedAny, candidates.length, {
+					mealDate: announcement.mealDate,
+					mealSlot: announcement.mealSlot,
+					targetVendor: announcement.vendor,
+					changeType: "cancellation",
+					affectedItem: details.cancelledItem,
+					originalItem: null,
+				});
 				break;
 			}
 
 			case "addition": {
 				const addedNorm = normalizeDishText(details.addedItem);
+				let addedAny = false;
 				for (const meal of candidates) {
 					const alreadyPresent = meal.items.some((item) => normalizeDishText(item) === addedNorm);
 					if (!alreadyPresent) {
 						meal.items.push(details.addedItem);
+						addedAny = true;
 					}
 				}
-				mealChanges.push({
+				const candidate: MessMealChange = {
 					mealDate: announcement.mealDate,
 					mealSlot: announcement.mealSlot,
 					targetVendor: announcement.vendor,
 					changeType: "addition",
 					affectedItem: details.addedItem,
 					originalItem: null,
-				});
+				};
+				if (
+					addedAny ||
+					(candidates.length === 0 && !hasEquivalentDishChange(mealChanges, candidate))
+				) {
+					mealChanges.push(candidate);
+				}
 				break;
 			}
 		}
@@ -321,16 +392,22 @@ export function resolveMealOverlays(input: OverlayResolutionInput): ResolvedMeal
 	applyMealSwapAnnouncements(swaps, input, workingMeals, mealChanges);
 
 	// Phase B: Resolve dish updates over active working menus
-	applyDishUpdateAnnouncements(dishUpdates, workingMeals, mealChanges);
+	applyDishUpdateAnnouncements(dishUpdates, input, workingMeals, mealChanges);
 
-	// Phase C: Project timing adjustments into formatted extensions
-	const timingExtensions: MessMealTimingExtension[] = timingRows.map((row) => ({
-		mealDate: row.mealDate,
+	// Phase C: Keep latest timing adjustment per (mealDate, effectiveSlot, vendor) scope
+	const latestTimings = new Map<string, MessMealTimingExtension>();
+	for (const row of timingRows) {
 		// MessMealTimingExtension requires a concrete slot; default unslotted full-day timings to lunch.
-		mealSlot: row.mealSlot ?? input.mealSlot ?? "lunch",
-		targetVendor: row.vendor,
-		extendedTimings: formatTimingAdjustment(row.details),
-	}));
+		const effectiveSlot = row.mealSlot ?? input.mealSlot ?? "lunch";
+		const scopeKey = `${row.mealDate}:${effectiveSlot}:${row.vendor ?? "all"}`;
+		latestTimings.set(scopeKey, {
+			mealDate: row.mealDate,
+			mealSlot: effectiveSlot,
+			targetVendor: row.vendor,
+			extendedTimings: formatTimingAdjustment(row.details),
+		});
+	}
+	const timingExtensions = Array.from(latestTimings.values());
 
 	// Phase D: Chronologically merge location splits
 	const locationDetail = mergeLocationSplits(locationSplits, input.mealSlot ?? "lunch");
