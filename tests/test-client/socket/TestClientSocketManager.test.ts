@@ -357,4 +357,65 @@ describe("TestClientSocketManager", () => {
 		await pendingConnect;
 		expect(makeWASocket).toHaveBeenCalledTimes(1);
 	});
+
+	it("halts reconnects, releases session lock, and surfaces lastError on 440, 403, and 411", async () => {
+		vi.useFakeTimers();
+		const lockPath = path.join(tempAuthDir, ".session.lock");
+		const terminalCases: ReadonlyArray<{
+			readonly code: number;
+			readonly expectedPrefix: string;
+		}> = [
+			{ code: DisconnectReason.connectionReplaced, expectedPrefix: "CONNECTION_REPLACED:" },
+			{ code: DisconnectReason.forbidden, expectedPrefix: "FORBIDDEN:" },
+			{ code: DisconnectReason.multideviceMismatch, expectedPrefix: "MULTIDEVICE_MISMATCH:" },
+		];
+
+		for (const testCase of terminalCases) {
+			const sock = createFakeSocket();
+			vi.mocked(makeWASocket).mockReturnValueOnce(
+				sock as unknown as ReturnType<typeof makeWASocket>,
+			);
+			const manager = new TestClientSocketManager(mockConfig, mockLogger);
+			await manager.connect();
+			expect(fs.existsSync(lockPath)).toBe(true);
+
+			const callsBeforeClose = vi.mocked(makeWASocket).mock.calls.length;
+			sock.ev.emit("connection.update", {
+				connection: "close",
+				lastDisconnect: { error: { output: { statusCode: testCase.code } } },
+			});
+
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(makeWASocket).toHaveBeenCalledTimes(callsBeforeClose);
+			expect(fs.existsSync(lockPath)).toBe(false);
+			expect(manager.getStatus().lastError).toContain(testCase.expectedPrefix);
+			expect(() => manager.getSocket()).toThrow(testCase.expectedPrefix);
+		}
+	});
+
+	it("refuses concurrent connect() on locked authDir until owner disconnects", async () => {
+		const sock1 = createFakeSocket("911111111111@s.whatsapp.net");
+		const sock2 = createFakeSocket("911111111111@s.whatsapp.net");
+		vi.mocked(makeWASocket)
+			.mockReturnValueOnce(sock1 as unknown as ReturnType<typeof makeWASocket>)
+			.mockReturnValueOnce(sock2 as unknown as ReturnType<typeof makeWASocket>);
+
+		const primary = new TestClientSocketManager(mockConfig, mockLogger);
+		const secondary = new TestClientSocketManager(mockConfig, mockLogger);
+
+		await primary.connect();
+		await secondary.connect();
+
+		expect(makeWASocket).toHaveBeenCalledTimes(1);
+		expect(secondary.getStatus().isConnected).toBe(false);
+		expect(secondary.getStatus().lastError).toContain("SESSION_LOCKED:");
+		expect(() => secondary.getSocket()).toThrow(/SESSION_LOCKED:/);
+
+		primary.disconnect();
+		await secondary.connect();
+
+		expect(makeWASocket).toHaveBeenCalledTimes(2);
+		expect(secondary.getStatus().lastError).toBeUndefined();
+		secondary.disconnect();
+	});
 });
