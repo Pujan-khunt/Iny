@@ -3,6 +3,7 @@ import { Boom } from "@hapi/boom";
 import makeWASocket, { DisconnectReason, fetchLatestWaWebVersion } from "@whiskeysockets/baileys";
 import {
 	BaileysConnectionManager,
+	type BaileysConnectionManagerOptions,
 	type StartConnectionOptions,
 } from "../../../../src/adapters/outbound/whatsapp/BaileysConnectionManager";
 import { BaileysPairingManager } from "../../../../src/adapters/outbound/whatsapp/BaileysPairingManager";
@@ -83,12 +84,12 @@ describe("BaileysConnectionManager", () => {
 		};
 	});
 
-	function createManager(reconnectDelayMs?: number): BaileysConnectionManager {
+	function createManager(options?: BaileysConnectionManagerOptions): BaileysConnectionManager {
 		return new BaileysConnectionManager(
 			mockLogger,
 			mockPairingManager,
 			mockSessionManager,
-			reconnectDelayMs !== undefined ? { reconnectDelayMs } : undefined,
+			options,
 		);
 	}
 
@@ -130,43 +131,111 @@ describe("BaileysConnectionManager", () => {
 			);
 		});
 
-		it("should recommend scheduled reconnect on transient connectionLost (408)", () => {
-			const manager = createManager(5_000);
+		it("should recommend scheduled reconnect with exponential backoff on transient connectionLost (408)", () => {
+			const manager = createManager({ reconnectDelayMs: 5_000, maxReconnectDelayMs: 12_000 });
 			const boomError = new Boom("Connection lost", {
 				statusCode: DisconnectReason.connectionLost,
 			});
 
-			const result = manager.handleConnectionClose(boomError);
-			expect(result).toEqual({ shouldReconnect: true, purgeSession: false, delayMs: 5_000 });
+			const result1 = manager.handleConnectionClose(boomError);
+			expect(result1).toEqual({ shouldReconnect: true, purgeSession: false, delayMs: 5_000 });
 			expect(mockLogger.warn).toHaveBeenCalledWith(
 				"WhatsApp connection closed. Attempting reconnect.",
-				{ error: boomError, statusCode: DisconnectReason.connectionLost },
+				{
+					error: boomError,
+					statusCode: DisconnectReason.connectionLost,
+					attempt: 1,
+					delayMs: 5_000,
+				},
 			);
+
+			const result2 = manager.handleConnectionClose(boomError);
+			expect(result2).toEqual({ shouldReconnect: true, purgeSession: false, delayMs: 10_000 });
+
+			const result3 = manager.handleConnectionClose(boomError);
+			expect(result3).toEqual({ shouldReconnect: true, purgeSession: false, delayMs: 12_000 });
 		});
 
-		it("should recommend session purge and NO reconnect on DisconnectReason.loggedOut (401)", () => {
-			const manager = createManager();
-			const boomError = new Boom("Device logged out", {
-				statusCode: DisconnectReason.loggedOut,
+		const terminalCases = [
+			{
+				code: DisconnectReason.loggedOut,
+				purgeSession: true,
+				fatalReason: "whatsapp-logged-out",
+				logMessage: "WhatsApp session was logged out by the device. Credential purge required.",
+			},
+			{
+				code: DisconnectReason.connectionReplaced,
+				purgeSession: false,
+				fatalReason: "whatsapp-connection-replaced",
+				logMessage: "WhatsApp connection replaced by another session. Stopping reconnects.",
+			},
+			{
+				code: DisconnectReason.forbidden,
+				purgeSession: false,
+				fatalReason: "whatsapp-forbidden",
+				logMessage: "WhatsApp connection forbidden. Stopping reconnects.",
+			},
+			{
+				code: DisconnectReason.multideviceMismatch,
+				purgeSession: false,
+				fatalReason: "whatsapp-multidevice-mismatch",
+				logMessage: "WhatsApp multi-device mismatch. Stopping reconnects.",
+			},
+		];
+
+		it.each(terminalCases)(
+			"should abort reconnect on terminal statusCode $code ($fatalReason)",
+			({ code, purgeSession, fatalReason, logMessage }) => {
+				const manager = createManager();
+				const boomError = new Boom("Terminal disconnect", { statusCode: code });
+
+				const result = manager.handleConnectionClose(boomError);
+				expect(result).toEqual({
+					shouldReconnect: false,
+					purgeSession,
+					fatalReason,
+				});
+				expect(mockLogger.fatal).toHaveBeenCalledWith(logMessage, {
+					error: boomError,
+					statusCode: code,
+				});
+			},
+		);
+
+		it("should retry badSession (500) with bounded backoff and exhaust after maxBadSessionRetries without purging", () => {
+			const manager = createManager({
+				maxBadSessionRetries: 2,
+				reconnectDelayMs: 3_000,
+				maxReconnectDelayMs: 60_000,
 			});
-
-			const result = manager.handleConnectionClose(boomError);
-			expect(result).toEqual({ shouldReconnect: false, purgeSession: true });
-			expect(mockLogger.fatal).toHaveBeenCalledWith(
-				"WhatsApp session was logged out by the device. Credential purge required.",
-			);
-		});
-
-		it("should log fatal error and abort reconnect without purge on DisconnectReason.badSession (500)", () => {
-			const manager = createManager();
-			const boomError = new Boom("Bad session", {
+			const boomError = new Boom("Stream Errored (ack)", {
 				statusCode: DisconnectReason.badSession,
+				data: { tag: "ack" },
 			});
 
-			const result = manager.handleConnectionClose(boomError);
-			expect(result).toEqual({ shouldReconnect: false, purgeSession: false });
+			expect(manager.handleConnectionClose(boomError)).toEqual({
+				shouldReconnect: true,
+				purgeSession: false,
+				delayMs: 3_000,
+			});
+			expect(manager.handleConnectionClose(boomError)).toEqual({
+				shouldReconnect: true,
+				purgeSession: false,
+				delayMs: 6_000,
+			});
+			expect(manager.handleConnectionClose(boomError)).toEqual({
+				shouldReconnect: false,
+				purgeSession: false,
+				fatalReason: "whatsapp-bad-session",
+			});
 			expect(mockLogger.fatal).toHaveBeenCalledWith(
-				"WhatsApp session corrupted or invalid (badSession). Manual restart required.",
+				"WhatsApp session failed repeatedly with badSession (500). Exhausted retries.",
+				{
+					error: boomError,
+					statusCode: DisconnectReason.badSession,
+					disconnectData: { tag: "ack" },
+					attempts: 3,
+				},
 			);
 		});
 
@@ -182,7 +251,7 @@ describe("BaileysConnectionManager", () => {
 				});
 				expect(mockLogger.warn).toHaveBeenCalledWith(
 					"WhatsApp connection closed. Attempting reconnect.",
-					{ error: err },
+					{ error: err, attempt: 1, delayMs: 3_000 },
 				);
 			},
 		);
@@ -331,10 +400,10 @@ describe("BaileysConnectionManager", () => {
 			expect(mockLogger.info).toHaveBeenCalledWith("WhatsApp connection opened successfully");
 		});
 
-		it("should schedule reconnect after delay on transient close and retry if reconnect start rejects", async () => {
+		it("should schedule reconnect after delay on transient close and retry with backoff if reconnect start rejects", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = createManager(3_000);
+				const manager = createManager({ reconnectDelayMs: 3_000, maxReconnectDelayMs: 60_000 });
 				const startSpy = vi.spyOn(manager, "start");
 
 				await manager.start(makeOptions());
@@ -359,9 +428,11 @@ describe("BaileysConnectionManager", () => {
 				expect(startSpy).toHaveBeenCalledTimes(2);
 				expect(mockLogger.error).toHaveBeenCalledWith("WhatsApp reconnect attempt failed", {
 					error: expect.any(Error),
+					attempt: 2,
+					delayMs: 6_000,
 				});
 
-				await vi.advanceTimersByTimeAsync(3_000);
+				await vi.advanceTimersByTimeAsync(6_000);
 				expect(startSpy).toHaveBeenCalledTimes(3);
 			} finally {
 				vi.useRealTimers();
@@ -371,7 +442,7 @@ describe("BaileysConnectionManager", () => {
 		it("should schedule immediate 0ms reconnect on restartRequired (515)", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = createManager(3_000);
+				const manager = createManager({ reconnectDelayMs: 3_000 });
 				const startSpy = vi.spyOn(manager, "start");
 
 				await manager.start(makeOptions());
@@ -396,25 +467,28 @@ describe("BaileysConnectionManager", () => {
 			}
 		});
 
-		it("should purge session and NOT reconnect on loggedOut, logging purge failures", async () => {
+		it("should purge session, NOT reconnect, and invoke onFatalDisconnect on loggedOut, logging purge failures", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = createManager();
+				const onFatalDisconnect = vi.fn();
+				const manager = createManager({ onFatalDisconnect });
 				const startSpy = vi.spyOn(manager, "start");
 				const purgeSpy = vi.spyOn(mockSessionManager, "purgeSession");
 
 				await manager.start(makeOptions());
+				const loggedOutError = new Boom("Device logged out", {
+					statusCode: DisconnectReason.loggedOut,
+				});
 				await mockSocket.getProcessHandler()({
 					"connection.update": {
 						connection: "close",
-						lastDisconnect: {
-							error: new Boom("Device logged out", { statusCode: DisconnectReason.loggedOut }),
-						},
+						lastDisconnect: { error: loggedOutError },
 					},
 				});
 
 				expect(manager.isConnected()).toBe(false);
 				expect(purgeSpy).toHaveBeenCalledTimes(1);
+				expect(onFatalDisconnect).toHaveBeenCalledWith("whatsapp-logged-out", loggedOutError);
 
 				await vi.advanceTimersByTimeAsync(5_000);
 				expect(startSpy).toHaveBeenCalledTimes(1);
@@ -439,30 +513,109 @@ describe("BaileysConnectionManager", () => {
 			}
 		});
 
-		it("should NOT reconnect or purge session on badSession", async () => {
+		it("should retry badSession (500), reset counter on open, and escalate after exhausting retries without purging", async () => {
 			vi.useFakeTimers();
 			try {
-				const manager = createManager();
+				const onFatalDisconnect = vi.fn();
+				const manager = createManager({
+					onFatalDisconnect,
+					maxBadSessionRetries: 2,
+					reconnectDelayMs: 1_000,
+				});
 				const startSpy = vi.spyOn(manager, "start");
+				const boomError = new Boom("Stream Errored (ack)", {
+					statusCode: DisconnectReason.badSession,
+				});
 
 				await manager.start(makeOptions());
 				await mockSocket.getProcessHandler()({
 					"connection.update": {
 						connection: "close",
-						lastDisconnect: {
-							error: new Boom("Bad session", { statusCode: DisconnectReason.badSession }),
-						},
+						lastDisconnect: { error: boomError },
 					},
 				});
 
 				expect(manager.isConnected()).toBe(false);
 				expect(mockSessionManager.purgeSession).not.toHaveBeenCalled();
+				expect(onFatalDisconnect).not.toHaveBeenCalled();
 
-				await vi.advanceTimersByTimeAsync(5_000);
-				expect(startSpy).toHaveBeenCalledTimes(1);
+				await vi.advanceTimersByTimeAsync(1_000);
+				expect(startSpy).toHaveBeenCalledTimes(2);
+
+				// Reopening resets badSession retry counter
+				await mockSocket.getProcessHandler()({
+					"connection.update": { connection: "open" },
+				});
+
+				// Two retries succeed; 3rd exhausts maxBadSessionRetries=2
+				await mockSocket.getProcessHandler()({
+					"connection.update": {
+						connection: "close",
+						lastDisconnect: { error: boomError },
+					},
+				});
+				await vi.advanceTimersByTimeAsync(1_000);
+				expect(startSpy).toHaveBeenCalledTimes(3);
+
+				await mockSocket.getProcessHandler()({
+					"connection.update": {
+						connection: "close",
+						lastDisconnect: { error: boomError },
+					},
+				});
+				await vi.advanceTimersByTimeAsync(2_000);
+				expect(startSpy).toHaveBeenCalledTimes(4);
+
+				await mockSocket.getProcessHandler()({
+					"connection.update": {
+						connection: "close",
+						lastDisconnect: { error: boomError },
+					},
+				});
+
+				expect(mockSessionManager.purgeSession).not.toHaveBeenCalled();
+				expect(onFatalDisconnect).toHaveBeenCalledWith("whatsapp-bad-session", boomError);
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(startSpy).toHaveBeenCalledTimes(4);
 			} finally {
 				vi.useRealTimers();
 			}
+		});
+
+		it("should forward Baileys warn and error logs through LoggerPort while suppressing trace/debug/info", async () => {
+			const manager = createManager();
+			await manager.start(makeOptions());
+
+			const passedLogger = vi.mocked(makeWASocket).mock.calls[0][0].logger!;
+			passedLogger.trace({ noisy: true }, "trace msg");
+			passedLogger.debug({ noisy: true }, "debug msg");
+			passedLogger.info({ noisy: true }, "info msg");
+			expect(mockLogger.debug).not.toHaveBeenCalled();
+			expect(mockLogger.info).not.toHaveBeenCalled();
+
+			const streamErr = new Error("stream boom");
+			passedLogger.error({ reasonNode: { tag: "ack" }, err: streamErr }, "stream errored out");
+			expect(mockLogger.error).toHaveBeenCalledWith("stream errored out", {
+				error: streamErr,
+				reasonNode: { tag: "ack" },
+			});
+
+			passedLogger.warn("USync fetch yielded no results");
+			expect(mockLogger.warn).toHaveBeenCalledWith("USync fetch yielded no results");
+
+			passedLogger.warn("socket notice", "extra detail");
+			expect(mockLogger.warn).toHaveBeenCalledWith("socket notice: extra detail");
+
+			passedLogger.warn({});
+			expect(mockLogger.warn).toHaveBeenCalledWith("Baileys socket log", undefined);
+
+			passedLogger.warn(42);
+			expect(mockLogger.warn).toHaveBeenCalledWith("42");
+
+			const childLogger = passedLogger.child({ tag: "sub" });
+			expect(mockLogger.child).toHaveBeenCalledWith({ tag: "sub" });
+			childLogger.warn("child warning");
+			expect(mockLogger.warn).toHaveBeenCalledWith("child warning");
 		});
 
 		it("should suppress reconnects when closed after disconnect() and cancel pending reconnect timers", async () => {

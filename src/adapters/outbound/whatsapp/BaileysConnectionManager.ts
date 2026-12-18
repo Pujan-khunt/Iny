@@ -9,15 +9,90 @@ import makeWASocket, {
 	BaileysEventMap,
 	fetchLatestWaWebVersion,
 } from "@whiskeysockets/baileys";
-import pino from "pino";
 import type { LoggerPort } from "../../../core/ports/LoggerPort";
 import { BaileysPairingManager } from "./BaileysPairingManager";
 import type { BaileysSession, BaileysSessionManagerPort } from "./PostgresBaileysSessionManager";
 
 const DEFAULT_RECONNECT_DELAY_MS = 3_000;
+const DEFAULT_MAX_RECONNECT_DELAY_MS = 60_000;
+const DEFAULT_MAX_BAD_SESSION_RETRIES = 5;
+
+type BaileysLogger = NonNullable<Parameters<typeof makeWASocket>[0]["logger"]>;
+
+interface TerminalDisconnectPolicy {
+	readonly purgeSession: boolean;
+	readonly fatalReason: string;
+	readonly logMessage: string;
+}
+
+const TERMINAL_DISCONNECT_POLICIES: Readonly<Record<number, TerminalDisconnectPolicy>> = {
+	[DisconnectReason.loggedOut]: {
+		purgeSession: true,
+		fatalReason: "whatsapp-logged-out",
+		logMessage: "WhatsApp session was logged out by the device. Credential purge required.",
+	},
+	[DisconnectReason.connectionReplaced]: {
+		purgeSession: false,
+		fatalReason: "whatsapp-connection-replaced",
+		logMessage: "WhatsApp connection replaced by another session. Stopping reconnects.",
+	},
+	[DisconnectReason.forbidden]: {
+		purgeSession: false,
+		fatalReason: "whatsapp-forbidden",
+		logMessage: "WhatsApp connection forbidden. Stopping reconnects.",
+	},
+	[DisconnectReason.multideviceMismatch]: {
+		purgeSession: false,
+		fatalReason: "whatsapp-multidevice-mismatch",
+		logMessage: "WhatsApp multi-device mismatch. Stopping reconnects.",
+	},
+};
+
+function forwardBaileysLog(
+	logger: LoggerPort,
+	level: "warn" | "error",
+	objOrMsg: unknown,
+	maybeMsg?: string,
+): void {
+	if (typeof objOrMsg === "string") {
+		logger[level](maybeMsg ? `${objOrMsg}: ${maybeMsg}` : objOrMsg);
+		return;
+	}
+	if (typeof objOrMsg === "object" && objOrMsg !== null) {
+		const { err, error, ...rest } = objOrMsg as Record<string, unknown>;
+		const cause = err ?? error;
+		const context: Record<string, unknown> = {
+			...(cause !== undefined ? { error: cause } : {}),
+			...rest,
+		};
+		logger[level](
+			maybeMsg ?? "Baileys socket log",
+			Object.keys(context).length > 0 ? context : undefined,
+		);
+		return;
+	}
+	logger[level](maybeMsg ?? String(objOrMsg));
+}
+
+function createBaileysLogger(logger: LoggerPort): BaileysLogger {
+	return {
+		level: "warn",
+		child: (bindings: Record<string, unknown>) => createBaileysLogger(logger.child(bindings)),
+		trace: () => {},
+		debug: () => {},
+		info: () => {},
+		warn: (objOrMsg: unknown, maybeMsg?: string) =>
+			forwardBaileysLog(logger, "warn", objOrMsg, maybeMsg),
+		error: (objOrMsg: unknown, maybeMsg?: string) =>
+			forwardBaileysLog(logger, "error", objOrMsg, maybeMsg),
+	};
+}
 
 export interface BaileysConnectionManagerOptions {
 	readonly reconnectDelayMs?: number;
+	readonly maxReconnectDelayMs?: number;
+	readonly maxBadSessionRetries?: number;
+	readonly onFatalDisconnect?: (reason: string, error: unknown) => void;
 }
 
 export interface StartConnectionOptions {
@@ -30,6 +105,7 @@ export interface ConnectionCloseDecision {
 	readonly shouldReconnect: boolean;
 	readonly purgeSession: boolean;
 	readonly delayMs?: number;
+	readonly fatalReason?: string;
 }
 
 export type BaileysEventHandler<T extends keyof BaileysEventMap> = (
@@ -45,8 +121,13 @@ export class BaileysConnectionManager {
 	private socket: WASocket | null = null;
 	private isShuttingDown = false;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private consecutiveBadSessionRetries = 0;
+	private consecutiveReconnects = 0;
 	private readonly subscribers = new Map<keyof BaileysEventMap, SubscriberEntry[]>();
 	private readonly reconnectDelayMs: number;
+	private readonly maxReconnectDelayMs: number;
+	private readonly maxBadSessionRetries: number;
+	private readonly onFatalDisconnect?: (reason: string, error: unknown) => void;
 
 	constructor(
 		private readonly logger: LoggerPort,
@@ -55,6 +136,9 @@ export class BaileysConnectionManager {
 		options: BaileysConnectionManagerOptions = {},
 	) {
 		this.reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
+		this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS;
+		this.maxBadSessionRetries = options.maxBadSessionRetries ?? DEFAULT_MAX_BAD_SESSION_RETRIES;
+		this.onFatalDisconnect = options.onFatalDisconnect;
 	}
 
 	/** Returns `true` when an active socket reference is currently held. */
@@ -70,6 +154,8 @@ export class BaileysConnectionManager {
 	/** Closes the active socket and cancels any pending reconnect timer. */
 	disconnect(): void {
 		this.isShuttingDown = true;
+		this.consecutiveBadSessionRetries = 0;
+		this.consecutiveReconnects = 0;
 		this.clearReconnectTimer();
 		if (this.socket) {
 			this.socket.end(undefined);
@@ -105,27 +191,59 @@ export class BaileysConnectionManager {
 	}
 
 	/**
-	 * Classifies a socket close error into reconnect and credential-purge policy:
-	 * - `loggedOut` (401): purge credentials and stop.
-	 * - `badSession` (500): halt without purging so corrupted state can be inspected.
+	 * Classifies a socket close error into reconnect, backoff, and purge policy:
+	 * - `loggedOut` (401): purge credentials, escalate to fatal disconnect.
+	 * - `connectionReplaced` (440), `forbidden` (403), `multideviceMismatch` (411): fatal without purge.
+	 * - `badSession` (500): Baileys catch-all for uncoded stream errors; retry with backoff up to limit.
 	 * - `restartRequired` (515): reconnect immediately (0ms delay).
-	 * - Other errors: reconnect after `reconnectDelayMs`.
+	 * - Other errors: reconnect with exponential backoff.
 	 */
 	handleConnectionClose(lastDisconnectError: unknown): ConnectionCloseDecision {
-		const statusCode = (lastDisconnectError as Boom)?.output?.statusCode;
+		const boom = lastDisconnectError as Boom | undefined;
+		const statusCode = boom?.output?.statusCode;
+		const disconnectData = boom?.data;
+		const errorContext = {
+			error: lastDisconnectError,
+			...(statusCode !== undefined ? { statusCode } : {}),
+			...(disconnectData !== undefined && disconnectData !== null ? { disconnectData } : {}),
+		};
 
-		if (statusCode === DisconnectReason.loggedOut) {
-			this.logger.fatal(
-				"WhatsApp session was logged out by the device. Credential purge required.",
-			);
-			return { shouldReconnect: false, purgeSession: true };
+		if (statusCode !== undefined) {
+			const terminal = TERMINAL_DISCONNECT_POLICIES[statusCode];
+			if (terminal) {
+				this.logger.fatal(terminal.logMessage, errorContext);
+				return {
+					shouldReconnect: false,
+					purgeSession: terminal.purgeSession,
+					fatalReason: terminal.fatalReason,
+				};
+			}
 		}
 
 		if (statusCode === DisconnectReason.badSession) {
+			this.consecutiveBadSessionRetries += 1;
+			if (this.consecutiveBadSessionRetries <= this.maxBadSessionRetries) {
+				const delayMs = this.computeBackoffMs(this.consecutiveBadSessionRetries - 1);
+				this.logger.warn(
+					"WhatsApp connection closed with badSession (500). Scheduling reconnect.",
+					{
+						...errorContext,
+						attempt: this.consecutiveBadSessionRetries,
+						maxAttempts: this.maxBadSessionRetries,
+						delayMs,
+					},
+				);
+				return { shouldReconnect: true, purgeSession: false, delayMs };
+			}
+
 			this.logger.fatal(
-				"WhatsApp session corrupted or invalid (badSession). Manual restart required.",
+				"WhatsApp session failed repeatedly with badSession (500). Exhausted retries.",
+				{
+					...errorContext,
+					attempts: this.consecutiveBadSessionRetries,
+				},
 			);
-			return { shouldReconnect: false, purgeSession: false };
+			return { shouldReconnect: false, purgeSession: false, fatalReason: "whatsapp-bad-session" };
 		}
 
 		if (statusCode === DisconnectReason.restartRequired) {
@@ -133,11 +251,18 @@ export class BaileysConnectionManager {
 			return { shouldReconnect: true, purgeSession: false, delayMs: 0 };
 		}
 
+		this.consecutiveReconnects += 1;
+		const delayMs = this.computeBackoffMs(this.consecutiveReconnects - 1);
 		this.logger.warn("WhatsApp connection closed. Attempting reconnect.", {
-			error: lastDisconnectError,
-			...(statusCode !== undefined ? { statusCode } : {}),
+			...errorContext,
+			attempt: this.consecutiveReconnects,
+			delayMs,
 		});
-		return { shouldReconnect: true, purgeSession: false, delayMs: this.reconnectDelayMs };
+		return { shouldReconnect: true, purgeSession: false, delayMs };
+	}
+
+	private computeBackoffMs(retryIndex: number): number {
+		return Math.min(this.reconnectDelayMs * 2 ** retryIndex, this.maxReconnectDelayMs);
 	}
 
 	/**
@@ -172,8 +297,8 @@ export class BaileysConnectionManager {
 		const sock = makeWASocket({
 			version,
 			auth: options.session.state,
-			// Silence Baileys' own noisy stdout Pino logger; lifecycle logs go through LoggerPort.
-			logger: pino({ level: "silent" }),
+			// Forward Baileys warn/error protocol logs through LoggerPort while suppressing verbose debug/trace chatter.
+			logger: createBaileysLogger(this.logger.child({ module: "baileys" })),
 		});
 		this.socket = sock;
 
@@ -194,6 +319,8 @@ export class BaileysConnectionManager {
 				}
 
 				if (connection === "open") {
+					this.consecutiveBadSessionRetries = 0;
+					this.consecutiveReconnects = 0;
 					this.logger.info("WhatsApp connection opened successfully");
 				} else if (connection === "close") {
 					await this.onSocketClose(sock, lastDisconnect?.error, options);
@@ -232,8 +359,14 @@ export class BaileysConnectionManager {
 			}
 		}
 
-		if (decision.shouldReconnect && !this.isShuttingDown && !options.signal?.aborted) {
+		if (this.isShuttingDown || options.signal?.aborted) {
+			return;
+		}
+
+		if (decision.shouldReconnect) {
 			this.scheduleReconnect(options, decision.delayMs ?? this.reconnectDelayMs);
+		} else {
+			this.onFatalDisconnect?.(decision.fatalReason ?? "whatsapp-disconnect", lastDisconnectError);
 		}
 	}
 
@@ -246,9 +379,15 @@ export class BaileysConnectionManager {
 				return;
 			}
 			void this.start(options).catch((err) => {
-				this.logger.error("WhatsApp reconnect attempt failed", { error: err });
+				this.consecutiveReconnects += 1;
+				const nextDelayMs = this.computeBackoffMs(this.consecutiveReconnects - 1);
+				this.logger.error("WhatsApp reconnect attempt failed", {
+					error: err,
+					attempt: this.consecutiveReconnects,
+					delayMs: nextDelayMs,
+				});
 				if (!this.isShuttingDown && !options.signal?.aborted) {
-					this.scheduleReconnect(options, this.reconnectDelayMs);
+					this.scheduleReconnect(options, nextDelayMs);
 				}
 			});
 		}, delayMs);

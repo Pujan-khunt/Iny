@@ -145,6 +145,11 @@ const connection = new BaileysConnectionManager(
 	createModuleLogger("whatsapp-connection"),
 	pairing,
 	sessions,
+	{
+		onFatalDisconnect: (reason, error) => {
+			void lifecycle.fatal(reason, error);
+		},
+	},
 );
 const sender = new BaileysMessageSenderAdapter(connection);
 const feedback = new BaileysMessageFeedbackAdapter(connection);
