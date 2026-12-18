@@ -154,7 +154,7 @@ describe("MessPipelinePass4Gate", () => {
 						mealDate: "2026-11-20",
 						mealSlot: "breakfast",
 						vendor: "cheftalk_regular",
-						items: ["Vada Pav (2pcs)", "Egg Curry (1pcs)", "Chef's Special"],
+						items: ["Vada Pav (2 Pcs)", "Egg Curry (1 Pc)", "Chef's Special"],
 					},
 				],
 			});
@@ -417,6 +417,117 @@ describe("MessPipelinePass4Gate", () => {
 			if (pairedSwaps.kind === "announcement") {
 				expect(pairedSwaps.announcements).toHaveLength(2);
 			}
+		});
+
+		it("normalizes full_replacement dishes to Title Case, preserves reason, and promotes cheftalk_jain on non-veg items", () => {
+			const result = gate.validate(sentAt, {
+				kind: "announcement",
+				data: [
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "dinner",
+						vendor: "cheftalk_jain",
+						details: {
+							changeType: "full_replacement",
+							items: ["FRUIT JUICE", "CHICKEN NUGGETS", "BADUSHA"],
+							reason: "  Gala Dinner ",
+						},
+					},
+				],
+			});
+
+			expect(result).toEqual({
+				kind: "announcement",
+				announcements: [
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "dinner",
+						vendor: "cheftalk_regular",
+						details: {
+							changeType: "full_replacement",
+							items: ["Fruit Juice", "Chicken Nuggets", "Badusha"],
+							reason: "Gala Dinner",
+						},
+					},
+				],
+			});
+		});
+		it("normalizes addition and replacement.newItem while promoting cheftalk_jain on non-veg items", () => {
+			const validated = gate.validate(sentAt, {
+				kind: "announcement",
+				data: [
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "breakfast",
+						vendor: "cheftalk_jain",
+						details: {
+							changeType: "addition",
+							addedItem: "KARA PANGAL (2PSC)",
+						},
+					},
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "dinner",
+						vendor: "cheftalk_jain",
+						details: {
+							changeType: "replacement",
+							originalItem: "Paneer Kadai",
+							newItem: "CHICKEN CHETINED",
+						},
+					},
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "dinner",
+						vendor: "cheftalk_jain",
+						details: {
+							changeType: "addition",
+							addedItem: "kheema pav",
+						},
+					},
+				],
+			});
+
+			expect(validated).toEqual({
+				kind: "announcement",
+				announcements: [
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "breakfast",
+						vendor: "cheftalk_jain",
+						details: {
+							changeType: "addition",
+							addedItem: "Khara Pongal (2 Pcs)",
+						},
+					},
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "dinner",
+						vendor: "cheftalk_regular",
+						details: {
+							changeType: "replacement",
+							originalItem: "Paneer Kadai",
+							newItem: "Chicken Chettinad",
+						},
+					},
+					{
+						announcementType: "dish_update",
+						mealDate: "2026-11-22",
+						mealSlot: "dinner",
+						vendor: "cheftalk_regular",
+						details: {
+							changeType: "addition",
+							addedItem: "Kheema Pav",
+						},
+					},
+				],
+			});
 		});
 	});
 });

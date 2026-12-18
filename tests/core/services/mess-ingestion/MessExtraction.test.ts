@@ -28,8 +28,33 @@ describe("MessExtraction", () => {
 	describe("normalizeDishName", () => {
 		const cases = [
 			{ raw: "POORI", expected: "Poori" },
-			{ raw: "VADA PAV (2PCS )", expected: "Vada Pav (2pcs)" },
-			{ raw: "EGG CURRY(1PCS)", expected: "Egg Curry (1pcs)" },
+			{ raw: "VADA PAV (2PCS )", expected: "Vada Pav (2 Pcs)" },
+			{ raw: "EGG CURRY(1PCS)", expected: "Egg Curry (1 Pc)" },
+			{ raw: "BOILD EGG (1PS)", expected: "Boiled Egg (1 Pc)" },
+			{ raw: "Msala Vada (2psc)", expected: "Masala Vada (2 Pcs)" },
+			{ raw: "MENDU VADA 2 PS", expected: "Medu Vada 2 Pcs" },
+			{ raw: "Kesari Bhat (1serve)", expected: "Kesari Bhat (1 Serve)" },
+			{ raw: "Kara Pangal", expected: "Khara Pongal" },
+			{ raw: "Balusal", expected: "Balushahi" },
+			{ raw: "Balushah", expected: "Balushahi" },
+			{ raw: "Chicken Chetined", expected: "Chicken Chettinad" },
+			{ raw: "Cabbage Coleslow Salad", expected: "Cabbage Coleslaw Salad" },
+			{ raw: "Corrionder rice", expected: "Coriander Rice" },
+			{ raw: "Pullyogere Rice", expected: "Puliyogare Rice" },
+			{ raw: "Kaddu ki sbji", expected: "Kaddu Ki Sabji" },
+			{ raw: "Frymes", expected: "Fryums" },
+			{ raw: "JeerRice", expected: "Jeera Rice" },
+			{ raw: "YELOOW DAL", expected: "Yellow Dal" },
+			{ raw: "Wthite Rice", expected: "White Rice" },
+			{ raw: "Kadhi Paneer", expected: "Kadai Paneer" },
+			{ raw: "Kadhi Pakoda", expected: "Kadhi Pakoda" },
+			{ raw: "ALOO PAROTA", expected: "Aloo Paratha" },
+			{ raw: "Kerala Parotta", expected: "Kerala Parotta" },
+			{ raw: "Dam Aloo", expected: "Dum Aloo" },
+			{ raw: "Semi Upma", expected: "Semiya Upma" },
+			{ raw: "MISS PAV (2ps)", expected: "Misal Pav (2 Pcs)" },
+			{ raw: "FRUITS JUICE", expected: "Fruit Juice" },
+			{ raw: "Gobi 65", expected: "Gobi 65" },
 			{ raw: "  tea / coffee  ", expected: "Tea / Coffee" },
 			{ raw: "Chef's Special", expected: "Chef's Special" },
 			{ raw: "dal-makhani,rice+roti&curd", expected: "Dal-Makhani,Rice+Roti&Curd" },
@@ -74,7 +99,7 @@ describe("MessExtraction", () => {
 			expect(input.slots[0]?.mealDate).toBe("2029-01-01");
 		});
 
-		it("preserves cheftalk_jain for veg dishes like Eggplant and preserves tcb with non-veg", () => {
+		it("preserves cheftalk_jain for veg dishes like Eggplant, promotes kheema, and preserves tcb with non-veg", () => {
 			const sentAt = new Date("2026-11-20T10:00:00Z");
 			expect(
 				normalizeMenuExtraction(
@@ -85,6 +110,16 @@ describe("MessExtraction", () => {
 					sentAt,
 				).vendor,
 			).toBe("cheftalk_jain");
+
+			expect(
+				normalizeMenuExtraction(
+					{
+						vendor: "cheftalk_jain",
+						slots: [{ mealDate: "2026-11-20", mealSlot: "dinner", items: ["Kheema Matar"] }],
+					},
+					sentAt,
+				).vendor,
+			).toBe("cheftalk_regular");
 
 			expect(
 				normalizeMenuExtraction(

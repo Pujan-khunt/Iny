@@ -90,6 +90,42 @@ function validateMenu(sentISTDate: string, menu: MenuExtractionOutput): readonly
 	}));
 }
 
+function resolveSafeVendor(
+	vendor: MessMeal["vendor"] | null,
+	items: readonly string[],
+): MessMeal["vendor"] | null {
+	if (vendor !== "cheftalk_jain") {
+		return vendor;
+	}
+	return items.some((item) => NON_VEG_REGEX.test(item)) ? "cheftalk_regular" : vendor;
+}
+
+function normalizeDishUpdate(
+	vendor: MessMeal["vendor"] | null,
+	rawDetails: unknown,
+): {
+	readonly vendor: MessMeal["vendor"] | null;
+	readonly details: ReturnType<typeof parseDishUpdatePayload>;
+} {
+	const details = parseDishUpdatePayload(rawDetails);
+	switch (details.changeType) {
+		case "full_replacement": {
+			const items = details.items.map(normalizeDishName);
+			return { vendor: resolveSafeVendor(vendor, items), details: { ...details, items } };
+		}
+		case "addition": {
+			const addedItem = normalizeDishName(details.addedItem);
+			return { vendor: resolveSafeVendor(vendor, [addedItem]), details: { ...details, addedItem } };
+		}
+		case "replacement": {
+			const newItem = normalizeDishName(details.newItem);
+			return { vendor: resolveSafeVendor(vendor, [newItem]), details: { ...details, newItem } };
+		}
+		case "cancellation":
+			return { vendor, details };
+	}
+}
+
 function validateAnnouncement(sentISTDate: string, ann: MessAnnouncementDraft): MessAnnouncement {
 	validateTemporalBounds(ann.mealDate, sentISTDate);
 	switch (ann.announcementType) {
@@ -109,14 +145,16 @@ function validateAnnouncement(sentISTDate: string, ann: MessAnnouncementDraft): 
 				vendor: ann.vendor,
 				details: parseTimingAdjustmentPayload(ann.details),
 			};
-		case "dish_update":
+		case "dish_update": {
+			const normalized = normalizeDishUpdate(ann.vendor, ann.details);
 			return {
 				announcementType: "dish_update",
 				mealDate: ann.mealDate,
 				mealSlot: ann.mealSlot,
-				vendor: ann.vendor,
-				details: parseDishUpdatePayload(ann.details),
+				vendor: normalized.vendor,
+				details: normalized.details,
 			};
+		}
 		case "meal_swap": {
 			const details = parseMealSwapPayload(ann.details);
 			validateTemporalBounds(details.swappedWithDate, sentISTDate);

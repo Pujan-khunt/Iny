@@ -9,27 +9,10 @@ import { expandBatchTokens } from "../../utils/BatchTokens";
 import { getISTISODate } from "../../utils/Temporal";
 import { parseLlmJson } from "./LlmPassHelpers";
 
-export const NON_VEG_REGEX = /\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema)\b/i;
+export const NON_VEG_REGEX =
+	/\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema|kheema)\b/i;
 
-/**
- * Normalizes a dish label into consistent Title Case, collapsing extra whitespace
- * and normalizing spacing around parentheses while preserving lowercase `'s` possessives
- * and parenthetical quantity tags such as `(2pcs)`.
- */
-export function normalizeDishName(raw: string): string {
-	const collapsed = raw
-		.trim()
-		.replace(/\s+/g, " ")
-		.replace(/\(\s+/g, "(")
-		.replace(/\s+\)/g, ")")
-		.replace(/([a-z0-9])\(/gi, "$1 (");
-	return collapsed
-		.toLowerCase()
-		.replace(
-			/(^|[\s/(\-+&,])([a-z])/g,
-			(_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`,
-		);
-}
+export { normalizeDishName } from "../../utils/DishSpelling";
 
 const menuSlotDraftSchema = z
 	.object({
