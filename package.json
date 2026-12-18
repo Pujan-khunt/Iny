@@ -45,14 +45,11 @@
 	"dependencies": {
 		"@hapi/boom": "^10.0.1",
 		"@modelcontextprotocol/sdk": "^1.32.2",
-		"@whiskeysockets/baileys": "^7.0.0-rc14",
+		"@whiskeysockets/baileys": "^7.2.4",
 		"drizzle-orm": "^0.45.3",
 		"openai": "^7.15.0",
 		"pino": "^10.3.1",
 		"postgres": "^3.4.9",
 		"zod": "^4.6.5"
-	},
-	"overrides": {
-		"whatsapp-rust-bridge": "0.5.5"
 	}
 }
