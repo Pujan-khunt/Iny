@@ -9,8 +9,56 @@ import { expandBatchTokens } from "../../utils/BatchTokens";
 import { getISTISODate } from "../../utils/Temporal";
 import { parseLlmJson } from "./LlmPassHelpers";
 
-export const NON_VEG_REGEX =
-	/\b(egg|eggs|omelet|omelette|chicken|fish|mutton|meat|prawn|keema|kheema)\b/i;
+const ALWAYS_NON_VEG_WORDS: ReadonlySet<string> = new Set([
+	"egg",
+	"eggs",
+	"chicken",
+	"fish",
+	"mutton",
+	"prawn",
+	"prawns",
+]);
+const QUALIFIABLE_NON_VEG_WORDS: ReadonlySet<string> = new Set([
+	"keema",
+	"kheema",
+	"meat",
+	"omelet",
+	"omelette",
+]);
+const VEG_QUALIFIER_WORDS: ReadonlySet<string> = new Set([
+	"veg",
+	"vegetarian",
+	"soya",
+	"soy",
+	"paneer",
+	"nutri",
+	"mock",
+	"mushroom",
+]);
+
+/** Returns true when any slash-separated dish segment names a non-vegetarian item. */
+export function isNonVegDish(dish: string): boolean {
+	for (const segment of dish.toLowerCase().split("/")) {
+		const words = segment.match(/[a-z]+/g);
+		if (!words) {
+			continue;
+		}
+		let seenVegQualifier = false;
+		for (const word of words) {
+			if (ALWAYS_NON_VEG_WORDS.has(word)) {
+				return true;
+			}
+			if (VEG_QUALIFIER_WORDS.has(word)) {
+				seenVegQualifier = true;
+				continue;
+			}
+			if (QUALIFIABLE_NON_VEG_WORDS.has(word) && !seenVegQualifier) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
 
 export { normalizeDishName } from "../../utils/DishSpelling";
 
@@ -157,7 +205,7 @@ export function normalizeMenuExtraction(
 		...slot,
 		mealDate: normalizeDateTypo(slot.mealDate, sentYear),
 	}));
-	const hasNonVeg = slots.some((slot) => slot.items.some((item) => NON_VEG_REGEX.test(item)));
+	const hasNonVeg = slots.some((slot) => slot.items.some((item) => isNonVegDish(item)));
 	const vendor = hasNonVeg && data.vendor === "cheftalk_jain" ? "cheftalk_regular" : data.vendor;
 	return { vendor, slots };
 }

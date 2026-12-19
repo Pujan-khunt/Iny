@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonLLMResponse } from "../../../../src/core/ports/JsonLLMPort";
 import {
+	isNonVegDish,
 	normalizeAnnouncementExtraction,
 	normalizeDateTypo,
 	normalizeDishName,
@@ -77,6 +78,32 @@ describe("MessExtraction", () => {
 		});
 	});
 
+	describe("isNonVegDish", () => {
+		const dishCases: ReadonlyArray<{ readonly dish: string; readonly expected: boolean }> = [
+			{ dish: "Boiled Egg-1PC", expected: true },
+			{ dish: "Chicken Kheema Mutter", expected: true },
+			{ dish: "Kheema Matar", expected: true },
+			{ dish: "Keema Pav", expected: true },
+			{ dish: "French Fries / Chicken Nuggets", expected: true },
+			{ dish: "Veg Pulao / Keema Pav", expected: true },
+			{ dish: "Cheese Omelette", expected: true },
+			{ dish: "Fish Curry", expected: true },
+			{ dish: "Mutton Rogan Josh", expected: true },
+			{ dish: "Prawns Fry", expected: true },
+			{ dish: "Veg Kheema Masala", expected: false },
+			{ dish: "Veg Masala Kheema", expected: false },
+			{ dish: "Soya Keema", expected: false },
+			{ dish: "Paneer Kheema", expected: false },
+			{ dish: "Veg Omelette", expected: false },
+			{ dish: "Eggplant Curry", expected: false },
+			{ dish: "Eggless Cake", expected: false },
+			{ dish: "12345", expected: false },
+		];
+		it.each(dishCases)("classifies $dish as non-veg=$expected", ({ dish, expected }) => {
+			expect(isNonVegDish(dish)).toBe(expected);
+		});
+	});
+
 	describe("normalizeMenuExtraction", () => {
 		it("fixes 2029 date typos using IST year and promotes cheftalk_jain with non-veg items", () => {
 			// 2026-12-31T20:00:00Z is 2027-01-01 01:30 IST
@@ -120,6 +147,16 @@ describe("MessExtraction", () => {
 					sentAt,
 				).vendor,
 			).toBe("cheftalk_regular");
+
+			expect(
+				normalizeMenuExtraction(
+					{
+						vendor: "cheftalk_jain",
+						slots: [{ mealDate: "2026-11-20", mealSlot: "dinner", items: ["Veg Kheema Masala"] }],
+					},
+					sentAt,
+				).vendor,
+			).toBe("cheftalk_jain");
 
 			expect(
 				normalizeMenuExtraction(

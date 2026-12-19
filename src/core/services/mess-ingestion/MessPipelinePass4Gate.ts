@@ -14,7 +14,7 @@ import {
 import type { MessMeal } from "../../entities/MessMeal";
 import { daysBetweenISODates, getISTISODate, isValidISODate } from "../../utils/Temporal";
 import {
-	NON_VEG_REGEX,
+	isNonVegDish,
 	normalizeDishName,
 	type ExtractedPayload,
 	type MenuExtractionOutput,
@@ -60,7 +60,7 @@ function validateAndNormalizeSlot(
 			throw new Error("Dish items must be non-empty strings");
 		}
 		const normalized = normalizeDishName(item);
-		if (NON_VEG_REGEX.test(normalized)) {
+		if (isNonVegDish(normalized)) {
 			hasNonVeg = true;
 		}
 		items.push(normalized);
@@ -97,7 +97,7 @@ function resolveSafeVendor(
 	if (vendor !== "cheftalk_jain") {
 		return vendor;
 	}
-	return items.some((item) => NON_VEG_REGEX.test(item)) ? "cheftalk_regular" : vendor;
+	return items.some((item) => isNonVegDish(item)) ? "cheftalk_regular" : vendor;
 }
 
 function normalizeDishUpdate(

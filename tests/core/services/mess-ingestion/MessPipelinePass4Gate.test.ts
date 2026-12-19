@@ -163,11 +163,28 @@ describe("MessPipelinePass4Gate", () => {
 				kind: "menu",
 				data: {
 					vendor: "cheftalk_jain",
-					slots: [{ mealDate: "2026-11-20", mealSlot: "lunch", items: ["Eggplant Bharta"] }],
+					slots: [
+						{
+							mealDate: "2026-11-20",
+							mealSlot: "lunch",
+							items: ["Eggplant Bharta", "Veg Kheema Masala"],
+						},
+					],
 				},
 			});
 			if (vegJain.kind === "menu") {
 				expect(vegJain.meals[0]?.vendor).toBe("cheftalk_jain");
+			}
+
+			const comboNonVeg = gate.validate(sentAt, {
+				kind: "menu",
+				data: {
+					vendor: "cheftalk_jain",
+					slots: [{ mealDate: "2026-11-20", mealSlot: "dinner", items: ["Veg Pulao / Keema Pav"] }],
+				},
+			});
+			if (comboNonVeg.kind === "menu") {
+				expect(comboNonVeg.meals[0]?.vendor).toBe("cheftalk_regular");
 			}
 
 			const tcb = gate.validate(sentAt, {
