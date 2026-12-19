@@ -20,7 +20,6 @@
 		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"db:check": "drizzle-kit check",
-		"db:reset-tables": "tsx --env-file=.env scripts/reset-tables.ts",
 		"test-client:login": "tsx --env-file=.env scripts/test-client-login.ts"
 	},
 	"keywords": [],
