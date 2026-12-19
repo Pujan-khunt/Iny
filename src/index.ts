@@ -21,6 +21,7 @@ import { PostgresDialogueTurnRepository } from "./adapters/outbound/dialogue-tur
 import { DeepseekLLMAdapter } from "./adapters/outbound/llm/DeepseekLLMAdapter";
 import { PinoLoggerAdapter } from "./adapters/outbound/logger/PinoLoggerAdapter";
 import { PdfRasterizer } from "./adapters/outbound/mess/extraction/PdfRasterizer";
+import { XlsxExtractor } from "./adapters/outbound/mess/extraction/XlsxExtractor";
 import { PostgresMessInboxAdapter } from "./adapters/outbound/mess/postgres/PostgresMessInboxAdapter";
 import { PostgresMessIngestionRepository } from "./adapters/outbound/mess/postgres/PostgresMessIngestionRepository";
 import { PostgresMessRepository } from "./adapters/outbound/mess/postgres/PostgresMessRepository";
@@ -97,7 +98,7 @@ const deepseekLLMAdapter = new DeepseekLLMAdapter(
 // --- Food Ingestion Pipeline ---
 
 const ingestMessMessage = new IngestMessMessage(
-	new ModalityPreparer(new PdfRasterizer(promisify(execFile))),
+	new ModalityPreparer(new PdfRasterizer(promisify(execFile)), new XlsxExtractor()),
 	new MessPipelinePass0Classify(deepseekLLMAdapter, promptRegistryAdapter),
 	new MessPipelinePass1Extract(deepseekLLMAdapter, promptRegistryAdapter),
 	new MessPipelinePass2Verify(deepseekLLMAdapter, promptRegistryAdapter),

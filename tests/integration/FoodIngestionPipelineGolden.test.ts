@@ -10,6 +10,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { asc, eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdfRasterizer } from "../../src/adapters/outbound/mess/extraction/PdfRasterizer";
+import { XlsxExtractor } from "../../src/adapters/outbound/mess/extraction/XlsxExtractor";
 import { PostgresMessInboxAdapter } from "../../src/adapters/outbound/mess/postgres/PostgresMessInboxAdapter";
 import { PostgresMessIngestionRepository } from "../../src/adapters/outbound/mess/postgres/PostgresMessIngestionRepository";
 import { PostgresMessRepository } from "../../src/adapters/outbound/mess/postgres/PostgresMessRepository";
@@ -115,7 +116,10 @@ describe("FoodIngestionPipelineGolden Integration Suite", () => {
 	const committer = new PostgresMessIngestionRepository(db);
 	const messRepository = new PostgresMessRepository(db, logger);
 	const promptRegistry = new PostgresPromptRegistryAdapter(db);
-	const preparer = new ModalityPreparer(new PdfRasterizer(promisify(execFile)));
+	const preparer = new ModalityPreparer(
+		new PdfRasterizer(promisify(execFile)),
+		new XlsxExtractor(),
+	);
 	const pass4 = new MessPipelinePass4Gate();
 
 	function buildPipeline(llm: JsonLLMPort): IngestMessMessage {

@@ -11,7 +11,7 @@ function createMedia(overrides: Partial<PreparedMedia> = {}): PreparedMedia {
 	return {
 		textBody: "Weekly menu attached with updates",
 		rasterizedPages: [],
-		extractedPdfText: null,
+		extractedDocument: null,
 		...overrides,
 	};
 }
@@ -81,7 +81,10 @@ describe("MessPipelinePass3Repair", () => {
 
 		const repaired = await pass3.repair(
 			sentAt,
-			createMedia({ rasterizedPages: [page], extractedPdfText: "DAL" }),
+			createMedia({
+				rasterizedPages: [page],
+				extractedDocument: { kind: "pdf_text", text: "DAL" },
+			}),
 			currentDraft,
 			discrepancies,
 			accumulator,

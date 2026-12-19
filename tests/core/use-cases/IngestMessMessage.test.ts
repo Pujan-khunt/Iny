@@ -31,7 +31,7 @@ function createJob(overrides: Partial<TextMessInboxJob> = {}): MessInboxJob {
 const SAMPLE_MEDIA: PreparedMedia = {
 	textBody: "Mess update text",
 	rasterizedPages: [],
-	extractedPdfText: null,
+	extractedDocument: null,
 };
 
 const SAMPLE_MENU_EXTRACTED: ExtractedPayload = {

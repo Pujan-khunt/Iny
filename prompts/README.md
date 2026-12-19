@@ -10,8 +10,8 @@ Never edit an existing prompt version after it has been committed or synced—ad
 
 ## `mess_ingestion/`
 
-- `classify` (`classify.v3.md`): Coarse gate classifying inbound notices into `menu`, `announcement`, or `unsupported`.
-- `extract_menu` (`extract_menu.v4.md`): Multimodal extractor converting menu PDFs or photos into structured meal slots.
-- `extract_announcement` (`extract_announcement.v3.md`): Extractor converting operational notices into `location_split`, `timing_adjustment`, `dish_update`, or `meal_swap` records.
-- `verify` (`verify.v4.md`): Independent 3-state auditor (`no_issues`, `repair_required`, `unfixable`) comparing candidate extractions against source media, `source.textBody`, and `source.pdfEmbeddedText`.
-- `repair` (`repair.v3.md`): Surgical repair pass fixing discrepancies flagged by the verifier against the authoritative source.
+- `classify` (`classify.v5.md`): Coarse gate classifying inbound notices into `menu`, `announcement`, or `unsupported`.
+- `extract_menu` (`extract_menu.v5.md`): Multimodal extractor converting menu PDFs, photos, or `.xlsx` spreadsheets into structured meal slots.
+- `extract_announcement` (`extract_announcement.v4.md`): Extractor converting operational notices into `location_split`, `timing_adjustment`, `dish_update`, or `meal_swap` records.
+- `verify` (`verify.v6.md`): Independent 3-state auditor (`no_issues`, `repair_required`, `unfixable`) comparing candidate extractions against source media, `source.textBody`, `source.pdfEmbeddedText`, and `source.spreadsheet`.
+- `repair` (`repair.v4.md`): Surgical repair pass fixing discrepancies flagged by the verifier against the authoritative source.

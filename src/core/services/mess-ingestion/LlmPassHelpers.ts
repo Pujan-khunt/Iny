@@ -7,10 +7,11 @@ import type { IngestionAuditStep } from "../../entities/MessIngestionAudit";
 import type { JsonLLMResponse } from "../../ports/JsonLLMPort";
 import { formatISTCompactTimestamp } from "../../utils/Temporal";
 import type { ExecutionAccumulator } from "./ExecutionAccumulator";
+import type { ExtractedDocument } from "./ModalityPreparer";
 
 export interface SourceMediaInput {
 	readonly textBody: string | null;
-	readonly extractedPdfText: string | null;
+	readonly extractedDocument: ExtractedDocument | null;
 }
 
 export interface RecordLlmStepParams {
@@ -59,8 +60,12 @@ export function buildSourceMetadata(
 	if (media.textBody) {
 		source.textBody = media.textBody;
 	}
-	if (media.extractedPdfText) {
-		source.pdfEmbeddedText = media.extractedPdfText;
+	if (media.extractedDocument !== null) {
+		if (media.extractedDocument.kind === "pdf_text") {
+			source.pdfEmbeddedText = media.extractedDocument.text;
+		} else {
+			source.spreadsheet = media.extractedDocument.sheets;
+		}
 	}
 	return source;
 }

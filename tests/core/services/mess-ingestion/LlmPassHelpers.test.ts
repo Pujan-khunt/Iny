@@ -28,14 +28,35 @@ describe("LlmPassHelpers", () => {
 		it("includes only present fields and formats sentAt in IST when provided", () => {
 			const sentAt = new Date("2026-11-20T10:00:00Z");
 			expect(
-				buildSourceMetadata({ textBody: "Lunch menu", extractedPdfText: "DAL FRY" }, sentAt),
+				buildSourceMetadata(
+					{
+						textBody: "Lunch menu",
+						extractedDocument: { kind: "pdf_text", text: "DAL FRY" },
+					},
+					sentAt,
+				),
 			).toEqual({
 				sentAt: "2026-11-20 15:30 IST",
 				textBody: "Lunch menu",
 				pdfEmbeddedText: "DAL FRY",
 			});
 
-			expect(buildSourceMetadata({ textBody: null, extractedPdfText: null })).toEqual({});
+			const sheets = [{ name: "Sheet1", rows: [{ row: 1, cells: { A: "POHA" } }] }];
+			expect(
+				buildSourceMetadata(
+					{
+						textBody: "Weekly menu",
+						extractedDocument: { kind: "spreadsheet", sheets },
+					},
+					sentAt,
+				),
+			).toEqual({
+				sentAt: "2026-11-20 15:30 IST",
+				textBody: "Weekly menu",
+				spreadsheet: sheets,
+			});
+
+			expect(buildSourceMetadata({ textBody: null, extractedDocument: null })).toEqual({});
 		});
 	});
 

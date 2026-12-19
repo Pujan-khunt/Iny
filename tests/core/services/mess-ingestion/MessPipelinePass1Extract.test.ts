@@ -9,7 +9,7 @@ function createMedia(overrides: Partial<PreparedMedia> = {}): PreparedMedia {
 	return {
 		textBody: "Please find attached schedule",
 		rasterizedPages: [],
-		extractedPdfText: null,
+		extractedDocument: null,
 		...overrides,
 	};
 }
@@ -63,7 +63,10 @@ describe("MessPipelinePass1Extract", () => {
 
 		const payload = await pass1.extract(
 			sentAt,
-			createMedia({ rasterizedPages: [page], extractedPdfText: "LOBIYA MASALA" }),
+			createMedia({
+				rasterizedPages: [page],
+				extractedDocument: { kind: "pdf_text", text: "LOBIYA MASALA" },
+			}),
 			"menu",
 			accumulator,
 		);

@@ -13,7 +13,7 @@ function createMedia(overrides: Partial<PreparedMedia> = {}): PreparedMedia {
 	return {
 		textBody: "Weekly menu attached",
 		rasterizedPages: [],
-		extractedPdfText: null,
+		extractedDocument: null,
 		...overrides,
 	};
 }
@@ -135,7 +135,10 @@ describe("MessPipelinePass2Verify", () => {
 		const menuPayload = createMenuPayload();
 		await pass2.verify(
 			sentAt,
-			createMedia({ rasterizedPages: [page], extractedPdfText: "RICE" }),
+			createMedia({
+				rasterizedPages: [page],
+				extractedDocument: { kind: "pdf_text", text: "RICE" },
+			}),
 			menuPayload,
 			new ExecutionAccumulator(),
 		);

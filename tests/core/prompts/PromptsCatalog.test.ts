@@ -22,10 +22,10 @@ describe("Prompts Catalog", () => {
 		}
 
 		expect(latestByKey.get("agent/system")).toBe(1);
-		expect(latestByKey.get("mess_ingestion/classify")).toBe(4);
-		expect(latestByKey.get("mess_ingestion/extract_menu")).toBe(4);
+		expect(latestByKey.get("mess_ingestion/classify")).toBe(5);
+		expect(latestByKey.get("mess_ingestion/extract_menu")).toBe(5);
 		expect(latestByKey.get("mess_ingestion/extract_announcement")).toBe(4);
-		expect(latestByKey.get("mess_ingestion/verify")).toBe(5);
-		expect(latestByKey.get("mess_ingestion/repair")).toBe(3);
+		expect(latestByKey.get("mess_ingestion/verify")).toBe(6);
+		expect(latestByKey.get("mess_ingestion/repair")).toBe(4);
 	});
 });

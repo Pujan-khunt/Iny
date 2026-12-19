@@ -12,7 +12,7 @@ function createMedia(overrides: Partial<PreparedMedia> = {}): PreparedMedia {
 	return {
 		textBody: "Today lunch in hostel for all batches",
 		rasterizedPages: [],
-		extractedPdfText: null,
+		extractedDocument: null,
 		...overrides,
 	};
 }
@@ -127,7 +127,7 @@ describe("MessPipelinePass0Classify", () => {
 		await pass0.classify(
 			createMedia({
 				textBody: "Special dinner for Diwali",
-				extractedPdfText: "LOBIYA",
+				extractedDocument: { kind: "pdf_text", text: "LOBIYA" },
 				rasterizedPages: [page],
 			}),
 			new ExecutionAccumulator(),
