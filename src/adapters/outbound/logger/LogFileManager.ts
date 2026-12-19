@@ -1,6 +1,6 @@
 /**
  * Manages per-run session log files (`app-<timestamp>.log`), `latest.log` pointers,
- * age-based retention pruning, and newest-log resolution for runtime boot and `scripts/inspect-logs.ts`.
+ * and age-based retention pruning for runtime boot.
  */
 
 import fs from "node:fs";
@@ -62,16 +62,6 @@ export class LogFileManager {
 		return pruned;
 	}
 
-	/** Resolves the active log file via `latest.log` or falls back to the newest session log by mtime. */
-	resolveLatestLogFile(): string | null {
-		if (!fs.existsSync(this.logDir)) return null;
-		const latestPath = path.join(this.logDir, "latest.log");
-		const resolvedLatest = this.resolveSymlinkOrPointer(latestPath);
-		if (resolvedLatest !== null) return resolvedLatest;
-
-		return this.discoverNewestLogFile();
-	}
-
 	private isSessionLogFile(entry: fs.Dirent): boolean {
 		return entry.isFile() && entry.name.startsWith("app-") && entry.name.endsWith(".log");
 	}
@@ -87,30 +77,6 @@ export class LogFileManager {
 			// Gracefully ignore filesystem deletion errors
 		}
 		return false;
-	}
-
-	private resolveSymlinkOrPointer(latestPath: string): string | null {
-		try {
-			if (fs.lstatSync(latestPath).isSymbolicLink()) {
-				return fs.realpathSync(latestPath);
-			}
-			const content = fs.readFileSync(latestPath, "utf-8").trim();
-			return content !== "" && fs.existsSync(content) ? content : null;
-		} catch {
-			// Missing pointer or broken symlink triggers newest-file discovery fallback.
-			return null;
-		}
-	}
-
-	private discoverNewestLogFile(): string | null {
-		const files = fs
-			.readdirSync(this.logDir, { withFileTypes: true })
-			.filter((entry) => this.isSessionLogFile(entry))
-			.map((entry) => path.join(this.logDir, entry.name));
-
-		if (files.length === 0) return null;
-		files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-		return files[0];
 	}
 
 	private updateLatestPointer(target: string, link: string): void {

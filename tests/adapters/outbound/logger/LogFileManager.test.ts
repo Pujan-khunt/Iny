@@ -26,7 +26,7 @@ describe("LogFileManager", () => {
 		expect(fs.existsSync(session.logFilePath)).toBe(true);
 		expect(path.basename(session.logFilePath)).toBe("app-2026-11-05T12-30-45.log");
 
-		expect(manager.resolveLatestLogFile()).toBe(session.logFilePath);
+		expect(fs.realpathSync(session.latestSymlinkPath)).toBe(fs.realpathSync(session.logFilePath));
 	});
 
 	it("replaces an existing or dangling latest.log symlink on initializeSession", () => {
@@ -34,7 +34,7 @@ describe("LogFileManager", () => {
 		fs.symlinkSync(path.join(testDir, "missing-target.log"), path.join(testDir, "latest.log"));
 
 		const session = manager.initializeSession(new Date("2026-11-05T12:30:45Z"));
-		expect(manager.resolveLatestLogFile()).toBe(session.logFilePath);
+		expect(fs.realpathSync(session.latestSymlinkPath)).toBe(fs.realpathSync(session.logFilePath));
 	});
 
 	it("creates unique session log files when multiple boots occur within the same second", () => {
@@ -82,39 +82,8 @@ describe("LogFileManager", () => {
 		expect(fs.existsSync(appNamedDir)).toBe(true);
 	});
 
-	it("falls back to the newest session log file when latest.log is missing or dangling, ignoring directories", () => {
-		const manager = new LogFileManager(testDir, 7);
-		const olderFile = path.join(testDir, "app-2026-11-01T10-00-00.log");
-		const newerFile = path.join(testDir, "app-2026-11-02T10-00-00.log");
-		const decoyDir = path.join(testDir, "app-2026-11-03T10-00-00.log");
-
-		fs.writeFileSync(olderFile, "log 1");
-		fs.writeFileSync(newerFile, "log 2");
-		fs.mkdirSync(decoyDir);
-		fs.symlinkSync(path.join(testDir, "deleted.log"), path.join(testDir, "latest.log"));
-
-		fs.utimesSync(olderFile, new Date("2026-11-01T10:00:00Z"), new Date("2026-11-01T10:00:00Z"));
-		fs.utimesSync(newerFile, new Date("2026-11-02T10:00:00Z"), new Date("2026-11-02T10:00:00Z"));
-		fs.utimesSync(decoyDir, new Date("2026-11-03T10:00:00Z"), new Date("2026-11-03T10:00:00Z"));
-
-		expect(manager.resolveLatestLogFile()).toBe(newerFile);
-	});
-
-	it("resolves regular-file text pointer when symlink is not present", () => {
-		const manager = new LogFileManager(testDir, 7);
-		const targetLog = path.join(testDir, "app-2026-11-05T10-00-00.log");
-		fs.writeFileSync(targetLog, "session content");
-		fs.writeFileSync(path.join(testDir, "latest.log"), targetLog, "utf-8");
-
-		expect(manager.resolveLatestLogFile()).toBe(targetLog);
-	});
-
-	it("returns null for an empty log directory or non-existent log directory", () => {
-		const emptyManager = new LogFileManager(testDir, 7);
-		expect(emptyManager.resolveLatestLogFile()).toBeNull();
-
+	it("returns empty list when pruning a non-existent log directory", () => {
 		const missingManager = new LogFileManager(path.join(testDir, "missing"), 7);
 		expect(missingManager.pruneOldLogs()).toEqual([]);
-		expect(missingManager.resolveLatestLogFile()).toBeNull();
 	});
 });
