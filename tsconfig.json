@@ -10,5 +10,10 @@
 		"types": ["node"],
 		"sourceMap": true
 	},
-	"include": ["src/**/*", "tests/**/*", "scripts/**/*", "drizzle.config.ts"]
+	"include": [
+		"src/**/*",
+		"tests/**/*",
+		".agents/plugins/iny-whatsapp-tester/src/**/*",
+		"drizzle.config.ts"
+	]
 }

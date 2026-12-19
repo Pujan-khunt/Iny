@@ -3,5 +3,5 @@
 	"compilerOptions": {
 		"rootDir": "./src"
 	},
-	"exclude": ["tests/**/*", "drizzle.config.ts", "scripts/**/*"]
+	"exclude": ["tests/**/*", "drizzle.config.ts", ".agents/**/*"]
 }

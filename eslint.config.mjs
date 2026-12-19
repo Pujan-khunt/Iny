@@ -16,7 +16,12 @@ export default tseslint.config(
 	js.configs.recommended,
 	...tseslint.configs.recommended,
 	{
-		files: ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "drizzle.config.ts"],
+		files: [
+			"src/**/*.ts",
+			"tests/**/*.ts",
+			".agents/plugins/iny-whatsapp-tester/src/**/*.ts",
+			"drizzle.config.ts",
+		],
 		plugins: {
 			import: importPlugin,
 		},
@@ -41,7 +46,7 @@ export default tseslint.config(
 		},
 	},
 	{
-		files: ["tests/**/*.ts", "scripts/**/*.ts"],
+		files: ["tests/**/*.ts", ".agents/plugins/iny-whatsapp-tester/src/**/*.ts"],
 		rules: {
 			"@typescript-eslint/no-explicit-any": "off",
 		},

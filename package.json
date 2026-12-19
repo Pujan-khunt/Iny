@@ -6,8 +6,8 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"typecheck": "tsc --noEmit",
-		"lint": "eslint src tests scripts",
-		"lint:fix": "eslint src tests scripts --fix",
+		"lint": "eslint src tests .agents/plugins/iny-whatsapp-tester/src",
+		"lint:fix": "eslint src tests .agents/plugins/iny-whatsapp-tester/src --fix",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
 		"deadcode": "knip",
@@ -20,13 +20,14 @@
 		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"db:check": "drizzle-kit check",
-		"test-client:login": "tsx --env-file=.env scripts/test-client-login.ts"
+		"test-client:pair": "tsx --env-file=.env .agents/plugins/iny-whatsapp-tester/src/pair.ts"
 	},
 	"keywords": [],
 	"author": "",
 	"license": "MIT",
 	"devDependencies": {
 		"@eslint/js": "^9.39.5",
+		"@modelcontextprotocol/sdk": "^1.32.2",
 		"@types/node": "^26.5.1",
 		"@vitest/coverage-v8": "^5.0.1",
 		"drizzle-kit": "^0.31.11",
@@ -43,7 +44,6 @@
 	},
 	"dependencies": {
 		"@hapi/boom": "^10.0.1",
-		"@modelcontextprotocol/sdk": "^1.32.2",
 		"@whiskeysockets/baileys": "^7.2.4",
 		"drizzle-orm": "^0.45.3",
 		"openai": "^7.15.0",

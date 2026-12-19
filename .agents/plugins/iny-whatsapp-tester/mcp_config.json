@@ -2,7 +2,7 @@
 	"mcpServers": {
 		"client": {
 			"command": "npx",
-			"args": ["tsx", "--env-file=../../../.env", "../../../src/test-client/mcp/index.ts"]
+			"args": ["tsx", "--env-file=../../../.env", "src/index.ts"]
 		}
 	}
 }

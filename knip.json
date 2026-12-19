@@ -1,6 +1,6 @@
 {
 	"$schema": "https://unpkg.com/knip@5/schema.json",
-	"entry": ["scripts/**/*.ts", "src/test-client/mcp/index.ts"],
-	"project": ["src/**/*.ts"],
+	"entry": [".agents/plugins/iny-whatsapp-tester/src/index.ts"],
+	"project": ["src/**/*.ts", ".agents/plugins/iny-whatsapp-tester/src/**/*.ts"],
 	"ignoreExportsUsedInFile": true
 }
